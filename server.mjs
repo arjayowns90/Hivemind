@@ -907,7 +907,7 @@ server.registerTool(
   'app_set_ui_prefs',
   {
     title: 'App Set UI Preferences',
-    description: 'App-only action persisting individual UI layout/visual/arcade toggles to ui_prefs.json.',
+    description: 'App-only action persisting UI layout, Settings section order, and visual preferences to ui_prefs.json.',
     inputSchema: {
       patch: z.record(z.string(), z.unknown()),
     },

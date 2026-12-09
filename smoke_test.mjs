@@ -185,6 +185,24 @@ try {
   assert.throws(() => settingsMod.patchUiPrefs({ unknownField: 123 }), /Unknown uiPrefs key/i);
   settingsMod.applyUiProfile('gen2');
 
+  const defaultSectionOrder = settingsMod.loadUiPrefs().settingsSectionOrder;
+  assert.deepEqual(defaultSectionOrder, [
+    'pipeline', 'benchmarks', 'quality-gates', 'council', 'guardrails', 'project-trust', 'layout', 'appearance',
+  ]);
+  const customSectionOrder = ['layout', ...defaultSectionOrder.filter((id) => id !== 'layout')];
+  for (const invalid of ['layout', null, ['unknown'], ['layout', 'layout'], [1]]) {
+    assert.throws(() => settingsMod.patchUiPrefs({ settingsSectionOrder: invalid }), /Invalid uiPrefs\.settingsSectionOrder/);
+  }
+  const orderedUi = settingsMod.patchUiPrefs({ settingsSectionOrder: ['layout'] });
+  assert.deepEqual(orderedUi.settingsSectionOrder, customSectionOrder);
+  assert.equal(orderedUi.layoutProfile, 'gen2');
+  assert.deepEqual(settingsMod.loadUiPrefs().settingsSectionOrder, customSectionOrder);
+  assert.deepEqual(settingsMod.applyUiProfile('gen1').settingsSectionOrder, customSectionOrder);
+  assert.deepEqual(settingsMod.applyUiProfile('gen2').settingsSectionOrder, customSectionOrder);
+  settingsMod.patchUiPrefs({ settingsSectionOrder: [] });
+  assert.deepEqual(settingsMod.loadUiPrefs().settingsSectionOrder, defaultSectionOrder);
+  console.log('[PASS] Settings section order defaults, validation, persistence, profile switches, and reset');
+
   const rolesDef = settingsMod.loadRolesConfig();
   assert.equal(rolesDef.highCouncil.lead, 'fable-5.2-high');
   assert.equal(rolesDef.swarmRoles.claudeQueenReservePct, 85);
@@ -463,6 +481,25 @@ try {
   assert.equal(patchRes.uiPrefs.layoutProfile, 'custom');
   assert.equal(patchRes.uiPrefs.palette, 'emerald');
   await client.callTool({ name: 'app_apply_ui_profile', arguments: { profile: 'gen2' } });
+
+  const orderPatch = await client.callTool({
+    name: 'app_set_ui_prefs',
+    arguments: { patch: { settingsSectionOrder: ['layout'] } },
+  });
+  assert.deepEqual(orderPatch.structuredContent.uiPrefs.settingsSectionOrder, customSectionOrder);
+  const orderSnapshot = await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} });
+  assert.deepEqual(orderSnapshot.structuredContent.uiPrefs.settingsSectionOrder, customSectionOrder);
+  const rejectedOrder = await client.callTool({
+    name: 'app_set_ui_prefs',
+    arguments: { patch: { settingsSectionOrder: ['layout', 'layout'] } },
+  });
+  assert.equal(rejectedOrder.isError, true);
+  const orderReset = await client.callTool({
+    name: 'app_set_ui_prefs',
+    arguments: { patch: { settingsSectionOrder: [] } },
+  });
+  assert.deepEqual(orderReset.structuredContent.uiPrefs.settingsSectionOrder, defaultSectionOrder);
+  console.log('[PASS] Settings section order round trip through the MCP server');
 
   const rolesMcp = (await client.callTool({ name: 'app_set_roles_config', arguments: { patch: { swarmRoles: { claudeQueenReservePct: 85, hardQuotaCapPct: 98 } } } })).structuredContent;
   assert.equal(rolesMcp.rolesConfig.swarmRoles.claudeQueenReservePct, 85);
