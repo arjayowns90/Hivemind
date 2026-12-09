@@ -353,9 +353,9 @@ async function main() {
       '',
       '=== HIVEMIND MANDATORY SOL SELF-LOOP RUBRIC ===',
       `Attempt ${attempt} of ${maxSolTries} (Target: honest >= ${targetScore}/10; if still < ${targetScore}/10 after ${maxSolTries} tries, HiveMind auto-escalates to GPT-6.2-Astra).`,
-      '1. Implement or strictly refine the requested changes — zero shortcuts, zero floating/colliding geometry, zero Unity 6 hygiene violations.',
-      '2. Perform a brutal, honest self-audit of every changed file, edge case, road/building clearance, visual polish, and compile hygiene.',
-      '   EXTERNAL BENCHMARK RULE: Grade strictly against real shipped games (Neversoft Tony Hawk Underground / THPS for skate lines/gaps/rails; Schedule I for tactile stations/UI/ambience) — NEVER grade against our own prior drafts!',
+      '1. Implement or strictly refine the requested changes — zero shortcuts, zero regressions, zero compile/lint/runtime errors.',
+      '2. Perform a brutal, honest self-audit of every changed file, edge cases, visual/UI polish, and build hygiene.',
+      '   EXTERNAL BENCHMARK RULE: Grade strictly against real shipped production software benchmarks and the active project\'s own AGENTS.md standards — NEVER grade against prior drafts!',
       '3. Fix any issues you find before finishing this attempt.',
       `4. End your final message with an exact line: SELF_SCORE: <number>/10 (be brutally honest — Gemini 4 Neon XHigh & Carbon 4 High will independently audit and reject biased scores!).`,
     ].join('\n');

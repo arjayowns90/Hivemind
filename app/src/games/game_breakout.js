@@ -40,7 +40,7 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x060816,
-    bgAlpha: 0.93,
+    bgAlpha: 0.82,
     starCount: 110,
     nebulaTints: [0x0ea5e9, 0xec4899, 0x8b5cf6],
   });

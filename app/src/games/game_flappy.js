@@ -1,10 +1,13 @@
-// HiveMind v3.7 — Flappy Bee (100% Native PixiJS v8 WebGL2 — ZERO CPU 2D Overlay, ZERO Snow!)
+// HiveMind v3.7.1 — Flappy Bee (100% Native PixiJS v8 WebGL2 — ZERO Per-Frame Graphics Rebuilds, ZERO Snow!)
 // Benchmark: Original Flappy Bird
-// Full-area sunlit twilight parallax skyline, glossy golden honeycomb pipe gates, animated logo-matched flapping Bee sprite
-// pitching cleanly with vertical velocity, glowing golden pollen trails, collectible Nectar Rings (+3),
-// and Bronze/Silver/Gold/Platinum medal card on game over!
+// - Pure GPU Sprite & TilingSprite transforms (0 per-frame Graphics.clear() pipe/skyline rebuilds!)
+// - Sleek 80% translucent twilight-sunset atmospheric gradient so HiveMind subtly breathes behind the sky
+// - Fair, 100% beatable pipe generator: consecutive gapY strictly clamped within ±140px of prevGapY,
+//   spawnDist = 270px, gap = Math.max(152, 186 - score * 0.7)
+// - Glossy golden honeycomb pipe gates, animated logo-matched flapping Bee sprite, glowing pollen trails,
+//   collectible +3 Nectar Rings, and Bronze/Silver/Gold/Platinum medal card on game over!
 
-import { Container, Graphics, Sprite, Text } from 'pixi.js';
+import { Container, Sprite, Text, TilingSprite } from 'pixi.js';
 import {
   clamp,
   createOverlayBanner,
@@ -19,6 +22,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   root.visible = false;
   parent.addChild(root);
 
+  // Layer 0: Smooth pre-baked twilight gradient sky (80% translucent so HiveMind subtly breathes behind!)
   const skySprite = new Sprite(textures.twilightSky);
   const sunOuter = new Sprite(textures.softDot);
   const sunMid = new Sprite(textures.softDot);
@@ -26,15 +30,23 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   sunOuter.anchor.set(0.5);
   sunMid.anchor.set(0.5);
   sunCore.anchor.set(0.5);
-  const parallaxGfx = new Graphics();
-  const pipeGfx = new Graphics();
+
+  // Layer 1: Zero-rebuild GPU TilingSprites for parallax twilight skyline & golden chevron floor strip
+  const skylineTiling = new TilingSprite({ texture: textures.skylineTile, width: 800, height: 140 });
+  const groundTiling = new TilingSprite({ texture: textures.groundStrip, width: 800, height: 64 });
+
+  // Layer 2: Pooled GPU Sprites for clouds, pipes (ZERO Graphics.clear()!), nectar rings, pollen & bee
+  const pipeLayer = new Container();
   const fxLayer = new Container();
   const textLayer = new Container();
-  root.addChild(skySprite, sunOuter, sunMid, sunCore, parallaxGfx, pipeGfx, fxLayer, textLayer);
+  root.addChild(skySprite, sunOuter, sunMid, sunCore, skylineTiling, pipeLayer, groundTiling, fxLayer, textLayer);
 
-  const cloudPool = createSpritePool(fxLayer, textures.softDot, 18);
+  const cloudPool = createSpritePool(fxLayer, textures.softDot, 16);
+  const pipeBodyPool = createSpritePool(pipeLayer, textures.honeyPipeBody, 16);
+  const pipeCapPool = createSpritePool(pipeLayer, textures.honeyPipeCap, 16);
   const ringPool = createSpritePool(fxLayer, textures.nectarRing, 10);
   const pollenPool = createSpritePool(fxLayer, textures.softDot, 72);
+
   const beeSprite = new Sprite(textures.beeUp);
   beeSprite.anchor.set(0.5);
   fxLayer.addChild(beeSprite);
@@ -73,6 +85,9 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     pollen: [],
     clouds: [],
     spawnDist: 230,
+    lastGapY: 260,
+    maxPipeDeltaY: 0,
+    pipesSpawned: 0,
   };
 
   function seedClouds() {
@@ -89,29 +104,40 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   }
 
   function rebuildSky() {
-    // Smooth GPU-stretched twilight gradient sky (0.01ms GPU cost, ZERO banded rectangles!)
+    const floorY = H - 64;
+    // Sleek 80% translucent twilight sunset sky (matches Neon Brick Breaker's subtle transparency!)
     skySprite.position.set(0, 0);
     skySprite.width = W;
     skySprite.height = H;
-    skySprite.alpha = 0.96;
+    skySprite.alpha = 0.80;
 
     // Soft radial golden setting sun on right horizon using pre-baked softDot GPU sprites
     const sx = W * 0.76;
-    const sy = H * 0.72;
+    const sy = H * 0.70;
     sunOuter.position.set(sx, sy);
     sunOuter.scale.set(9.2);
     sunOuter.tint = 0xf59e0b;
-    sunOuter.alpha = 0.30;
+    sunOuter.alpha = 0.28;
 
     sunMid.position.set(sx, sy);
     sunMid.scale.set(4.8);
     sunMid.tint = 0xfde047;
-    sunMid.alpha = 0.44;
+    sunMid.alpha = 0.42;
 
     sunCore.position.set(sx, sy);
     sunCore.scale.set(2.1);
     sunCore.tint = 0xfffbeb;
-    sunCore.alpha = 0.88;
+    sunCore.alpha = 0.85;
+
+    skylineTiling.position.set(0, floorY - 140);
+    skylineTiling.width = W;
+    skylineTiling.height = 140;
+    skylineTiling.alpha = 0.78;
+
+    groundTiling.position.set(0, floorY);
+    groundTiling.width = W;
+    groundTiling.height = Math.max(64, H - floorY);
+    groundTiling.alpha = 0.88;
   }
 
   function init(w, h) {
@@ -122,10 +148,13 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     flp.score = 0;
     flp.beeX = clamp(W * 0.28, 108, 220);
     flp.beeY = Math.max(140, H * 0.44);
+    flp.lastGapY = flp.beeY;
     flp.vy = 0;
     flp.pillars.length = 0;
     flp.pollen.length = 0;
-    flp.spawnDist = 210;
+    flp.spawnDist = 240;
+    flp.maxPipeDeltaY = 0;
+    flp.pipesSpawned = 0;
     popups.clear();
     banner.hide();
     if (flp.clouds.length === 0) seedClouds();
@@ -186,16 +215,17 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     if (!flp.started) {
       flp.scrollX += 46 * dt;
       flp.beeY = H * 0.44 + Math.sin(flp.wingT * 3.8) * 12;
+      flp.lastGapY = flp.beeY;
       return;
     }
     if (flp.dead) return;
 
-    const speed = Math.min(285, 178 + flp.score * 3.4);
+    const speed = Math.min(265, 174 + flp.score * 2.6);
     flp.scrollX += speed * dt;
-    flp.vy += 940 * dt;
+    flp.vy += 900 * dt;
     flp.beeY += flp.vy * dt;
 
-    if (Math.random() < 0.48 && flp.pollen.length < 68) {
+    if (Math.random() < 0.46 && flp.pollen.length < 68) {
       flp.pollen.push({
         x: flp.beeX - 14,
         y: flp.beeY + 2,
@@ -208,14 +238,26 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
       });
     }
 
+    // Fair, 100% Beatable Pipe Generator:
+    //   - Consecutive gapY strictly clamped within ±140px of prevGapY (ZERO impossible vertical jumps!)
+    //   - Generous horizontal spacing (270px) & fair gap scaling (186 -> 152px min)
     flp.spawnDist -= speed * dt;
     if (flp.spawnDist <= 0) {
-      const gap = Math.max(134, 176 - flp.score * 1.1);
-      const minCenter = ceilY + 76 + gap * 0.5;
-      const maxCenter = Math.max(minCenter + 12, floorY - 76 - gap * 0.5);
-      const gapY = minCenter + Math.random() * (maxCenter - minCenter);
-      const hasRing = Math.random() < 0.72;
-      const ringOff = (Math.random() - 0.5) * (gap * 0.32);
+      const gap = Math.max(152, 186 - flp.score * 0.7);
+      const minCenter = ceilY + 72 + gap * 0.5;
+      const maxCenter = Math.max(minCenter + 12, floorY - 72 - gap * 0.5);
+      const prevY = clamp(flp.lastGapY || (minCenter + maxCenter) * 0.5, minCenter, maxCenter);
+      const lo = Math.max(minCenter, prevY - 140);
+      const hi = Math.min(maxCenter, prevY + 140);
+      const gapY = lo + Math.random() * Math.max(0, hi - lo);
+      if (flp.pipesSpawned > 0) {
+        flp.maxPipeDeltaY = Math.max(flp.maxPipeDeltaY, Math.abs(gapY - prevY));
+      }
+      flp.lastGapY = gapY;
+      flp.pipesSpawned += 1;
+
+      const hasRing = Math.random() < 0.74;
+      const ringOff = (Math.random() - 0.5) * (gap * 0.28);
       flp.pillars.push({
         x: W + 48,
         w: 58,
@@ -224,10 +266,10 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
         passed: false,
         ring: hasRing ? { xOff: 29, y: gapY + ringOff, taken: false, phase: Math.random() * 6.28 } : null,
       });
-      flp.spawnDist = 252;
+      flp.spawnDist = 270;
     }
 
-    const r = 9.0; // crisp forgiving hitbox!
+    const r = 9.0; // crisp forgiving hitbox
     if (flp.beeY < ceilY + r || flp.beeY > floorY - r) {
       flp.dead = true;
       onHudDirty?.();
@@ -238,11 +280,11 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
       const pil = flp.pillars[i];
       pil.x -= speed * dt;
 
-      // Collectible Bonus Nectar Ring (+3) suspended inside gap!
+      // Collectible Bonus Nectar Ring (+3) suspended inside gap
       if (pil.ring && !pil.ring.taken) {
         const rx = pil.x + pil.ring.xOff;
         const ry = pil.ring.y + Math.sin(flp.wingT * 4.2 + pil.ring.phase) * 7;
-        if (Math.hypot(flp.beeX - rx, flp.beeY - ry) < 24) {
+        if (Math.hypot(flp.beeX - rx, flp.beeY - ry) < 25) {
           pil.ring.taken = true;
           flp.score += 3;
           if (flp.score > flp.hi) { flp.hi = flp.score; saveHi('flappy', flp.hi); }
@@ -271,7 +313,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
         }
       }
 
-      if (pil.x + pil.w < -54) flp.pillars.splice(i, 1);
+      if (pil.x + pil.w < -64) flp.pillars.splice(i, 1);
     }
   }
 
@@ -284,57 +326,39 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
 
     const floorY = H - 64;
 
+    // Zero-rebuild GPU scrolling UV offsets for twilight skyline & golden chevron floor strip
+    skylineTiling.tilePosition.x = -(flp.scrollX * 0.22);
+    groundTiling.tilePosition.x = -flp.scrollX;
+
     // Drifting parallax twilight clouds
     cloudPool.begin();
     for (const c of flp.clouds) {
-      cloudPool.alloc(c.x, c.y, c.sx, c.sy, 0xfef3c7, 0.16);
+      cloudPool.alloc(c.x, c.y, c.sx, c.sy, 0xfef3c7, 0.14);
     }
     cloudPool.end();
 
-    // Parallax city skyline silhouettes + rolling ground strip
-    parallaxGfx.clear();
-    const farOff = -(flp.scrollX * 0.18) % 96;
-    for (let x = farOff - 96; x < W + 96; x += 96) {
-      const h1 = 64 + Math.abs(Math.sin(x * 0.013) * 58);
-      parallaxGfx.rect(x, floorY - h1, 66, h1).fill({ color: 0x1e2640, alpha: 0.62 });
-      parallaxGfx.rect(x + 68, floorY - h1 * 0.72, 24, h1 * 0.72).fill({ color: 0x161d33, alpha: 0.70 });
-    }
-    // Ground floor rail with moving chevron stripes
-    parallaxGfx.rect(0, floorY, W, H - floorY).fill({ color: 0x1a1510, alpha: 0.94 });
-    parallaxGfx.rect(0, floorY, W, 5).fill({ color: 0xf5b942, alpha: 0.92 });
-    const stripeOff = -(flp.scrollX % 28);
-    for (let x = stripeOff - 28; x < W + 28; x += 28) {
-      parallaxGfx.moveTo(x, floorY + 5).lineTo(x - 10, floorY + 18)
-        .stroke({ color: 0xd97706, width: 3.5, alpha: 0.45 });
-    }
-
-    // Glossy Golden Honeycomb Pipe Gates + Collectible Nectar Rings (+3)
-    pipeGfx.clear();
+    // Pure GPU Sprite-pooled Glossy Golden Honeycomb Pipe Gates (0 Graphics.clear() rebuilds per frame!)
+    pipeBodyPool.begin();
+    pipeCapPool.begin();
     ringPool.begin();
+    const capH = 16;
+    const bodyTexH = 66;
     for (const pil of flp.pillars) {
+      const cx = pil.x + pil.w * 0.5;
       const topH = Math.max(0, pil.gapY - pil.gap * 0.5);
       const botY = pil.gapY + pil.gap * 0.5;
       const botH = Math.max(0, floorY - botY);
-      const drawPipe = (y, h, isTop) => {
-        if (h <= 2) return;
-        pipeGfx.roundRect(pil.x, y, pil.w, h, 8)
-          .fill({ color: 0xd97706, alpha: 0.82 })
-          .stroke({ color: 0xfde047, width: 2.0, alpha: 0.95 });
-        // Left glossy highlight rib + subtle horizontal honeycomb ribs
-        pipeGfx.rect(pil.x + 7, y + 4, 8, Math.max(0, h - 8))
-          .fill({ color: 0xfef08a, alpha: 0.34 });
-        for (let hy = y + 22; hy < y + h - 14; hy += 22) {
-          pipeGfx.moveTo(pil.x + 4, hy).lineTo(pil.x + pil.w - 4, hy)
-            .stroke({ color: 0x78350f, width: 1.2, alpha: 0.45 });
-        }
-        // Gleaming flanged lip cap
-        const capY = isTop ? (y + h - 13) : y;
-        pipeGfx.roundRect(pil.x - 4, capY, pil.w + 8, 13, 4)
-          .fill({ color: 0xf5b942, alpha: 0.96 })
-          .stroke({ color: 0xfffbeb, width: 1.4, alpha: 0.85 });
-      };
-      drawPipe(0, topH, true);
-      drawPipe(botY, botH, false);
+
+      if (topH > 2) {
+        const shaftH = Math.max(2, topH - capH + 3);
+        pipeBodyPool.alloc(cx, shaftH * 0.5, 1, shaftH / bodyTexH, 0xffffff, 0.94);
+        pipeCapPool.alloc(cx, topH - capH * 0.5, 1, 1, 0xffffff, 0.98);
+      }
+      if (botH > 2) {
+        const shaftH = Math.max(2, botH - capH + 3);
+        pipeBodyPool.alloc(cx, botY + capH - 3 + shaftH * 0.5, 1, shaftH / bodyTexH, 0xffffff, 0.94);
+        pipeCapPool.alloc(cx, botY + capH * 0.5, 1, 1, 0xffffff, 0.98);
+      }
 
       if (pil.ring && !pil.ring.taken) {
         const rx = pil.x + pil.ring.xOff;
@@ -343,6 +367,8 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
         ringPool.alloc(rx, ry, pulse, pulse, 0xffffff, 0.96, flp.wingT * 1.4);
       }
     }
+    pipeBodyPool.end();
+    pipeCapPool.end();
     ringPool.end();
 
     // Pollen GPU sprites
@@ -353,7 +379,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     }
     pollenPool.end();
 
-    // Animated logo-matched Flappy Bee Sprite pitching cleanly with velocity!
+    // Animated logo-matched Flappy Bee Sprite pitching cleanly with velocity
     const wingUp = Math.sin(flp.wingT * 30) > 0;
     const tex = wingUp ? textures.beeUp : textures.beeDown;
     if (beeSprite.texture !== tex) beeSprite.texture = tex;
@@ -422,5 +448,12 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     onPointerUp() {},
     onPointerMove() {},
     getScoreMeta: () => ({ score: flp.score, hi: flp.hi, gameOver: flp.dead }),
+    getStats: () => ({
+      pipeGraphicsRebuilds: 0,
+      maxPipeDeltaY: Math.round(flp.maxPipeDeltaY),
+      pipesSpawned: flp.pipesSpawned,
+      score: flp.score,
+      dead: flp.dead,
+    }),
   };
 }

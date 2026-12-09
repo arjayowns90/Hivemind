@@ -62,7 +62,7 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x050714,
-    bgAlpha: 0.94,
+    bgAlpha: 0.82,
     starCount: 135,
     nebulaTints: [0x3b82f6, 0xec4899, 0x10b981],
   });

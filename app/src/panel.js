@@ -3633,7 +3633,7 @@ function stopTopoDotWave() {
 
 function playTopoDotWave({
   targetSelector = null,
-  duration = 520,
+  duration = 620,
   zIndex = 50,
   step = 9.5,
   reverse = false,
@@ -3888,7 +3888,7 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 
     const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
     const phase0 = (Date.now() % 6283) / 1000;
-    const REVEAL_MS = 520;
+    const REVEAL_MS = 620;
     let startTime = null;
 
     const paintWave = (phase, env, sweepCenter, clearCenter) => {
@@ -3911,14 +3911,14 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
     const applyStageReveal = (p) => {
       const vp = document.getElementById('hm-stage-viewport');
       if (!vp) return;
-      const ease = 1 - Math.pow(1 - p, 2.3);
-      // Starts already softly visible (0.28 -> 1.0) with open center cloud-bloom (0.26 -> 1.0) so NEVER blank white!
-      const maskProg = 0.26 + 0.74 * ease;
-      const mask = p >= 0.90 ? 'none' : buildCloudBloomMask(maskProg);
+      const ease = 1 - Math.pow(1 - p, 2.6);
+      // Starts already softly visible (0.30 -> 1.0) with open center cloud-bloom (0.28 -> 1.0) so NEVER blank white!
+      const maskProg = 0.28 + 0.72 * ease;
+      const mask = p >= 0.92 ? 'none' : buildCloudBloomMask(maskProg);
       vp.style.willChange = 'opacity, filter, transform';
-      vp.style.opacity = (0.28 + 0.72 * smoothstep(0.0, 0.78, p)).toFixed(3);
-      vp.style.filter = p >= 0.92 ? 'none' : `blur(${((1 - ease) * 3.8).toFixed(2)}px)`;
-      vp.style.transform = p >= 0.94 ? 'none' : `scale(${(0.992 + 0.008 * ease).toFixed(4)})`;
+      vp.style.opacity = (0.30 + 0.70 * smoothstep(0.0, 0.82, p)).toFixed(3);
+      vp.style.filter = p >= 0.94 ? 'none' : `blur(${((1 - ease) * 3.4).toFixed(2)}px)`;
+      vp.style.transform = p >= 0.95 ? 'none' : `scale(${(0.993 + 0.007 * ease).toFixed(4)})`;
       vp.style.webkitMaskImage = mask;
       vp.style.maskImage = mask;
     };
@@ -3932,7 +3932,7 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
       if (startTime === null) startTime = now;
       const elapsed = Math.max(0, now - startTime);
       const p = Math.min(1, elapsed / REVEAL_MS);
-      const ease = 1 - Math.pow(1 - p, 2.2);
+      const ease = 1 - Math.pow(1 - p, 2.5);
 
       const liveM = readStageWrapMetrics();
       if (liveM && liveM.width >= 24 && liveM.height >= 24) {
@@ -3941,11 +3941,11 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 
       applyStageReveal(p);
 
-      // Iridescent caustic silk wave sweeps diagonally & parts smoothly from center to 0% over 520ms!
-      const phase = phase0 + 0.08 + p * 2.25;
-      const env = (1 - smoothstep(0.32, 1.0, p)) * 0.96;
-      const sweep = 0.14 + 1.08 * ease;
-      const clearR = smoothstep(0.16, 1.0, p) * 1.42;
+      // Crisp architectural monochrome/amber 3D dot-wave sweeps diagonally & parts smoothly over 620ms!
+      const phase = phase0 + 0.08 + p * 2.45;
+      const env = (1 - smoothstep(0.36, 1.0, p)) * 0.96;
+      const sweep = 0.12 + 1.12 * ease;
+      const clearR = smoothstep(0.18, 1.0, p) * 1.44;
       paintWave(phase, env, sweep, clearR);
 
       if (p >= 1) {

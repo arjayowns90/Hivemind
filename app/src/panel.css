@@ -6583,10 +6583,8 @@ code {
   padding: 5px 8px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(11, 15, 24, 0.88);
+  background: rgba(11, 15, 24, 0.93);
   color: rgba(244, 246, 250, 0.96);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.44);
   font-size: 11.5px;
   font-weight: 560;
@@ -6595,7 +6593,7 @@ code {
 
 [data-theme="light"] .hm-scrim-hud {
   border-color: rgba(15, 23, 42, 0.16);
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.96);
   color: #1e293b;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
 }
@@ -6645,10 +6643,8 @@ code {
   padding: 6px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(12, 16, 26, 0.96);
+  background: rgba(12, 16, 26, 0.97);
   color: #f3f4f6;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.58);
   display: none;
   flex-direction: column;
@@ -6827,11 +6823,9 @@ code {
   cursor: grab;
   user-select: none;
   touch-action: none;
-  background: radial-gradient(circle at 32% 28%, rgba(255, 250, 232, 0.16), rgba(24, 27, 35, 0.72));
-  border: 1px solid rgba(245, 185, 66, 0.30);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.30), inset 0 1px 1px rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: radial-gradient(circle at 32% 28%, rgba(44, 48, 62, 0.95), rgba(18, 21, 29, 0.96));
+  border: 1px solid rgba(245, 185, 66, 0.34);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 1px rgba(255, 255, 255, 0.14);
   transition: box-shadow 0.22s ease, border-color 0.22s ease, background 0.22s ease;
 }
 
@@ -7064,10 +7058,8 @@ code {
   width: 288px;
   border-radius: 16px;
   border: 1px solid rgba(125, 211, 252, 0.36);
-  background: linear-gradient(180deg, rgba(14, 20, 32, 0.92) 0%, rgba(18, 22, 31, 0.96) 100%);
+  background: linear-gradient(180deg, rgba(14, 20, 32, 0.96) 0%, rgba(18, 22, 31, 0.98) 100%);
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(245, 185, 66, 0.22), inset 0 1px 0 rgba(186, 230, 253, 0.18);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   overflow: hidden;
   opacity: 0;
   transform: translateY(8px) scale(0.96);

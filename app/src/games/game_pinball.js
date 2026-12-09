@@ -36,7 +36,7 @@ export function createPinballGame({ parent, textures, onHudDirty }) {
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x050814,
-    bgAlpha: 0.93,
+    bgAlpha: 0.82,
     starCount: 130,
     nebulaTints: [0x2563eb, 0x9333ea, 0xf5b942],
   });

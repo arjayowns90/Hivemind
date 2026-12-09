@@ -78,17 +78,18 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
 
   function rebuildGridBg() {
     bgGfx.clear();
-    bgGfx.rect(0, 0, W, H).fill({ color: 0x050e0c, alpha: 0.94 });
+    // Sleek ~82% translucent obsidian-emerald cosmic veil (matches Neon Brick Breaker's transparency!)
+    bgGfx.rect(0, 0, W, H).fill({ color: 0x050e0c, alpha: 0.78 });
     const gw = snk.cols * snk.cell;
     const gh = snk.rows * snk.cell;
     bgGfx.roundRect(snk.ox - 2, snk.oy - 2, gw + 4, gh + 4, 10)
-      .fill({ color: 0x071512, alpha: 0.95 })
-      .stroke({ color: 0x10b981, width: 1.8, alpha: 0.55 });
+      .fill({ color: 0x061914, alpha: 0.22 })
+      .stroke({ color: 0x10b981, width: 1.8, alpha: 0.62 });
     for (let r = 0; r < snk.rows; r++) {
       for (let c = 0; c < snk.cols; c++) {
         if ((r + c) % 2 === 0) {
           bgGfx.rect(snk.ox + c * snk.cell, snk.oy + r * snk.cell, snk.cell, snk.cell)
-            .fill({ color: 0x10b981, alpha: 0.038 });
+            .fill({ color: 0x10b981, alpha: 0.045 });
         }
       }
     }

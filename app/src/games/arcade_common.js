@@ -215,7 +215,7 @@ export function createOverlayBanner(parent) {
 }
 
 // Reusable Deep-Space Multi-Layer Starfield & Nebula Backdrop (100% WebGL2 GPU, ~0.12ms!)
-export function createSpaceBackdrop(parent, textures, { bgColor = 0x050814, bgAlpha = 0.93, starCount = 115, nebulaTints = [0x38bdf8, 0x8b5cf6, 0xf5b942] } = {}) {
+export function createSpaceBackdrop(parent, textures, { bgColor = 0x050814, bgAlpha = 0.82, starCount = 115, nebulaTints = [0x38bdf8, 0x8b5cf6, 0xf5b942] } = {}) {
   const wrap = new Container();
   const bgGfx = new Graphics();
   const nebulaContainer = new Container();

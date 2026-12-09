@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -171,7 +171,7 @@ try {
   assert.ok(Buffer.byteLength(htmlText, 'utf8') <= 4500 * 1024, `Bundled panel.html must stay lean (<= 4.5 MiB), got ${Math.round(Buffer.byteLength(htmlText, 'utf8') / 1024)} KB`);
   assert.ok(htmlText.includes('Refresh live data (reopen pane after plugin UI updates)'), 'Bundled HTML must include clear Refresh tooltip copy');
   assert.ok(!htmlText.includes('Approve &amp; Ship') && !htmlText.includes('Bounce to Rework'), 'Bundled HTML must NOT include middleman Approve/Bounce buttons');
-  assert.ok(!htmlText.includes('Demo App') && !htmlText.includes("your-user"), 'Bundled HTML must be project-agnostic with zero hardcoded workspace names');
+  assert.ok(!htmlText.includes('C:\\Users\\') && !htmlText.includes('/Users/'), 'Bundled HTML must be project-agnostic with zero hardcoded personal user paths');
   console.log(`[PASS] ui://hivemind/panel.html verified (${Math.round(htmlText.length / 1024)} KB, Light/Dark + System, v3.1 consolidated Settings, zero middleman/hardcoded strings)`);
 
   // 3b. Verify usage_panel + auto-cleared Codex 5h + live Claude weekly + switch-only providers
@@ -529,24 +529,24 @@ try {
   const scratchRes = (await client.callTool({ name: 'usage_panel', arguments: { workspaceDir: fakeScratchDir } })).structuredContent;
   assert.ok(!scratchRes.swarm.projects.some((p) => p.id === 'scratch' || p.name.toLowerCase() === 'scratch' || (p.path || '').toLowerCase().includes('.gemini')), 'Scratch / .gemini/antigravity/brain/*/scratch MUST NEVER be registered as a project');
 
-  // Verify poisoned 'scratch' project with 3 bees cleanly migrates ALL 3 bees into real workspace ('Demo App') and deletes 'scratch'!
+  // Verify poisoned 'scratch' project with 3 bees cleanly migrates ALL 3 bees into real workspace ('Acme Cloud') and deletes 'scratch'!
   const migStatePath = path.join(tmpRoot, 'migration_test_swarm.json');
-  const demoAppFakeDir = path.join(tmpRoot, 'demo-workspace');
-  fs.mkdirSync(path.join(demoAppFakeDir, 'ProjectSettings'), { recursive: true });
-  fs.writeFileSync(path.join(demoAppFakeDir, 'ProjectSettings', 'ProjectSettings.asset'), 'PlayerSettings:\n  productName: Demo App\n', 'utf8');
+  const acmeFakeDir = path.join(tmpRoot, 'acme-cloud');
+  fs.mkdirSync(acmeFakeDir, { recursive: true });
+  fs.writeFileSync(path.join(acmeFakeDir, 'package.json'), JSON.stringify({ name: 'Acme Cloud' }), 'utf8');
   fs.writeFileSync(migStatePath, JSON.stringify({
     version: 4,
     protocol: 'full_send',
-    activeProjectId: 'demo-app',
+    activeProjectId: 'acme-cloud',
     projects: {
-      'demo-app': {
-        id: 'demo-app',
-        name: 'Demo App',
-        folder: 'demo-workspace',
-        path: demoAppFakeDir,
+      'acme-cloud': {
+        id: 'acme-cloud',
+        name: 'Acme Cloud',
+        folder: 'acme-cloud',
+        path: acmeFakeDir,
         bees: [],
         lastActiveAt: '2026-12-08T10:00:00.000Z',
-        header: { title: 'Demo App — Active Workspace', subtitle: 'Multi-Model Parallel Swarm', badge: 'Standby' },
+        header: { title: 'Acme Cloud — Active Workspace', subtitle: 'Multi-Model Parallel Swarm', badge: 'Standby' },
       },
       scratch: {
         id: 'scratch',
@@ -554,7 +554,7 @@ try {
         folder: 'scratch',
         path: fakeScratchDir,
         lastActiveAt: '2026-12-09T03:00:00.000Z',
-        header: { title: 'Round 98 Overhaul', subtitle: 'Migrated run', badge: 'Active' },
+        header: { title: 'API Gateway v4 Overhaul', subtitle: 'Migrated run', badge: 'Active' },
         bees: [
           { id: 'mig-bee-1', title: 'Migrated Worker 1', status: 'done', log: path.join(fakeScratchDir, 'b1.jsonl') },
           { id: 'mig-bee-2', title: 'Migrated Worker 2', status: 'done', log: path.join(fakeScratchDir, 'b2.jsonl') },
@@ -572,11 +572,11 @@ try {
   ], { env: { ...sharedEnv, HIVEMIND_SWARM_STATE_PATH: migStatePath }, encoding: 'utf8' });
   const migParsed = JSON.parse(migOut.trim());
   assert.ok(!migParsed.ids.includes('scratch'), 'Poisoned scratch project must be pruned after migrating its workers');
-  assert.equal(migParsed.activeId, 'demo-app', 'Migrated state must keep Demo App active');
-  assert.equal(migParsed.count, 3, 'ALL 3 bees from scratch must be migrated safely into Demo App (zero dropped workers)');
-  assert.equal(migParsed.title, 'Round 98 Overhaul', 'Active run header must migrate cleanly from scratch when Demo App was empty');
+  assert.equal(migParsed.activeId, 'acme-cloud', 'Migrated state must keep Acme Cloud active');
+  assert.equal(migParsed.count, 3, 'ALL 3 bees from scratch must be migrated safely into Acme Cloud (zero dropped workers)');
+  assert.equal(migParsed.title, 'API Gateway v4 Overhaul', 'Active run header must migrate cleanly from scratch when Acme Cloud was empty');
   const persistedMig = JSON.parse(fs.readFileSync(migStatePath, 'utf8'));
-  assert.ok(!persistedMig.projects.scratch && persistedMig.projects['demo-app'].bees.length === 3, 'Migration must persist cleanly to disk');
+  assert.ok(!persistedMig.projects.scratch && persistedMig.projects['acme-cloud'].bees.length === 3, 'Migration must persist cleanly to disk');
 
   // Calling usage_panel from a second workspace auto-registers Beta Quest with a clean empty board & global quotas intact
   const betaSnap = (await client.callTool({ name: 'usage_panel', arguments: { workspaceDir: projBetaDir } })).structuredContent;
