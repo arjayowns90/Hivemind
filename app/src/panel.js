@@ -451,7 +451,9 @@ let modelsActionStatus = '';
 let discoveredModels = null; // null | array from app_discover_models
 let pendingResetConfirm = null; // { providerId, providerName } | null
 let openDropdownId = null; // Bespoke floating popover dropdown ID
-let dropdownRegistry = new Map(); // id -> { options, onSelectAction, extraData }
+let openDropdownAnchorKey = ''; // Disambiguates multiple triggers for the same popover (e.g. Pipeline Step 3 vs High Council card)
+let dropdownRegistry = new Map(); // id -> { options, onSelectAction, extraData, multi, menuTitle, menuFooter }
+let queuedCouncilIds = null; // Coalesces rapid multi-select checkbox clicks while a save is in flight
 
 // Popovers & Slide-Over Drawers
 let queenMenuOpen = false;
@@ -813,9 +815,28 @@ function tipAttrs(title, body) {
   return `data-tip-title="${esc(title)}" data-tip-body="${esc(body)}"`;
 }
 
+function shortCouncilModelName(prov, id = '') {
+  const key = String(prov?.id || id || '').toLowerCase();
+  if (key === 'gemini_carbon') return 'Carbon';
+  if (key === 'gemini') return 'Neon';
+  if (key === 'claude') return 'Opus';
+  if (key === 'codex') return 'Astra';
+  if (key === 'codex_sol') return 'Sol';
+  if (key === 'fable') return 'Fable';
+  if (key === 'gclaude') return 'G-Claude';
+  return String(prov?.name || id || 'Model').replace(/^Claude\s+/i, '').replace(/^Gemini\s+4\s+/i, '').trim();
+}
+
+function formatCouncilSummary(councilIds, providers, maxNames = 3) {
+  const ids = Array.isArray(councilIds) ? councilIds : [];
+  const names = ids.map((id) => shortCouncilModelName((providers || []).find((p) => p.id === id), id));
+  if (names.length <= maxNames) return names.join(' · ');
+  return `${names.slice(0, maxNames).join(' · ')} +${names.length - maxNames}`;
+}
+
 // Bespoke Floating Glass Dropdown (replaces all native browser select controls)
 function renderCustomDropdown({ id, label, dotColor = '', subTag = '', className = '', disabled = false, ariaLabel = '', options = [], onSelectAction, extraData = {} }) {
-  dropdownRegistry.set(id, { options, onSelectAction, extraData });
+  dropdownRegistry.set(id, { options, onSelectAction, extraData, multi: false });
   const isOpen = !disabled && openDropdownId === id;
   return `
     <button type="button"
@@ -839,6 +860,51 @@ function renderActiveDropdownPortal() {
   if (!openDropdownId) return '';
   const cfg = dropdownRegistry.get(openDropdownId);
   if (!cfg) return '';
+  if (cfg.multi) {
+    const selectedCount = cfg.options.filter((o) => o.selected).length;
+    return `
+      <div id="hm-floating-dropdown" class="hm-dd-menu is-multi-menu" role="group" aria-label="${esc(cfg.menuTitle || 'Select models')}" data-dd-id="${esc(openDropdownId)}">
+        <div class="hm-dd-multi-head">
+          <div class="hm-dd-multi-head-left">
+            <span class="hm-dd-multi-title">${esc(cfg.menuTitle || 'Select models')}</span>
+            <span class="hm-mini-chip amber">${selectedCount} ${selectedCount === 1 ? 'model' : 'models'}</span>
+          </div>
+          <button type="button" class="hm-dd-multi-done" data-action="close-dropdown">Done</button>
+        </div>
+        <div class="hm-dd-multi-list" data-scroll="council-menu">
+          ${cfg.options.map((opt) => {
+            const isSoleSelected = Boolean(opt.selected) && selectedCount <= 1;
+            const isDisabled = Boolean(opt.disabled) || isSoleSelected;
+            return `
+              <button type="button"
+                      class="hm-dd-option is-multi ${opt.selected ? 'selected' : ''} ${opt.locked ? 'is-save-locked' : ''}"
+                      role="checkbox"
+                      aria-checked="${Boolean(opt.selected)}"
+                      data-action="toggle-dropdown-multi-option"
+                      data-dd-id="${esc(openDropdownId)}"
+                      data-value="${esc(opt.value)}"
+                      ${isSoleSelected ? 'title="Review Council requires at least 1 model"' : ''}
+                      ${isDisabled ? 'disabled' : ''}>
+                <span class="hm-dd-opt-left">
+                  <span class="hm-dd-checkbox ${opt.selected ? 'is-checked' : ''}" aria-hidden="true">${opt.selected ? ICONS.check : ''}</span>
+                  ${opt.dotColor ? `<span class="hm-dot" style="width:7px;height:7px;background:${opt.dotColor}"></span>` : ''}
+                  <span class="hm-dd-opt-copy">
+                    <span class="hm-dd-opt-name">
+                      <span>${esc(opt.label)}</span>
+                      ${opt.seatTag ? `<span class="hm-council-seat-lead">${esc(opt.seatTag)}</span>` : ''}
+                    </span>
+                    ${opt.sub ? `<span class="hm-dd-opt-sub">${esc(opt.sub)}</span>` : ''}
+                  </span>
+                </span>
+                <span class="hm-dd-opt-right">
+                  ${opt.locked ? `<span class="hm-lock-tag">${ICONS.lock}Save</span>` : (opt.badge ? `<span class="hm-mini-chip ${opt.badgeCls || ''}">${esc(opt.badge)}</span>` : '')}
+                </span>
+              </button>`;
+          }).join('')}
+        </div>
+        ${cfg.menuFooter ? `<div class="hm-dd-multi-foot">${esc(cfg.menuFooter)}</div>` : ''}
+      </div>`;
+  }
   return `
     <div id="hm-floating-dropdown" class="hm-dd-menu" role="listbox" data-dd-id="${esc(openDropdownId)}">
       ${cfg.options.map((opt) => `
@@ -869,16 +935,21 @@ function renderActiveDropdownPortal() {
 function positionFloatingDropdown() {
   if (!openDropdownId) return;
   const menu = document.getElementById('hm-floating-dropdown');
-  const trigger = document.querySelector(`[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"]`);
+  const anchoredSelector = openDropdownAnchorKey
+    ? `[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"][data-dd-anchor="${CSS.escape(openDropdownAnchorKey)}"]`
+    : '';
+  const trigger = (anchoredSelector ? document.querySelector(anchoredSelector) : null)
+    || document.querySelector(`[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"]`);
   if (!menu || !trigger) return;
 
+  const isMulti = menu.classList.contains('is-multi-menu');
   const tRect = trigger.getBoundingClientRect();
-  menu.style.minWidth = `${Math.max(210, Math.round(tRect.width))}px`;
+  menu.style.minWidth = `${Math.max(isMulti ? 316 : 210, Math.round(tRect.width))}px`;
   const mRect = menu.getBoundingClientRect();
   const pad = 10;
   const gap = 6;
 
-  let left = tRect.left;
+  let left = isMulti ? (tRect.right - mRect.width) : tRect.left;
   if (left + mRect.width > window.innerWidth - pad) {
     left = tRect.right - mRect.width;
   }
@@ -893,6 +964,17 @@ function positionFloatingDropdown() {
 
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => {
+    if (openDropdownId) positionFloatingDropdown();
+  });
+  document.addEventListener('scroll', (e) => {
+    if (!openDropdownId) return;
+    if (e.target && e.target.closest && e.target.closest('.hm-dd-menu')) return;
+    positionFloatingDropdown();
+  }, true);
 }
 
 function modelDotColor(model, provider) {
@@ -993,6 +1075,12 @@ function findBeeById(id) {
 
 function getWorkflow(usage) {
   const wf = usage?.workflow || {};
+  const fallbackPrimary = wf.roles?.secondReviewer || 'gemini_carbon';
+  const rawCouncil = Array.isArray(wf.roles?.councilReviewers) && wf.roles.councilReviewers.length > 0
+    ? wf.roles.councilReviewers
+    : [fallbackPrimary, 'claude', 'codex'];
+  const councilReviewers = [...new Set(rawCouncil.filter((id) => typeof id === 'string' && id.trim()))];
+  if (councilReviewers.length === 0) councilReviewers.push('gemini_carbon');
   return {
     maxSelfLoopTries: wf.maxSelfLoopTries ?? 5,
     maxEscalationTries: wf.maxEscalationTries ?? 3,
@@ -1010,7 +1098,8 @@ function getWorkflow(usage) {
     roles: {
       worker: wf.roles?.worker || 'codex_sol',
       escalation: wf.roles?.escalation || 'codex',
-      secondReviewer: wf.roles?.secondReviewer || 'gemini_carbon',
+      secondReviewer: councilReviewers[0] || 'gemini_carbon',
+      councilReviewers,
       finalReviewer: wf.roles?.finalReviewer || 'claude',
       queen: wf.roles?.queen || usage?.queen?.providerId || 'gemini',
     },
@@ -2016,7 +2105,13 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
   const pQueen = findP(wf.roles.queen, 'Gemini 4 Neon');
   const pIter = findP(wf.roles.worker, 'GPT-6.2-Sol');
   const pEsc = findP(wf.roles.escalation, 'GPT-6.2-Astra');
-  const pRev = findP(wf.roles.secondReviewer, 'Gemini 4 Carbon');
+  const councilIds = wf.roles.councilReviewers || [wf.roles.secondReviewer || 'gemini_carbon'];
+  const councilDots = councilIds.slice(0, 6).map((id) => {
+    const p = providers.find((x) => x.id === id);
+    return modelDotColor(p?.name || id, p?.vendor || id);
+  });
+  const councilRosterShort = formatCouncilSummary(councilIds, providers, councilIds.length > 3 ? 2 : 3);
+  const councilRosterFull = councilIds.map((id) => shortCouncilModelName(providers.find((x) => x.id === id), id)).join(' · ');
 
   const workingCount = nonQueenWorkers.filter((b) => b.status === 'working').length;
   const escCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
@@ -2043,7 +2138,7 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <div>
             <h2 class="hm-card-title">Pipeline &amp; Quality Gate Topology</h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Live routing flow synced with Settings · Target ≥${wf.targetQualityScore}/10</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Live routing flow synced with Settings · ${councilIds.length}-Model Council (${esc(councilRosterFull)}) · Target ≥${wf.targetQualityScore}/10</div>
           </div>
           <div style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap">
             <div class="hm-graph-legend">
@@ -2062,7 +2157,7 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
         </div>
 
         <div class="hm-graph-svg-wrap">
-          <svg class="hm-graph-svg" viewBox="0 0 920 214" role="img" aria-label="Queen Bee to Iterator, Auto-Escalator, 2nd-Opinion Reviewer, and Sign-Off graph">
+          <svg class="hm-graph-svg" viewBox="0 0 920 220" role="img" aria-label="Queen Bee to Iterator, Auto-Escalator, ${councilIds.length}-Model Review Council, and Sign-Off graph">
             <defs>
               <marker id="hm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -2070,47 +2165,48 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
             </defs>
 
             <!-- Primary forward edges -->
-            <path class="hm-g-edge is-primary" d="M 166 72 C 194 72, 196 72, 218 72" marker-end="url(#hm-arrow)"/>
-            <path class="hm-g-edge is-escalate" d="M 382 72 C 408 72, 412 72, 434 72" marker-end="url(#hm-arrow)"/>
-            <path class="hm-g-edge" d="M 598 72 C 624 72, 628 72, 650 72" marker-end="url(#hm-arrow)"/>
-            <!-- Fast-pass bypass arc: Iterator directly to Review -> Ship -->
-            <path class="hm-g-edge is-fast" d="M 300 108 C 300 148, 732 148, 732 110" marker-end="url(#hm-arrow)"/>
-            <text class="hm-g-edge-lbl" x="516" y="156" text-anchor="middle">Fast-pass ≥${wf.targetQualityScore}/10 skips Auto-Escalator</text>
+            <path class="hm-g-edge is-primary" d="M 170 71 C 194 71, 198 71, 218 71" marker-end="url(#hm-arrow)"/>
+            <path class="hm-g-edge is-escalate" d="M 386 71 C 410 71, 414 71, 434 71" marker-end="url(#hm-arrow)"/>
+            <path class="hm-g-edge" d="M 606 71 C 630 71, 634 71, 654 71" marker-end="url(#hm-arrow)"/>
+            <!-- Fast-pass bypass arc: Iterator directly to Review Council -> Ship -->
+            <path class="hm-g-edge is-fast" d="M 305 112 C 305 154, 736 154, 736 114" marker-end="url(#hm-arrow)"/>
+            <text class="hm-g-edge-lbl" x="520" y="162" text-anchor="middle">Fast-pass ≥${wf.targetQualityScore}/10 skips Auto-Escalator</text>
 
             <!-- Rework & dispatch feedback arc from Sign-Off back to Queen Bee -->
-            <path class="hm-g-edge is-rework" d="M 814 108 C 814 192, 88 192, 88 110" marker-end="url(#hm-arrow)"/>
-            <text class="hm-g-edge-lbl" x="452" y="204" text-anchor="middle">Queen Bee sign-off &amp; wave dispatch loop</text>
+            <path class="hm-g-edge is-rework" d="M 832 112 C 832 198, 92 198, 92 114" marker-end="url(#hm-arrow)"/>
+            <text class="hm-g-edge-lbl" x="462" y="210" text-anchor="middle">Queen Bee sign-off &amp; wave dispatch loop</text>
 
             <!-- Node 0: Queen Bee Orchestrator -->
-            <g class="hm-g-node is-queen" transform="translate(12, 32)">
-              <rect width="154" height="76" rx="10"/>
-              <text class="hm-g-kicker" x="14" y="21">ORCHESTRATOR</text>
-              <text class="hm-g-title" x="14" y="41">Queen Bee</text>
-              <text class="hm-g-sub" x="14" y="59">${esc(pQueen.slice(0, 19))}</text>
+            <g class="hm-g-node is-queen" transform="translate(14, 30)">
+              <rect width="156" height="82" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="22">ORCHESTRATOR</text>
+              <text class="hm-g-title" x="14" y="43">Queen Bee</text>
+              <text class="hm-g-sub" x="14" y="63">${esc(pQueen.slice(0, 19))}</text>
             </g>
 
             <!-- Node 1: Iterator -->
-            <g class="hm-g-node is-iter" transform="translate(224, 32)">
-              <rect width="158" height="76" rx="10"/>
-              <text class="hm-g-kicker" x="14" y="21">01 · MAX ${wf.maxSelfLoopTries} TRIES</text>
-              <text class="hm-g-title" x="14" y="41">Iterator</text>
-              <text class="hm-g-sub" x="14" y="59">${esc(pIter.slice(0, 17))} · ${nonQueenWorkers.length}</text>
+            <g class="hm-g-node is-iter" transform="translate(224, 30)">
+              <rect width="162" height="82" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="22">01 · MAX ${wf.maxSelfLoopTries} TRIES</text>
+              <text class="hm-g-title" x="14" y="43">Iterator</text>
+              <text class="hm-g-sub" x="14" y="63">${esc(pIter.slice(0, 17))} · ${nonQueenWorkers.length}</text>
             </g>
 
             <!-- Node 2: Auto-Escalator -->
-            <g class="hm-g-node is-esc" transform="translate(440, 32)">
-              <rect width="158" height="76" rx="10"/>
-              <text class="hm-g-kicker" x="14" y="21">02 · MAX ${wf.maxEscalationTries} TRIES</text>
-              <text class="hm-g-title" x="14" y="41">Auto-Escalator</text>
-              <text class="hm-g-sub" x="14" y="59">${esc(pEsc.slice(0, 15))} · ${escCount}</text>
+            <g class="hm-g-node is-esc" transform="translate(440, 30)">
+              <rect width="166" height="82" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="22">02 · MAX ${wf.maxEscalationTries} TRIES</text>
+              <text class="hm-g-title" x="14" y="43">Auto-Escalator</text>
+              <text class="hm-g-sub" x="14" y="63">${esc(pEsc.slice(0, 15))} · ${escCount}</text>
             </g>
 
-            <!-- Node 3: 2nd-Opinion Reviewer -->
-            <g class="hm-g-node is-rev" transform="translate(656, 32)">
-              <rect width="158" height="76" rx="10"/>
-              <text class="hm-g-kicker" x="14" y="21">03 · 04 SIGN-OFF</text>
-              <text class="hm-g-title" x="14" y="41">Review → Ship</text>
-              <text class="hm-g-sub" x="14" y="59">${esc(pRev.slice(0, 12))} · ${approvedCount}/${secondReviewedCount}</text>
+            <!-- Node 3: Multi-Model Review Council -> Ship -->
+            <g class="hm-g-node is-rev" transform="translate(660, 30)">
+              <rect width="246" height="82" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="22">03 · ${councilIds.length}-MODEL COUNCIL · 04</text>
+              ${councilDots.map((col, idx) => `<circle cx="${232 - (councilDots.length - 1 - idx) * 10}" cy="18" r="3.4" style="fill:${col}"/>`).join('')}
+              <text class="hm-g-title" x="14" y="43">Review Council → Ship</text>
+              <text class="hm-g-sub" x="14" y="63">${esc(councilRosterShort)} · ${approvedCount}/${secondReviewedCount}</text>
             </g>
           </svg>
         </div>
@@ -2185,7 +2281,8 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
   // LIVE SYNC with Settings: render ONLY enabled pipeline KPI columns!
   const kpiCells = [];
   if (wf.stages.secondReviewer) {
-    kpiCells.push(['2nd Review', Number.isFinite(carbonVal) ? `${carbonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
+    const councilCount = (wf.roles.councilReviewers || []).length;
+    kpiCells.push([councilCount > 1 ? `Council (${councilCount})` : 'Review Council', Number.isFinite(carbonVal) ? `${carbonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
   }
   if (wf.stages.queenSignoff) {
     kpiCells.push(['Queen Sign-Off', Number.isFinite(neonVal) ? `${neonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
@@ -2343,7 +2440,10 @@ function renderRightRail(usage, reviewQueue, wf) {
             if (wf.roles.queen === p.id && wf.stages.queenSignoff) roleHints.push('Queen Bee');
             if (wf.roles.worker === p.id && wf.stages.fastBuilder) roleHints.push('Iterator');
             if (wf.roles.escalation === p.id && wf.stages.escalation) roleHints.push('Auto-Escalator');
-            if (wf.roles.secondReviewer === p.id && wf.stages.secondReviewer) roleHints.push('2nd-Opinion Reviewer');
+            const councilIdx = (wf.roles.councilReviewers || []).indexOf(p.id);
+            if (councilIdx >= 0 && wf.stages.secondReviewer) {
+              roleHints.push(councilIdx === 0 ? 'Review Council (Lead)' : 'Review Council');
+            }
             const tooltip = [
               p.modelLabel,
               roleHints.length ? `Roles: ${roleHints.join(', ')}` : '',
@@ -2397,10 +2497,16 @@ function renderRightRail(usage, reviewQueue, wf) {
 }
 
 // --- Models & Quota Tab ---
-function renderModelsView(usage) {
+function renderModelsView(usage, wf) {
   const pace = usage.pace;
   const allProviders = usage.providers || [];
   const providers = allProviders.filter((p) => !p.hidden);
+  const councilIds = wf?.roles?.councilReviewers || [wf?.roles?.secondReviewer || 'gemini_carbon'];
+  const councilSummary = formatCouncilSummary(councilIds, allProviders, 3);
+  const councilDotsHtml = councilIds.slice(0, 5).map((id) => {
+    const cp = allProviders.find((x) => x.id === id);
+    return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
+  }).join('');
   const codex = allProviders.find((p) => p.id === 'codex');
   const claude = allProviders.find((p) => p.id === 'claude');
   const gemini = allProviders.find((p) => p.id === 'gemini');
@@ -2497,7 +2603,10 @@ function renderModelsView(usage) {
           <span class="hm-routing-label">Live active routing</span>
           ${routeChip('Worker', usage.routes?.worker)}
           ${routeChip('Queen Bee', usage.routes?.head)}
-          ${routeChip('Reviewer', usage.routes?.review)}
+          <span class="hm-route-chip" title="Pipeline Step 3 Review Council: ${esc(councilIds.map((id) => allProviders.find((x) => x.id === id)?.name || id).join(', '))}">
+            <span class="hm-council-dots-stack">${councilDotsHtml}</span>
+            <span>Council (${councilIds.length}) → ${esc(councilSummary)}</span>
+          </span>
         </div>
         <span class="hm-save-lock-badge" ${tipAttrs('Strict Save Lock', 'Any provider switched to Save is hard-locked across the router, Queen Bee picker, and CLI tools — HiveMind will NEVER spend its quota, even under Full Send.')}>
           ${ICONS.shield}
@@ -2783,9 +2892,16 @@ function renderModelsView(usage) {
                     <div class="hm-pt-model">
                       <span class="hm-dot" style="background:${dotColor}"></span>
                       <div>
-                        <div class="hm-pt-model-name" style="display:inline-flex;align-items:center;gap:6px">
+                        <div class="hm-pt-model-name" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
                           <span>${esc(displayName)}</span>
                           ${p.isCustom ? '<span class="hm-mini-chip" style="font-size:9.5px;padding:0 5px">Custom</span>' : ''}
+                          ${wf?.roles?.queen === p.id ? '<span class="hm-mini-chip amber" style="font-size:9.5px;padding:0 5px">Queen</span>' : ''}
+                          ${(() => {
+                            const cIdx = councilIds.indexOf(p.id);
+                            if (cIdx === 0) return '<span class="hm-mini-chip teal" style="font-size:9.5px;padding:0 5px">Council Lead</span>';
+                            if (cIdx > 0) return '<span class="hm-mini-chip teal" style="font-size:9.5px;padding:0 5px">Council</span>';
+                            return '';
+                          })()}
                         </div>
                         <div class="hm-pt-model-sub">${esc(providerSubtitle(p))}</div>
                       </div>
@@ -2871,10 +2987,49 @@ function renderSettingsView(usage, swarm, wf) {
   const findProv = (id) => providers.find((p) => p.id === id) || providers[0];
   const pWorker = findProv(wf.roles.worker);
   const pEsc = findProv(wf.roles.escalation);
-  const pSecond = findProv(wf.roles.secondReviewer);
   const pQueen = findProv(wf.roles.queen);
 
-  const secondOn = wf.secondReviewPolicy !== 'off';
+  const councilIds = wf.roles.councilReviewers || [wf.roles.secondReviewer || 'gemini_carbon'];
+  const councilSet = new Set(councilIds);
+  const councilOptions = providers.map((p) => {
+    const isSave = p.priority === 'SAVE';
+    const isUnavail = p.installed === false;
+    const isSelected = councilSet.has(p.id);
+    const seatIndex = councilIds.indexOf(p.id);
+    const lockedOut = isSave && !isSelected;
+    const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
+      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
+      : p.modelLabel;
+    const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
+    const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
+    return {
+      value: p.id,
+      label: p.name,
+      sub: lockedOut
+        ? 'Save-locked · unlock in Models & quota'
+        : (isSave && isSelected ? 'Save-locked · click to remove or unlock' : quotaSub),
+      dotColor: modelDotColor(p.name, p.vendor || p.id),
+      badge,
+      badgeCls,
+      seatTag: seatIndex === 0 ? 'Lead' : '',
+      locked: isSave,
+      disabled: lockedOut || (isUnavail && !isSelected),
+      selected: isSelected,
+    };
+  });
+  dropdownRegistry.set('role-councilReviewers', {
+    options: councilOptions,
+    onSelectAction: 'toggle-council-reviewer',
+    extraData: { roleKey: 'councilReviewers' },
+    multi: true,
+    menuTitle: 'Review Council',
+    menuFooter: 'Seat #1 leads High Council · All selected models review & score in parallel',
+  });
+  const councilMenuOpen = openDropdownId === 'role-councilReviewers';
+  const councilDotsHtml = councilIds.slice(0, 5).map((id) => {
+    const cp = providers.find((p) => p.id === id);
+    return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
+  }).join('');
 
   return `
     <div class="hm-stage">
@@ -2887,9 +3042,9 @@ function renderSettingsView(usage, swarm, wf) {
           <div>
             <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
               <span>Pipeline Workflow</span>
-              ${renderInfoTip('4-Step Autonomous Pipeline', 'Every task flows through Iterator → Auto-Escalator → 2nd-Opinion Reviewer → Queen Bee Sign-Off. Hover any stage name to see its exact role, or click any model pill to swap models live.')}
+              ${renderInfoTip('4-Step Autonomous Pipeline', 'Every task flows through Iterator → Auto-Escalator → Review Council → Queen Bee Sign-Off. Hover any stage name to see its exact role, swap single-model steps inline, or multi-select any number of models in Step 3 Review Council.')}
             </h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Swap any step's model inline — synced live with Overview and the Queen Bee picker</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Swap any step's model or edit the multi-model Review Council inline — synced live with High Council, Graph &amp; Overview</div>
           </div>
           ${settingsStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(settingsStatus)}</span>` : ''}
         </div>
@@ -2955,33 +3110,72 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
           </div>
 
-          <!-- Step 3: 2nd-Opinion Reviewer (Required — always ON) -->
-          <div class="hm-wf-row">
-            <div class="hm-wf-left" ${tipAttrs('Step 3 · 2nd-Opinion Reviewer (Required)', 'Independent cross-model read-only auditor (Carbon, Opus, Sonnet, Astra, or any model). Every deliverable receives an independent 2nd-opinion audit before Queen Bee sign-off.')}>
-              <span class="hm-wf-step-num">3</span>
-              <div class="hm-wf-copy">
-                <div class="hm-wf-title-row">
-                  <span class="hm-wf-title">2nd-Opinion Reviewer</span>
+          <!-- Step 3: Multi-Model Review Council (Required — synced with High Council) -->
+          <div class="hm-wf-row is-council">
+            <div class="hm-wf-row-main">
+              <div class="hm-wf-left" ${tipAttrs('Step 3 · Review Council (Required)', 'Multi-model read-only audit & parallel scoring council before Queen Bee sign-off. Select 1, 2, 3, 4, 5+ models — Seat #1 leads High Council while every selected model independently reviews and scores deliverables.')}>
+                <span class="hm-wf-step-num">3</span>
+                <div class="hm-wf-copy">
+                  <div class="hm-wf-title-row">
+                    <span class="hm-wf-title">Review Council</span>
+                    <span class="hm-mini-chip amber">${councilIds.length} ${councilIds.length === 1 ? 'model' : 'models'}</span>
+                  </div>
+                  <div class="hm-wf-desc">Multi-model read-only audit &amp; parallel scoring before sign-off · synced with High Council</div>
                 </div>
-                <div class="hm-wf-desc">Independent cross-model read-only audit before final sign-off</div>
+              </div>
+              <div class="hm-wf-controls">
+                <button type="button"
+                        class="hm-dd-trigger is-stage-model is-council-trigger ${councilMenuOpen ? 'is-open' : ''}"
+                        data-action="toggle-dropdown"
+                        data-dd-id="role-councilReviewers"
+                        data-dd-anchor="pipeline-step-3"
+                        aria-expanded="${councilMenuOpen}"
+                        aria-label="Edit Review Council models (${councilIds.length} selected)">
+                  <span class="hm-dd-trigger-left">
+                    <span class="hm-council-dots-stack">${councilDotsHtml}</span>
+                    <span class="hm-dd-label">Edit Council</span>
+                    <span class="hm-dd-subtag">${councilIds.length} active</span>
+                  </span>
+                  ${ICONS.chevronDown}
+                </button>
+                <div class="hm-wf-policy-slot">
+                  <span class="hm-req-pill">Required</span>
+                </div>
               </div>
             </div>
-            <div class="hm-wf-controls">
-              ${renderCustomDropdown({
-                id: 'role-secondReviewer',
-                className: 'is-stage-model',
-                label: pSecond?.name || 'Gemini 4 Carbon',
-                dotColor: modelDotColor(pSecond?.name, pSecond?.vendor || pSecond?.id),
-                subTag: priorityDisplayLabel(pSecond?.priority),
-                disabled: busy,
-                ariaLabel: 'Model for 2nd-Opinion Reviewer',
-                onSelectAction: 'change-role',
-                extraData: { roleKey: 'secondReviewer' },
-                options: buildModelOptions(wf.roles.secondReviewer, false),
-              })}
-              <div class="hm-wf-policy-slot">
-                <span class="hm-req-pill">Required</span>
-              </div>
+
+            <div class="hm-wf-council-tray" aria-label="Selected Review Council models">
+              ${councilIds.map((id, idx) => {
+                const cp = providers.find((p) => p.id === id);
+                const name = cp?.name || id;
+                const dotCol = modelDotColor(name, cp?.vendor || id);
+                const isSave = cp?.priority === 'SAVE';
+                return `
+                  <span class="hm-council-seat-chip ${idx === 0 ? 'is-lead' : ''} ${isSave ? 'is-save-warn' : ''}"
+                        title="${esc(idx === 0 ? `${name} · Seat #1 (Review Council Lead & High Council R1/R3)` : `${name} · Seat #${idx + 1} (Parallel Auditor & High Council R2)`)}${isSave ? ' · Save-locked in Models & quota' : ''}">
+                    <span class="hm-dot" style="width:7px;height:7px;background:${dotCol}"></span>
+                    <span class="hm-council-chip-name">${esc(name)}</span>
+                    ${idx === 0 ? '<span class="hm-council-seat-lead">Lead</span>' : ''}
+                    ${isSave ? `<span class="hm-council-chip-lock" aria-label="Save-locked">${ICONS.lock}</span>` : ''}
+                    ${councilIds.length > 1 ? `
+                      <button type="button" class="hm-council-seat-remove"
+                              data-action="remove-council-seat"
+                              data-provider="${esc(id)}"
+                              title="Remove ${esc(name)} from Review Council"
+                              aria-label="Remove ${esc(name)}">×</button>
+                    ` : ''}
+                  </span>`;
+              }).join('')}
+              <button type="button"
+                      class="hm-council-add-chip ${councilMenuOpen && openDropdownAnchorKey === 'pipeline-add-chip' ? 'is-open' : ''}"
+                      data-action="toggle-dropdown"
+                      data-dd-id="role-councilReviewers"
+                      data-dd-anchor="pipeline-add-chip"
+                      aria-expanded="${councilMenuOpen && openDropdownAnchorKey === 'pipeline-add-chip'}"
+                      aria-label="Add or edit Review Council models">
+                <span aria-hidden="true">+</span>
+                <span>Add model</span>
+              </button>
             </div>
           </div>
 
@@ -3127,7 +3321,7 @@ function renderSettingsView(usage, swarm, wf) {
       </div>
 
       <!-- High Council, Quick Decision & Swarm Guardrails -->
-      ${renderCouncilAndGuardrailsCard({ rolesConfig, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc })}
+      ${renderCouncilAndGuardrailsCard({ rolesConfig, workflow: wf, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor, priorityDisplayLabel, esc })}
 
       <!-- Row 3 (Compact): Seasonal Inspector Scrim Diorama & Visual Effects Toggles -->
       ${(() => {
@@ -3343,10 +3537,12 @@ function renderInspectorDrawer(bee, wf) {
     secondStageCls = 'approved';
   }
 
+  const councilIds = wf.roles?.councilReviewers || [wf.roles?.secondReviewer || 'gemini_carbon'];
+  const councilStageLabel = councilIds.length > 1 ? `Review Council (${councilIds.length})` : 'Review Council';
   const stages = [
     ['01', 'Iterator', bee.solAttempts > 0 ? `Iterator tries ${bee.solAttempts}/${builderMax}` : 'No iterator tries', scoreLabel(solScore), 'neutral'],
     ['02', 'Auto-Escalator', bee.escalatedToAstra ? `Auto-Escalator tries ${escCount}/${escMax}` : (solScore >= wf.targetQualityScore ? 'Skipped · Passed' : 'Standby'), scoreLabel(astraScore), bee.escalatedToAstra ? 'escalated' : 'neutral'],
-    ['03', '2nd-Opinion Reviewer', secondStageState, scoreLabel(bee.carbonScore), secondStageCls],
+    ['03', councilStageLabel, secondStageState, scoreLabel(bee.carbonScore), secondStageCls],
     ['04', 'Queen Bee Sign-Off', verdict, scoreLabel(bee.neonScore), gate],
   ];
 
@@ -3441,10 +3637,10 @@ function renderInspectorDrawer(bee, wf) {
 
           <article class="hm-note-card carbon">
             <div class="hm-note-head">
-              <h4>2nd-Opinion Reviewer</h4>
+              <h4>${esc(councilStageLabel)}</h4>
               <span class="hm-gate ${secondStageCls}">${esc(secondStageState)}</span>
             </div>
-            <p class="hm-note-text">${esc(carbonNote || (Number.isFinite(bee.carbonScore) ? `Score recorded (${bee.carbonScore}/10). Written notes unavailable in current record.` : (secondPolicy === 'off' ? '2nd-opinion review disabled in Settings.' : (secondPolicy === 'mandatory' ? (bee.historicalShipped || gate === 'approved' ? 'Shipped in earlier round.' : 'Required cross-model audit pending before final sign-off.') : 'Optional review. No score recorded.'))))}</p>
+            <p class="hm-note-text">${esc(carbonNote || (Number.isFinite(bee.carbonScore) ? `Score recorded (${bee.carbonScore}/10). Written notes unavailable in current record.` : (secondPolicy === 'off' ? 'Review Council disabled in Settings.' : (secondPolicy === 'mandatory' ? (bee.historicalShipped || gate === 'approved' ? 'Shipped in earlier round.' : 'Required multi-model council audit pending before final sign-off.') : 'Optional review. No score recorded.'))))}</p>
           </article>
 
           <article class="hm-note-card">
@@ -3533,7 +3729,7 @@ function render() {
   let subTabsHtml = '';
   let mainStageBodyHtml = '';
   if (activeNav === 'models') {
-    mainStageBodyHtml = renderModelsView(usage);
+    mainStageBodyHtml = renderModelsView(usage, wf);
   } else if (activeNav === 'settings') {
     mainStageBodyHtml = renderSettingsView(usage, swarm, wf);
   } else {
@@ -3715,7 +3911,7 @@ async function runTool(name, args = {}) {
 }
 
 async function pollSnapshot() {
-  if (inFlightPoll || busy || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil) return;
+  if (inFlightPoll || busy || openDropdownId || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil) return;
   inFlightPoll = true;
   const version = mutationVersion;
   try {
@@ -5140,6 +5336,45 @@ document.addEventListener('compositionend', (e) => {
   }
 });
 
+function saveCouncilReviewers(nextIds) {
+  const clean = [...new Set((Array.isArray(nextIds) ? nextIds : []).filter((id) => typeof id === 'string' && id.trim()))];
+  if (clean.length === 0) {
+    settingsStatus = 'Keep at least 1 model in Review Council.';
+    render();
+    return;
+  }
+  // Optimistic update so multi-select toggles respond in 0ms
+  if (payload?.usage) {
+    payload.usage.workflow = payload.usage.workflow || {};
+    payload.usage.workflow.roles = {
+      ...(payload.usage.workflow.roles || {}),
+      councilReviewers: clean,
+      secondReviewer: clean[0],
+    };
+  }
+  settingsStatus = `Saving Council (${clean.length})…`;
+  render();
+  if (busy) {
+    queuedCouncilIds = clean;
+    return;
+  }
+  const flushSave = (idsToSave) => {
+    void runTool('app_update_workflow_settings', { roles: { councilReviewers: idsToSave } }).then((res) => {
+      if (queuedCouncilIds) {
+        const pending = queuedCouncilIds;
+        queuedCouncilIds = null;
+        flushSave(pending);
+        return;
+      }
+      settingsStatus = res.ok
+        ? `Council saved (${idsToSave.length} ${idsToSave.length === 1 ? 'model' : 'models'}) · synced`
+        : (res.error || 'Could not update Review Council.');
+      render();
+    });
+  };
+  flushSave(clean);
+}
+
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
@@ -5153,7 +5388,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    if (openDropdownId) { openDropdownId = null; render(); return; }
+    if (openDropdownId) { openDropdownId = null; openDropdownAnchorKey = ''; render(); return; }
     if (lightboxProof) { lightboxProof = null; render(); return; }
     if (selectedBeeId) { closeInspector(); return; }
     if (issuesDrawerOpen) { issuesDrawerOpen = false; render(); return; }
@@ -5167,8 +5402,9 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('click', (e) => {
   // Click-outside closes open popovers cleanly
-  if (openDropdownId && !e.target.closest('.hm-dd-trigger') && !e.target.closest('.hm-dd-menu')) {
+  if (openDropdownId && !e.target.closest('[data-action="toggle-dropdown"]') && !e.target.closest('.hm-dd-trigger') && !e.target.closest('.hm-dd-menu')) {
     openDropdownId = null;
+    openDropdownAnchorKey = '';
     render();
   }
   if (queenMenuOpen && !e.target.closest('.hm-queen-wrap')) {
@@ -5188,10 +5424,63 @@ document.addEventListener('click', (e) => {
 
   if (action === 'toggle-dropdown') {
     const id = el.dataset.ddId;
-    openDropdownId = openDropdownId === id ? null : id;
+    const anchorKey = el.dataset.ddAnchor || '';
+    if (openDropdownId === id && openDropdownAnchorKey === anchorKey) {
+      openDropdownId = null;
+      openDropdownAnchorKey = '';
+    } else {
+      openDropdownId = id;
+      openDropdownAnchorKey = anchorKey;
+    }
     queenMenuOpen = false;
     hideFloatingTooltip();
     render();
+    return;
+  }
+  if (action === 'close-dropdown') {
+    openDropdownId = null;
+    openDropdownAnchorKey = '';
+    render();
+    return;
+  }
+  if (action === 'toggle-dropdown-multi-option') {
+    const id = el.dataset.ddId;
+    const val = el.dataset.value;
+    const cfg = dropdownRegistry.get(id);
+    if (!cfg || !val) { render(); return; }
+    if (cfg.onSelectAction === 'toggle-council-reviewer') {
+      const wf = getWorkflow(payload?.usage);
+      const cur = [...(wf.roles.councilReviewers || [])];
+      const idx = cur.indexOf(val);
+      let next;
+      if (idx >= 0) {
+        if (cur.length <= 1) {
+          settingsStatus = 'Review Council requires at least 1 model.';
+          render();
+          return;
+        }
+        next = cur.filter((x) => x !== val);
+      } else {
+        next = [...cur, val];
+      }
+      saveCouncilReviewers(next);
+    }
+    return;
+  }
+  if (action === 'remove-council-seat') {
+    const pid = el.dataset.provider;
+    if (!pid) return;
+    const wf = getWorkflow(payload?.usage);
+    const cur = [...(wf.roles.councilReviewers || [])];
+    if (cur.length <= 1) {
+      settingsStatus = 'Review Council requires at least 1 model.';
+      render();
+      return;
+    }
+    const next = cur.filter((x) => x !== pid);
+    if (next.length > 0 && next.length !== cur.length) {
+      saveCouncilReviewers(next);
+    }
     return;
   }
   if (action === 'select-dropdown-option') {
@@ -5199,6 +5488,7 @@ document.addEventListener('click', (e) => {
     const val = el.dataset.value;
     const cfg = dropdownRegistry.get(id);
     openDropdownId = null;
+    openDropdownAnchorKey = '';
     if (!cfg) { render(); return; }
     if (cfg.onSelectAction === 'filter-run') {
       runFilter = val || 'all';
@@ -5513,6 +5803,7 @@ document.addEventListener('click', (e) => {
     if (!['overview', 'board', 'members', 'graph'].includes(next)) return;
     if (next === projectSubTab) return;
     openDropdownId = null;
+    openDropdownAnchorKey = '';
     queenMenuOpen = false;
     runStageWaveTransition({
       instantHighlight: () => {
@@ -5546,6 +5837,7 @@ document.addEventListener('click', (e) => {
     const changed = nextNav !== activeNav || (nextNav === 'project' && nextSub !== projectSubTab);
     queenMenuOpen = false;
     openDropdownId = null;
+    openDropdownAnchorKey = '';
     settingsStatus = '';
     hideFloatingTooltip();
     if (!changed) {
@@ -5613,6 +5905,7 @@ document.addEventListener('click', (e) => {
     projMenuOpen = false;
     queenMenuOpen = false;
     openDropdownId = null;
+    openDropdownAnchorKey = '';
     hideFloatingTooltip();
     if (pid === payload?.swarm?.activeProjectId) {
       if (activeNav === 'project') return;
