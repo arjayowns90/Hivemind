@@ -1,59 +1,70 @@
-# Hivemind Rules (AI Usage Budgets + Swarm Orchestration + Protocols)
+﻿# HiveMind Control, Usage Budget & Protocol Rules
 
-## Opening the UI
-- **Always call `hivemind_panel`** whenever the user asks to open Hivemind, view usage bars, inspect swarm workers, change settings, or switch projects. NEVER point the user to Antigravity's built-in Swarm UI when they want Hivemind.
+These rules are permanently active whenever the **HiveMind** plugin is enabled.
 
-## Planning vs Execution Gate
-- Treat new ideas, architectural changes, and visual feedback as **planning first** — clarify ambiguous terms, resolve open questions, and record the approved plan in the active project's plan file (`planned.md` if present, otherwise `hive.md`).
-- **Do not spawn autonomous workers or run unapproved edits while planning.** Wait for the user to click **START WORK** in Hivemind (or explicitly ask to begin execution).
+## 1. Mandatory Pre-Flight Checks (Every Worker, Build, Plan Step & Wakeup)
 
-## Mandatory Pre-Dispatch Checks
-Before spawning any worker, running a build, or starting a plan step (and on every wakeup):
-1. Check active protocol: `node "~/.gemini/config/plugins/hivemind/server/hive_cli.mjs" protocol`
-2. Check live usage & provider order: call `hivemind_status` or run `node "~/.gemini/config/plugins/hivemind/server/usage_budget.mjs" pick worker`
-3. Optional hidden Google sync when Google bars are stale: `node "~/.gemini/config/plugins/hivemind/server/hive_cli.mjs" headless-sync`
+Before spawning ANY CLI bee, starting a build/verification step, advancing to the next
+plan wave, or acting after a wakeup:
 
-## Protocol Switches (`FULL TILT` | `NORMAL` | `WIND DOWN` | `END NOW`)
-Only the user changes protocol switches — never override `wind_down` or `end_now` back to `full_tilt` or `normal`:
-- **`end_now` (`END NOW`):** Stop immediately. Kill running background tasks, start nothing new, mark active/queued workers `stopped`, report halted state, and wait.
-- **`wind_down` (`WIND DOWN` / `PAUSE WORK`):** Let active workers finish cleanly, start **no** new workers, builds, or plan steps, and halt once `0 working`.
-- **`full_tilt` (`FULL TILT`):** Parallel fan-out across independent tasks in the active project's plan file (`planned.md` or `hive.md`), working autonomously within non-`SAVE` usage limits until complete and Queen-signed-off, or all eligible providers hit their cap.
-- **`normal` (`NORMAL`):** Steady sequential pace — one task/worker at a time, respecting the weekly pace line, with the same autonomy and stop conditions as `full_tilt`.
+1. Check the live protocol:
+   `node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" protocol`
+   (or call `usage_status` via MCP).
+2. Route the role through the live usage router:
+   `node "~/.gemini/config/plugins/hivemind/usage_budget.mjs" route <worker|head|review>`
 
-## Usage Priorities & Pace-Line Routing (`BURN` / `NORMAL` / `SAVE`)
-Only the user changes provider priorities (`BURN` / `NORMAL` / `SAVE`) or drag-and-drop order:
-- **`BURN`:** Ignores the weekly pace marker — used in left-to-right drag order up to the configured hard cap (default `98%` weekly / 5h; Claude workers stop at the configured Queen reserve, default `85%` 5h).
-- **`NORMAL`:** Respects the weekly pace marker (`0.5952%/h` = `14.29%/day`). Over-pace `NORMAL` providers are skipped while any `BURN` or under-pace `NORMAL` provider is free; if all `NORMAL` providers are over pace and no `BURN` is available, work continues left-to-right up to the cap.
-- **`SAVE` (strict lock):** Hard-locked off for autonomous work (even under `FULL TILT`). When all `BURN`/`NORMAL` providers are exhausted, pause cleanly and wait (or schedule an auto-wakeup if `autoResetWakeup` is enabled). Only explicit manual slash shortcuts override `SAVE` for that single task.
+## 2. Strict Protocol Enforcement (`FULL SEND` / `WIND DOWN` / `END NOW`)
 
-## Queen Bee, Councils & Quality Pipeline
-Configured in `roles_config.json` (surfaced in `hivemind_status` text and structured output):
-- **Queen Bee (default `Fable 5.2 High`) — strictly read-only thinker & reviewer:** Never edits project files directly. Diagnoses complex issues, writes specs/plans, budgets waves using live `hivemind_status`, chooses Codex Lightning Mode when configured (`queen_decides` / `burn_only` / `off`), and signs off on completed work. Falls back to `actingQueenFallback` (default `gpt-6.2-astra-high`) when Queen's provider hits its cap.
-- **15% Queen Reserve:** By default (`claudeQueenReservePct: 85`), Claude CLI implementation workers stop routing to `claude` at `5h >= 85%`, reserving the top 15% of the shared 5h window for Queen Bee reviews.
-- **Implementation Workers:** Routed dynamically via `usage_budget.mjs pick worker` in the user's left-to-right priority order across installed `gclaude`, `claude`, `codex`, and `gemini` pools (uninstalled CLIs are automatically excluded), failing over cleanly if a provider hits a live limit.
-- **High Council (3 rounds, strictly read-only):** Uses `highCouncil.lead` (R1 plan) → `highCouncil.pushbackA` + `highCouncil.pushbackB` (R2 parallel critique) → `highCouncil.lead` (R3 final verdict).
-- **Quick Decision (1 parallel round, strictly read-only):** Uses `quickDecision.claudeSeat`, `quickDecision.codexSeat`, and `quickDecision.geminiSeat` concurrently for fast architectural tie-breaks.
-- **Quality Pipeline Stages:** Honors `pipeline.fastBuilder`, `pipeline.autoEscalation`, `pipeline.secondOpinion`, `pipeline.queenSignOff`, `pipeline.maxSelfLoopTries`, and `pipeline.targetQualityScore`. Record real stage scores, verdicts, and 2nd-opinion audits via `hive_cli.mjs attempt` (never fabricate unreviewed scores).
-- **Pending Iteration Notes:** Check `hivemind_status` / `hive_cli.mjs status` for user-queued `iterationNote`s submitted from the Worker Inspector and address them on the next pass.
+- **`full_send` (`FULL SEND`, legacy alias `full_tilt`)**: Keep advancing autonomously wave-by-wave through the
+  active plan until 100% of planned items are verified and Queen-signed-off, or all
+  usable `BURN`/`NORMAL` providers hit `>= 98%` / `100%`. Automatically chain the **HiveMind Quality & Escalation Gate**:
+  **Sol Fast Build & Self-Loop (`<= 5` tries to `>= 9/10`; `> 5` tries => Auto-Escalate to GPT-6.2-Astra) -> Optional Carbon 4 (High) 2nd-Opinion `/10` Audit -> Mandatory Independent Neon 4 (XHigh) `>= 9/10` Sign-Off -> Verify & Wide Visual Proof -> Next Wave**.
+- **`wind_down` (`WIND DOWN`)**: Let currently active bees finish cleanly, start ZERO new
+  workers, waves, or builds, clean up heavy background agent processes (and close open
+  dev playtest windows if requested/gaming), and halt completely at `0 working`.
+- **`end_now` (`END NOW`)**: Immediately halt all work. Active worker PID trees are
+  terminated via `taskkill /PID <pid> /T /F` (plus log-filename command-line fallback),
+  all `working` and `queued` bees are marked `stopped`, and no further steps may run.
 
-## Project Files (`hive.md` + `planned.md`) & Command Trust Safety
-- Each project folder stores its Hivemind metadata in `<projectPath>/hive.md` (`Project Name`, `Plan File`, `Benchmarks`, `Custom Commands`, `Model Overrides`, `Queen Notes`).
-- **Full `planned.md` compatibility:** If a project already has `planned.md`, Hivemind points `Plan File` to `planned.md` automatically and **never** overwrites or reformats `planned.md`.
-- **First-run command trust prompt (mandatory):** Newly opened projects default to `trustedCommands: false`. Before executing any custom build, test, or shell command defined in a project's `hive.md`, prompt the user to review and approve/trust that folder's commands in Hivemind first.
+## 3. Strict `SAVE` Lock (Zero Exceptions)
 
-## Direct Slash Shortcuts (Manual Routing)
-Manual shortcuts override `SAVE` for that single requested task only. Add `/low`, `/med`, `/high`, or `/extra` (maps to `xhigh`; shorthands `/l`, `/m`, `/h`, `/x` also supported) right after any worker shortcut to override effort for that task. Any `[context: ...]` directive instructs the coordinator to gather and attach that context first:
-- `/hive` — Activate Hivemind's built-in Swarm session in the current chat so built-in `gemini` and `gclaude` pools are unlocked alongside CLI workers.
-- `/g <prompt>` — Built-in Google Claude (`gclaude`) subagent worker (supports `/low`, `/med`, `/high`, `/extra`).
-- `/o <prompt>` — Claude CLI Opus worker (`medium` default; supports `/o /low`, `/o /med`, `/o /high`, `/o /extra` → `xhigh`).
-- `/a <prompt>` — Codex CLI Astra worker (`medium` default; supports `/a /low`, `/a /med`, `/a /high`, `/a /extra` → `xhigh`).
-- `/f <prompt>` — Claude CLI Fable worker (`medium` default; supports `/f /low`, `/f /med`, `/f /high`, `/f /extra` → `xhigh`).
-- `/n <prompt>` — Gemini Swarm worker (`gemini-4-neon-medium` default; supports `/n /low`, `/n /med`, `/n /high`, `/n /extra` → `gemini-4-neon-xhigh`).
-- `/q <prompt>` — Queen Bee (`Fable 5.2 High`, strictly read-only review/planning).
+- **NEVER** spawn a worker on, route to, or switch to any provider marked **`SAVE`** in
+  `~/.gemini/config/usage_state.json` — **even under `FULL TILT`** when all `BURN`/`NORMAL`
+  providers reach `100%`.
+- Providers at `>= 98%` weekly or 5h limit are automatically skipped by `usage_budget.mjs`.
+- If no eligible `BURN`/`NORMAL` provider remains, pause cleanly and report to the user.
 
-## Board & Attempt Trail Updates
-When starting, finishing, failing, or stopping an external worker, update the board via:
-`node "~/.gemini/config/plugins/hivemind/server/hive_cli.mjs" upsert --id <id> --status working|done|failed|queued|stopped --log <path>`
-Record pipeline stage updates, Queen verdicts, and 2nd-opinion audits via:
-`node "~/.gemini/config/plugins/hivemind/server/hive_cli.mjs" attempt --id <id> --stage queenSignOff --stage-status passed --verdict-status approved --verdict-score 9.5 --verdict-summary "..."`
-Never poll `usage_swarm_snapshot` in a loop.
+## 4. Hive Model Policy & Fast-Oversight Escalation Gate
+
+- **Orchestrator / Queen Bee**: **Gemini 4 Neon (`gemini`, XHigh)** leads orchestration,
+  world architecture, independent code + screenshot review, and final `>= 9/10` sign-off (Fable is unavailable on this account and stays locked `SAVE`).
+- **Fast Sol Self-Loop (`<= 5` Tries) -> Automatic Astra Escalation**:
+  - **GPT-6.2-Sol (`codex`)** runs via `run_bee.mjs` with built-in fast self-review looping up to **5 tries** (`--max-sol-tries 5 --target-score 9`) until Sol itself honestly grades the slice **9–10/10**.
+  - **Strict Fast Oversight**: Because Sol works super fast, **Neon MUST stay right on top of Sol's cycles** via live HiveMind telemetry and never let unreviewed Sol output pile up.
+  - **5-Try Automatic Escalation to Astra**: If Sol tries **5 times** and STILL cannot even get itself to **9/10**, HiveMind (`run_bee.mjs`) **automatically delegates/escalates** the task to **GPT-6.2-Astra (`gpt-6.2-astra`, effort `high`)** with Sol's attempt history.
+- **Secondary Skeptical Reviewer — Gemini 4 Carbon (`gemini-4-carbon-high`)**:
+  - **Carbon 4 (High)** may be invoked as an independent read-only second-opinion reviewer (`hive_cli.mjs carbon-review --id <id> --score <0-10>`) to double-check Sol/Astra work and flag subtle visual, geometry, or gameplay regressions.
+- **Mandatory External Game Benchmarks (NEVER Grade Against Our Own Drafts!)**:
+  - Every `0–10` score (Sol, Astra, Carbon, Neon) MUST be anchored directly against **real shipped reference games**: **Neversoft *Tony Hawk's Underground (THUG)* / *THPS*** for skate lines, rails, gaps, ramps, and world flow, and ***Schedule I*** for tactile stations, street UI, audio ambience, and interactive props. Self-comparing against our own earlier drafts is banned.
+- **Mandatory Independent Neon 4 (XHigh) `>= 9/10` Final Gate (ZERO Blind Trust!)**:
+  - Sol/Astra self-scores of 9–10/10 are treated as **biased toward shipping fast**.
+  - Nothing ships until **Gemini 4 Neon (XHigh)** independently audits the diff AND wide aerial + street-level + live playability proof screenshots via `read_file` and records `hive_cli.mjs neon-review --id <id> --score <9-10> --verdict approve`. Anything Neon grades `< 9/10` bounces immediately back into rework.
+- **Opus 5.5 (`claude`) — FINAL REVIEW ONLY**: User has limited Claude 5h quota — **NEVER** assign Opus 5.5
+  to coding/building worker tasks; reserve Opus 5.5 **exclusively** for final-stage read-only reviews (`/council` / final sign-off) once its 5h window has headroom!
+- Always pipe Claude Code reviewers (`claude.exe -p --verbose --output-format stream-json`)
+  through `claude_stream_tap.mjs` so live weekly & 5h `rate_limit_event` bars stay exact.
+
+## 5. Mandatory Queen Auto-Rework Loop (Under `FULL TILT`)
+
+- At the end of every wave under `FULL TILT`, run a read-only **Queen Bee** review pass
+  (`role: "queen"`).
+- Any failures, partial implementations, visual defects, or deeper polish gaps flagged by
+  Queen Bee **automatically become the next rework wave**.
+- Repeat worker rework -> Queen Bee sign-off until Queen Bee signs off **100% clean** or
+  all `BURN`/`NORMAL` quota reaches `100%`.
+
+## 6. User-Only Control Boundary
+
+- **ONLY the user** may change provider priorities (`BURN` / `NORMAL` / `SAVE`), free-reset
+  toggles, or Hive protocol switches (`FULL TILT` / `WIND DOWN` / `END NOW`). Agents must
+  NEVER flip a `SAVE` lock to `BURN`/`NORMAL` or override `wind_down`/`end_now` on their own.

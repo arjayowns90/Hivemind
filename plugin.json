@@ -1,14 +1,11 @@
 {
   "name": "hivemind",
-  "displayName": "Hivemind",
-  "description": "Run Claude, Codex, Google Claude, and Gemini together from one customizable Antigravity panel — with live usage tracking, smart routing, built-in review & 3-AI debate modes, and instant pause/stop controls.",
-  "version": "1.0.0",
-  "author": "arjayowns90",
-  "repository": "https://github.com/arjayowns90/Hivemind",
+  "displayName": "HiveMind",
+  "description": "Single permanent Antigravity MCP App control plugin: live Claude Code & ChatGPT/Codex AI Usage bars with BURN/NORMAL/SAVE locks, Live Hive Bee Board with pinned Queen Bee row, and FULL TILT / WIND DOWN / END NOW protocol switches.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Hivemind",
-    "Check Hivemind usage status and worker routing",
-    "Activate Hive for this chat"
+    "Open the HiveMind panel to view live AI usage and the Bee Board",
+    "Route my next worker and review models using usage_budget.mjs",
+    "Check the current Hive protocol and active bees"
   ]
 }

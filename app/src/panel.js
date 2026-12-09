@@ -1,0 +1,5306 @@
+import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
+import { createInspectorScrimDiorama } from './scrim_diorama.js';
+import { createFloatingQueenBee, renderCalm2DQueenSvg } from './floating_queen_bee.js';
+import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
+
+const app = new App({ name: 'HiveMind', version: '1.0.0' }, {});
+
+const THEME_STORAGE_KEY = 'hivemind_theme_mode';
+const PALETTE_STORAGE_KEY = 'hivemind_palette_theme';
+const RAIL_STORAGE_KEY = 'hivemind_rail_collapsed';
+const SEASONAL_STORAGE_KEY = 'hivemind_seasonal_mode';
+const CRITTERS_STORAGE_KEY = 'hivemind_scrim_critters';
+const FLOATING_QUEEN_KEY = 'hivemind_floating_queen';
+const VALID_THEMES = new Set(['system', 'light', 'dark']);
+const VALID_PALETTES = new Set(['amber', 'cyan', 'emerald', 'amethyst', 'sakura', 'sandstone']);
+const VALID_SEASONS = new Set(['auto', 'winter', 'christmas', 'spring', 'summer', 'halloween', 'autumn', 'off']);
+
+const PALETTE_META = {
+  amber:     { label: 'Honey Amber',    dot: '#DDA236', sub: 'Classic HiveMind warm gold & obsidian/ivory' },
+  cyan:      { label: 'Cyber Cyan',     dot: '#0EA5E9', sub: 'Electric arctic cyan & deep slate-blue' },
+  emerald:   { label: 'Emerald Matrix', dot: '#10B981', sub: 'Crisp neon mint-emerald & carbon' },
+  amethyst:  { label: 'Royal Amethyst', dot: '#A855F7', sub: 'Luminous violet & warm orchid accents' },
+  sakura:    { label: 'Sakura Rose',    dot: '#F43F5E', sub: 'Refined coral-rose & soft graphite' },
+  sandstone: { label: 'Warm Sandstone', dot: '#D97706', sub: 'Editorial bronze-terracotta & cream/espresso' },
+};
+const VALID_NAVS = new Set(['project', 'models', 'settings']);
+const SEARCH_ID = 'worker-search';
+
+const PRIORITY_META = [
+  ['BURN', 'Priority', "Use this provider's quota first"],
+  ['NORMAL', 'Auto', 'Use automatically in balanced rotation'],
+  ['SAVE', 'Save', "Locked — never spend this provider's quota"],
+];
+
+const PIPELINE_STAGES = [
+  ['build', 'Fast build & self-loop'],
+  ['council', '2nd-opinion audit'],
+  ['sol_loop', 'Final sign-off review'],
+  ['verify', 'Build & visual verification'],
+  ['ship', 'Package & next wave'],
+];
+
+const MODEL_CATALOG = [
+  {
+    vendor: 'claude',
+    vendorTitle: 'Anthropic / Claude',
+    dot: 'var(--dot-claude)',
+    models: [
+      { builtinId: 'claude', name: 'Claude Opus 5.5', modelId: 'claude-opus-5-5', cliDriver: 'claude', quotaPool: 'claude', effort: 'xhigh' },
+      { name: 'Claude Sonnet 5.5', modelId: 'claude-sonnet-5-5', cliDriver: 'claude', quotaPool: 'claude', effort: 'high' },
+    ],
+  },
+  {
+    vendor: 'codex',
+    vendorTitle: 'OpenAI / Codex',
+    dot: 'var(--dot-codex)',
+    models: [
+      { builtinId: 'codex', name: 'GPT-6.2-Astra', modelId: 'gpt-6.2-astra', cliDriver: 'codex', quotaPool: 'codex', effort: 'high' },
+      { builtinId: 'codex_sol', name: 'GPT-6.2-Sol', modelId: 'gpt-6.2-sol', cliDriver: 'codex', quotaPool: 'codex', effort: 'medium' },
+      { name: 'GPT-6.1-Terra', modelId: 'gpt-6.1-terra', cliDriver: 'codex', quotaPool: 'codex', effort: 'high' },
+    ],
+  },
+  {
+    vendor: 'gemini',
+    vendorTitle: 'Google / Gemini',
+    dot: 'var(--dot-gemini)',
+    models: [
+      { builtinId: 'gemini', name: 'Gemini 4 Neon', modelId: 'gemini-4-neon', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'xhigh' },
+      { builtinId: 'gemini_carbon', name: 'Gemini 4 Carbon', modelId: 'gemini-4-carbon', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'high' },
+      { name: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'medium' },
+    ],
+  },
+];
+
+const LOCAL_CONNECT_PRESETS = [
+  { id: 'ollama', name: 'Ollama', portHint: ':11434', endpoint: 'http://127.0.0.1:11434/v1', isLocal: true },
+  { id: 'lmstudio', name: 'LM Studio', portHint: ':1234', endpoint: 'http://127.0.0.1:1234/v1', isLocal: true },
+  { id: 'llamacpp', name: 'llama.cpp', portHint: ':8080', endpoint: 'http://127.0.0.1:8080/v1', isLocal: true },
+  { id: 'vllm', name: 'vLLM', portHint: ':8000', endpoint: 'http://127.0.0.1:8000/v1', isLocal: true },
+  { id: 'cli', name: 'CLI / Other', portHint: 'Custom ID', endpoint: '', isLocal: false },
+];
+
+// --- UI State ---
+let payload = null;
+let activeNav = 'project'; // 'project' (active workspace) | 'models' | 'settings'
+let projectSubTab = 'overview'; // 'overview' | 'board' | 'members' | 'graph'
+let workerFilter = 'all'; // 'all' | 'active' | 'escalated' | 'verified' | 'issues'
+let runFilter = 'all'; // 'all' | String(roundNumber)
+let workerSearch = '';
+let boardFilter = 'all'; // 'all' | 'queen' | 'reviews' | 'escalations' | 'workers'
+let boardSearch = '';
+let membersSearch = '';
+let membersFilter = 'all'; // 'all' | 'working' | 'escalated' | 'issues'
+let overviewShowAll = false;
+let railCollapsed = readSavedRailCollapsed();
+let paletteTheme = readSavedPaletteTheme();
+let seasonalMode = readSavedSeasonalMode();
+let scrimCrittersEnabled = readSavedBool(CRITTERS_STORAGE_KEY, true);
+let floatingQueenEnabled = readSavedBool(FLOATING_QUEEN_KEY, false); // Default OFF per user feedback; Holo Hover Card stays active!
+let graphMode = 'hive'; // 'hive' (default PixiJS WebGL2 Honeycomb Hive Graph) | 'pipeline' (4-stage Quality Gate)
+let graphReplayRatio = 1; // 1 = live, 0..0.99 = scrubbed replay
+let graphReplayPlaying = false;
+let graphReplaySpeed = 1;
+
+function readSavedBool(key, defaultVal = true) {
+  try {
+    const v = window.localStorage?.getItem(key);
+    if (v === '0') return false;
+    if (v === '1') return true;
+  } catch { /* ignore */ }
+  return defaultVal;
+}
+
+function saveSavedBool(key, val, defaultVal = true) {
+  try {
+    if (Boolean(val) === Boolean(defaultVal)) window.localStorage?.removeItem(key);
+    else window.localStorage?.setItem(key, val ? '1' : '0');
+  } catch { /* ignore */ }
+}
+
+function readSavedRailCollapsed() {
+  try {
+    return window.localStorage?.getItem(RAIL_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveRailCollapsed(collapsed) {
+  try {
+    if (collapsed) window.localStorage?.setItem(RAIL_STORAGE_KEY, '1');
+    else window.localStorage?.removeItem(RAIL_STORAGE_KEY);
+  } catch { /* ignore storage restriction */ }
+}
+
+function readSavedPaletteTheme() {
+  try {
+    const saved = window.localStorage?.getItem(PALETTE_STORAGE_KEY);
+    if (VALID_PALETTES.has(saved)) return saved;
+  } catch { /* ignore */ }
+  return 'amber';
+}
+
+function savePaletteTheme(p) {
+  try {
+    if (p === 'amber') window.localStorage?.removeItem(PALETTE_STORAGE_KEY);
+    else window.localStorage?.setItem(PALETTE_STORAGE_KEY, p);
+  } catch { /* ignore */ }
+}
+
+function applyPaletteTheme() {
+  if (typeof document === 'undefined') return;
+  if (paletteTheme && paletteTheme !== 'amber') document.documentElement.dataset.palette = paletteTheme;
+  else delete document.documentElement.dataset.palette;
+}
+applyPaletteTheme();
+
+function readSavedSeasonalMode() {
+  try {
+    const saved = window.localStorage?.getItem(SEASONAL_STORAGE_KEY);
+    if (VALID_SEASONS.has(saved)) return saved;
+  } catch { /* ignore storage restriction */ }
+  return 'auto';
+}
+
+function saveSeasonalMode(mode) {
+  try {
+    if (mode === 'auto') window.localStorage?.removeItem(SEASONAL_STORAGE_KEY);
+    else window.localStorage?.setItem(SEASONAL_STORAGE_KEY, mode);
+  } catch { /* ignore storage restriction */ }
+}
+
+// System-Clock Synced Seasonal & Holiday Calendar (ZERO network calls)
+const SEASON_META = {
+  winter:    { label: 'Winter Snow',            dot: '#7EA8D8', sub: 'Drifting snowflakes & frost crystals' },
+  christmas: { label: 'Christmas',              dot: '#F5B942', sub: 'Snowflakes + warm-gold & emerald holiday glints' },
+  spring:    { label: 'Spring / Easter',        dot: '#F472B6', sub: 'Drifting sakura petals & pastel shimmer' },
+  summer:    { label: 'Summer Fireflies',       dot: '#F5B942', sub: 'Rising honey-gold firefly & sun-mote sparks' },
+  halloween: { label: 'Halloween',              dot: '#FB923C', sub: 'Drifting violet & ember-orange twilight wisps' },
+  autumn:    { label: 'Autumn / Thanksgiving',  dot: '#EA580C', sub: 'Tumbling amber, burnt-sienna & gold micro-leaves' },
+  off:       { label: 'Off',                    dot: 'var(--muted)', sub: 'Header & brand crown ambience disabled' },
+};
+
+function detectClockSeason(now = new Date()) {
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  if ((m === 12 && d >= 12) || (m === 1 && d <= 3)) return 'christmas';
+  if ((m === 12 && d <= 11) || (m === 1 && d >= 4) || m === 2) return 'winter';
+  if (m >= 3 && m <= 5) return 'spring';
+  if (m >= 6 && m <= 8) return 'summer';
+  if ((m === 10 && d >= 15) || (m === 11 && d === 1)) return 'halloween';
+  return 'autumn';
+}
+
+function resolveEffectiveSeason() {
+  if (seasonalMode === 'off') return 'off';
+  if (seasonalMode === 'auto') return detectClockSeason(new Date());
+  return SEASON_META[seasonalMode] ? seasonalMode : detectClockSeason(new Date());
+}
+
+let scrimDiorama = null;
+let floatingQueen = null;
+let pixiHiveGraph = null;
+
+// Normal working views stay 100% crisp & 0% idle CPU — seasonal physics + PixiJS 3D waves live exclusively
+// inside the dimmed Worker & Review Inspector scrim diorama (active ONLY while the Inspector Drawer is open!).
+if (typeof document !== 'undefined') {
+  const syncDocVisibility = () => {
+    const hidden = Boolean(document.hidden);
+    document.documentElement.classList.toggle('hm-page-hidden', hidden);
+    if (hidden) {
+      scrimDiorama?.pause();
+      pixiHiveGraph?.pause();
+    } else {
+      scrimDiorama?.resume();
+      pixiHiveGraph?.resume();
+    }
+    floatingQueen?.onVisibilityChange();
+  };
+  document.addEventListener('visibilitychange', syncDocVisibility);
+  syncDocVisibility();
+}
+
+// Verification proof image lazy cache & Lightbox
+const proofImageCache = new Map(); // path -> { status: 'loading' | 'ok' | 'error', dataUrl?: string, name?: string }
+let lightboxProof = null; // { path, name, dataUrl } | null
+
+// Add Model & Available Models Catalog state
+let showAvailableModels = true;
+let addModelPanelOpen = false;
+let customPreset = 'ollama'; // 'ollama' | 'lmstudio' | 'llamacpp' | 'vllm' | 'cli'
+let customModelName = '';
+let customModelId = '';
+let customModelVendor = 'local';
+let customModelCli = 'local';
+let customModelPool = 'switch-only';
+let customModelEffort = 'high';
+let customModelEndpoint = 'http://127.0.0.1:11434/v1';
+let localProbeState = null; // null | { scanning?, reachable?, message, models?, presetLabel? }
+let modelsActionStatus = '';
+let discoveredModels = null; // null | array from app_discover_models
+let pendingResetConfirm = null; // { providerId, providerName } | null
+let openDropdownId = null; // Bespoke floating popover dropdown ID
+let dropdownRegistry = new Map(); // id -> { options, onSelectAction, extraData }
+
+// Popovers & Slide-Over Drawers
+let queenMenuOpen = false;
+let queenActionStatus = '';
+
+let issuesDrawerOpen = false;
+let issuesDrawerTab = 'issues'; // 'issues' | 'review'
+let openedInspectorFromIssues = false;
+
+let selectedBeeId = null;
+let selectedBeeLog = null;
+let logRequest = 0;
+let logStatus = '';
+let logPathStatus = '';
+let lastInspectTrigger = null;
+let inspectorClosing = false;
+let inspectorCloseTimer = null;
+let inspectorJustOpenedId = null;
+let shimmerRowId = null;
+let shimmerRowTimer = null;
+let viewJustSwitched = false;
+
+// Settings drafts (synced cleanly per project)
+let benchmarksProjectId = null;
+let benchmarksDraft = '';
+let settingsStatus = '';
+
+let endNowArmed = false;
+let endNowArmTimer = null;
+
+let busy = false;
+let inFlightPoll = false;
+let mutationVersion = 0;
+
+// --- System-Default Light & Dark Theme Engine ---
+let themeMode = readSavedThemeMode(); // 'system' (default) | 'light' | 'dark'
+let hostTheme = null;
+const osDarkQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
+const reducedMotionQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : null;
+
+if (reducedMotionQuery) {
+  const onMotionChange = () => {
+    if (reducedMotionQuery.matches) scrimDiorama?.stop();
+    floatingQueen?.onVisibilityChange();
+  };
+  if (typeof reducedMotionQuery.addEventListener === 'function') reducedMotionQuery.addEventListener('change', onMotionChange);
+  else if (typeof reducedMotionQuery.addListener === 'function') reducedMotionQuery.addListener(onMotionChange);
+}
+
+function readSavedThemeMode() {
+  try {
+    const saved = window.localStorage?.getItem(THEME_STORAGE_KEY);
+    if (VALID_THEMES.has(saved)) return saved;
+  } catch { /* sandboxed opaque origin */ }
+  return 'system';
+}
+
+function saveThemeMode(mode) {
+  try {
+    if (mode === 'system') window.localStorage?.removeItem(THEME_STORAGE_KEY);
+    else window.localStorage?.setItem(THEME_STORAGE_KEY, mode);
+  } catch { /* ignore storage restriction */ }
+}
+
+function resolveEffectiveTheme() {
+  if (themeMode === 'light' || themeMode === 'dark') return themeMode;
+  if (hostTheme === 'light' || hostTheme === 'dark') return hostTheme;
+  return osDarkQuery?.matches ? 'dark' : 'light';
+}
+
+function applyEffectiveTheme() {
+  const effective = resolveEffectiveTheme();
+  try { applyDocumentTheme(effective); } catch { /* fallback */ }
+  document.documentElement.dataset.theme = effective;
+  document.documentElement.style.colorScheme = effective;
+}
+
+if (osDarkQuery) {
+  const onOsChange = () => {
+    if (themeMode === 'system') applyEffectiveTheme();
+  };
+  if (typeof osDarkQuery.addEventListener === 'function') osDarkQuery.addEventListener('change', onOsChange);
+  else if (typeof osDarkQuery.addListener === 'function') osDarkQuery.addListener(onOsChange);
+}
+
+applyEffectiveTheme();
+
+// --- Inline Crisp Icons (15x15 outline, Linear/Vercel style) ---
+const ICONS = {
+  home: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.8 8 2.2l5.5 4.6v6.2a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V6.8Z"/><path d="M6.2 14V9.5h3.6V14"/></svg>',
+  models: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5L8 1.8Z"/><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6"/></svg>',
+  settings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.3"/><path d="M12.9 9.7a1.1 1.1 0 0 0 .2 1.2l.1.1a1.3 1.3 0 1 1-1.9 1.9l-.1-.1a1.1 1.1 0 0 0-1.2-.2 1.1 1.1 0 0 0-.7 1v.2a1.3 1.3 0 0 1-2.6 0v-.1a1.1 1.1 0 0 0-.7-1 1.1 1.1 0 0 0-1.2.2l-.1.1a1.3 1.3 0 1 1-1.9-1.9l.1-.1a1.1 1.1 0 0 0 .2-1.2 1.1 1.1 0 0 0-1-.7H2.1a1.3 1.3 0 0 1 0-2.6h.1a1.1 1.1 0 0 0 1-.7 1.1 1.1 0 0 0-.2-1.2l-.1-.1a1.3 1.3 0 1 1 1.9-1.9l.1.1a1.1 1.1 0 0 0 1.2.2h.1a1.1 1.1 0 0 0 .6-1V2.1a1.3 1.3 0 0 1 2.6 0v.1a1.1 1.1 0 0 0 .6 1 1.1 1.1 0 0 0 1.2-.2l.1-.1a1.3 1.3 0 1 1 1.9 1.9l-.1.1a1.1 1.1 0 0 0-.2 1.2v.1a1.1 1.1 0 0 0 1 .6h.2a1.3 1.3 0 0 1 0 2.6h-.1a1.1 1.1 0 0 0-1 .7Z"/></svg>',
+  folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.4 1.4 0 0 1 3.4 2.8h3l1.3 1.5h4.9A1.4 1.4 0 0 1 14 5.7v6.1a1.4 1.4 0 0 1-1.4 1.4H3.4A1.4 1.4 0 0 1 2 11.8V4.2Z"/></svg>',
+  plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>',
+  monitor: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="12" height="8.4" rx="1.4"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>',
+  sun: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M3.6 3.6l1 1M11.4 11.4l1 1M1.8 8h1.4M12.8 8h1.4M3.6 12.4l1-1M11.4 4.6l1-1"/></svg>',
+  moon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>',
+  rocket: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.6 6.4 6.4 9.6"/><path d="M13.5 2.5c-2.6.2-5 1.3-6.8 3.1L4.6 7.7l3.7 3.7 2.1-2.1c1.8-1.8 2.9-4.2 3.1-6.8Z"/><path d="M5.5 8.5 3 9l-.6 2.5 2.1-1.1M7.5 10.5 7 13l-2.5.6 1.1-2.1"/></svg>',
+  refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.3-3.4"/><path d="M13.2 2.8v2.6h-2.6"/></svg>',
+  search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.5"/><path d="m10.7 10.7 2.8 2.8"/></svg>',
+  close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
+  check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.3 3 3 6-6.3"/></svg>',
+  shield: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.8v3.9c0 3.2-2.1 5.4-5 6.5-2.9-1.1-5-3.3-5-6.5V3.8L8 1.8Z"/></svg>',
+  lock: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1.5"/><path d="M5.4 7.2V5.1a2.6 2.6 0 1 1 5.2 0v2.1"/></svg>',
+  panelRight: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.6"/><path d="M10.4 2.6v10.8"/></svg>',
+  chevronDown: '<svg class="hm-dd-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.2 6.2 3.8 3.8 3.8-3.8"/></svg>',
+};
+
+// --- Bespoke Jewel-Like Animated SVG Honeybee Icons (Iridescent Glass Wings, Smart Active Flutter & Calm Rest!) ---
+let beeSvgUid = 0;
+
+const BEE_PALETTES = {
+  // Brand & Builder/Iterator (Sol): warm honey-amber & pearl-aqua iridescent glass wings
+  brand: {
+    wingHi: '#FFFDF7',
+    wingMid: '#FDE68A',
+    wingEdge: '#6EE7D8',
+    wingStroke: '#E5B454',
+    lowerWing: '#F5B942',
+    crown: false,
+  },
+  builder: {
+    wingHi: '#FFFBEB',
+    wingMid: '#FCD34D',
+    wingEdge: '#F59E0B',
+    wingStroke: '#D99116',
+    lowerWing: '#EAB308',
+    crown: false,
+  },
+  // Queen Bee (Neon): luminous golden-amber wings + royal crown glint
+  queen: {
+    wingHi: '#FFFDF2',
+    wingMid: '#FCD34D',
+    wingEdge: '#F59E0B',
+    wingStroke: '#C6871E',
+    lowerWing: '#DDA236',
+    crown: true,
+  },
+  // Auto-Escalator (Astra): electric violet-gold iridescent wings
+  escalator: {
+    wingHi: '#FAF5FF',
+    wingMid: '#C084FC',
+    wingEdge: '#F5B942',
+    wingStroke: '#A855F7',
+    lowerWing: '#A855F7',
+    crown: false,
+  },
+  // Verifier / Reviewer (Carbon / Opus): crisp sapphire-cyan iridescent glass wings
+  reviewer: {
+    wingHi: '#ECFEFF',
+    wingMid: '#67E8F9',
+    wingEdge: '#3B82F6',
+    wingStroke: '#0EA5E9',
+    lowerWing: '#38BDF8',
+    crown: false,
+  },
+};
+
+function beeRoleVariant(bee) {
+  if (!bee) return 'builder';
+  if (bee.isQueen) return 'queen';
+  const idLow = String(bee.id || '').toLowerCase();
+  const modelLow = String(bee.model || '').toLowerCase();
+  const provLow = String(bee.provider || '').toLowerCase();
+  if (bee.needsNeonReview || idLow.includes('verif') || idLow.includes('review') || provLow === 'gemini_carbon' || modelLow.includes('carbon') || modelLow.includes('opus')) {
+    return 'reviewer';
+  }
+  if (bee.escalatedToAstra || idLow.includes('astra') || modelLow.includes('astra') || provLow === 'codex') {
+    return 'escalator';
+  }
+  return 'builder';
+}
+
+function renderLivingBeeSvg({ size = 24, variant = 'brand', active = false, className = '' } = {}) {
+  const pal = BEE_PALETTES[variant] || BEE_PALETTES.brand;
+  const uid = `b${++beeSvgUid}`;
+  const stateCls = active ? 'is-active' : 'is-idle';
+  return `
+    <svg class="hm-bee hm-bee-${variant} ${stateCls} ${className}" width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}-wl" x1="4" y1="7" x2="17" y2="19" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="${pal.wingHi}" stop-opacity="0.96"/>
+          <stop offset="56%" stop-color="${pal.wingMid}" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="${pal.wingEdge}" stop-opacity="0.52"/>
+        </linearGradient>
+        <linearGradient id="${uid}-wr" x1="32" y1="7" x2="19" y2="19" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="${pal.wingHi}" stop-opacity="0.96"/>
+          <stop offset="56%" stop-color="${pal.wingMid}" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="${pal.wingEdge}" stop-opacity="0.52"/>
+        </linearGradient>
+        <linearGradient id="${uid}-body" x1="18" y1="9" x2="18" y2="31" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#FAD26A"/>
+          <stop offset="52%" stop-color="#DDA236"/>
+          <stop offset="100%" stop-color="#B07213"/>
+        </linearGradient>
+        <linearGradient id="${uid}-obs" x1="12" y1="15" x2="24" y2="27" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#272A34"/>
+          <stop offset="100%" stop-color="#111318"/>
+        </linearGradient>
+      </defs>
+      <g class="hm-bee-float">
+        <!-- Lower translucent hind wings -->
+        <g class="hm-bee-wing-lb">
+          <path d="M16.2 17.6 8.3 20.1c-1.1.3-1.6 1.5-.9 2.4l1.9 2.5c.7.9 1.9 1.2 2.9.6l4.4-2.5-.4-5.5Z" fill="${pal.lowerWing}" fill-opacity="0.44" stroke="${pal.wingStroke}" stroke-opacity="0.45" stroke-width="0.6"/>
+        </g>
+        <g class="hm-bee-wing-rb">
+          <path d="M19.8 17.6 27.7 20.1c1.1.3 1.6 1.5.9 2.4l-1.9 2.5c-.7.9-1.9 1.2-2.9.6l-4.4-2.5.4-5.5Z" fill="${pal.lowerWing}" fill-opacity="0.44" stroke="${pal.wingStroke}" stroke-opacity="0.45" stroke-width="0.6"/>
+        </g>
+
+        <!-- Primary iridescent glass forewings -->
+        <g class="hm-bee-wing-l">
+          <path d="M16.5 14.3 5.9 7.8c-1.3-.8-2.9.3-2.4 1.8l2.5 7c.5 1.4 2 2.1 3.4 1.7l7.1-2v-2Z" fill="url(#${uid}-wl)" stroke="${pal.wingStroke}" stroke-opacity="0.7" stroke-width="0.75"/>
+          <path d="M15.1 14.8 7.5 10.6" stroke="#FFFFFF" stroke-opacity="0.68" stroke-width="0.7" stroke-linecap="round"/>
+        </g>
+        <g class="hm-bee-wing-r">
+          <path d="M19.5 14.3 30.1 7.8c1.3-.8 2.9.3 2.4 1.8l-2.5 7c-.5 1.4-2 2.1-3.4 1.7l-7.1-2v-2Z" fill="url(#${uid}-wr)" stroke="${pal.wingStroke}" stroke-opacity="0.7" stroke-width="0.75"/>
+          <path d="M20.9 14.8 28.5 10.6" stroke="#FFFFFF" stroke-opacity="0.68" stroke-width="0.7" stroke-linecap="round"/>
+        </g>
+
+        <!-- Delicate antennae + optional Queen crown -->
+        ${pal.crown ? `
+          <path d="M13.5 11.4 15.1 6.3 18 9 20.9 6.3 22.5 11.4Z" fill="#FAD26A" stroke="#9A610C" stroke-width="0.95" stroke-linejoin="round"/>
+          <path class="hm-bee-crown-glint" d="M18 3.2l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z" fill="#FFFDF2"/>
+        ` : `
+          <g class="hm-bee-ant">
+            <path d="M15.8 10.1c-.9-1.7-1.9-3.1-3.2-4.1" stroke="#DDA236" stroke-width="1.35" stroke-linecap="round"/>
+            <path d="M20.2 10.1c.9-1.7 1.9-3.1 3.2-4.1" stroke="#DDA236" stroke-width="1.35" stroke-linecap="round"/>
+            <circle cx="12.4" cy="5.8" r="1.05" fill="#FDE68A"/>
+            <circle cx="23.6" cy="5.8" r="1.05" fill="#FDE68A"/>
+          </g>
+        `}
+
+        <!-- Sculpted obsidian head -->
+        <ellipse cx="18" cy="12.2" rx="3.8" ry="2.9" fill="url(#${uid}-obs)"/>
+        <ellipse cx="17" cy="11.4" rx="1.15" ry="0.65" fill="#FFFFFF" fill-opacity="0.22"/>
+
+        <!-- Layered amber-gold & obsidian striped abdomen -->
+        <path d="M18 14.2c3.2 0 5.4 2.1 5.4 5.8 0 4.6-2.3 9.2-5.4 10.8-3.1-1.6-5.4-6.2-5.4-10.8 0-3.7 2.2-5.8 5.4-5.8Z" fill="url(#${uid}-body)"/>
+        <path d="M12.7 18.8h10.6c-.08.9-.24 1.8-.48 2.65H13.18c-.24-.85-.4-1.75-.48-2.65Z" fill="url(#${uid}-obs)"/>
+        <path d="M13.65 23.6h8.7c-.35.95-.78 1.82-1.3 2.55h-6.1c-.52-.73-.95-1.6-1.3-2.55Z" fill="url(#${uid}-obs)"/>
+        <path d="M16.1 28.4h3.8c-.55.9-1.2 1.65-1.9 2.2-.7-.55-1.35-1.3-1.9-2.2Z" fill="url(#${uid}-obs)"/>
+        <!-- Subtle curved jewel specular highlight -->
+        <ellipse cx="16.1" cy="20.4" rx="1.25" ry="4.4" fill="#FFFFFF" fill-opacity="0.24"/>
+      </g>
+    </svg>`;
+}
+
+function renderBrandBeeSvg(size = 24, active = false) {
+  return renderLivingBeeSvg({ size, variant: 'brand', active });
+}
+
+function renderQueenBeeSvg(size = 22, active = false) {
+  return renderLivingBeeSvg({ size, variant: 'queen', active });
+}
+
+// --- Render State Preservation (zero focus/scroll jitter on 3s polling) ---
+function captureRenderState(root) {
+  const selector = '[data-action], #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, select, input[type="range"], summary, [tabindex]';
+  const controls = [...root.querySelectorAll(selector)];
+  const controlKey = (el) => JSON.stringify([
+    el.tagName,
+    el.id,
+    el.parentElement?.dataset?.detail || '',
+    el.closest('#review-inspector, #issues-drawer')?.id || '',
+    { ...el.dataset },
+  ]);
+  const active = document.activeElement;
+  const snapshot = controls.includes(active) ? controlKey(active) : null;
+  const textIds = new Set([SEARCH_ID, 'board-search', 'members-search', 'settings-benchmarks', 'cm-name', 'cm-id', 'cm-endpoint']);
+  const isTextInput = active && textIds.has(active.id);
+  const belongsToSelection = (el) => !el.closest('#review-inspector') || el.closest('#review-inspector').dataset.worker === selectedBeeId;
+  return {
+    selector,
+    controlKey,
+    snapshot,
+    occurrence: snapshot ? controls.filter((el) => controlKey(el) === snapshot).indexOf(active) : -1,
+    selection: isTextInput ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null,
+    open: [...root.querySelectorAll('details[open]')].filter(belongsToSelection).map((el) => el.dataset.detail),
+    scroll: new Map([...root.querySelectorAll('[data-scroll]')].filter(belongsToSelection).map((el) => [el.dataset.scroll, el.scrollTop])),
+  };
+}
+
+function restoreRenderState(root, state) {
+  for (const detail of root.querySelectorAll('details[data-detail]')) {
+    if (state.open.includes(detail.dataset.detail)) detail.open = true;
+  }
+  for (const el of root.querySelectorAll('[data-scroll]')) {
+    if (state.scroll.has(el.dataset.scroll)) el.scrollTop = state.scroll.get(el.dataset.scroll);
+  }
+  if (state.snapshot) {
+    const active = [...root.querySelectorAll(state.selector)]
+      .filter((el) => state.controlKey(el) === state.snapshot)[state.occurrence];
+    active?.focus({ preventScroll: true });
+    if (state.selection && typeof active?.setSelectionRange === 'function') {
+      try { active.setSelectionRange(...state.selection); } catch { /* ignore */ }
+    }
+  }
+}
+
+// --- Formatting & Data Helpers ---
+function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtElapsed(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(rem).padStart(2, '0')}s`;
+  return `${rem}s`;
+}
+
+function fmtCompactDuration(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
+}
+
+function fmtClock(iso) {
+  if (!iso) return '--:--:--';
+  try { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); }
+  catch { return '--:--:--'; }
+}
+
+function fmtShortClock(iso) {
+  if (!iso) return 'Idle';
+  try { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  catch { return 'Idle'; }
+}
+
+function scoreLabel(score, fallback = '—') {
+  return Number.isFinite(score) ? `${score}/10` : fallback;
+}
+
+function priorityDisplayLabel(mode) {
+  if (mode === 'BURN' || mode === 'PRIMARY') return 'Priority';
+  if (mode === 'SAVE') return 'Save';
+  return 'Auto';
+}
+
+function renderInfoTip(title, body) {
+  return `<button type="button" class="hm-info-tip" data-tip-title="${esc(title)}" data-tip-body="${esc(body)}" aria-label="Info: ${esc(title)}"><svg class="hm-info-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="4.95" r="0.9" fill="currentColor"/><path d="M8 7.3V11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
+}
+
+function tipAttrs(title, body) {
+  return `data-tip-title="${esc(title)}" data-tip-body="${esc(body)}"`;
+}
+
+// Bespoke Floating Glass Dropdown (replaces all native browser select controls)
+function renderCustomDropdown({ id, label, dotColor = '', subTag = '', className = '', disabled = false, ariaLabel = '', options = [], onSelectAction, extraData = {} }) {
+  dropdownRegistry.set(id, { options, onSelectAction, extraData });
+  const isOpen = !disabled && openDropdownId === id;
+  return `
+    <button type="button"
+            class="hm-dd-trigger ${className} ${isOpen ? 'is-open' : ''}"
+            data-action="toggle-dropdown"
+            data-dd-id="${esc(id)}"
+            aria-haspopup="listbox"
+            aria-expanded="${isOpen}"
+            aria-label="${esc(ariaLabel || label)}"
+            ${disabled ? 'disabled' : ''}>
+      <span class="hm-dd-trigger-left">
+        ${dotColor ? `<span class="hm-dot" style="width:7px;height:7px;background:${dotColor}"></span>` : ''}
+        <span class="hm-dd-label">${esc(label)}</span>
+        ${subTag ? `<span class="hm-dd-subtag">${esc(subTag)}</span>` : ''}
+      </span>
+      ${ICONS.chevronDown}
+    </button>`;
+}
+
+function renderActiveDropdownPortal() {
+  if (!openDropdownId) return '';
+  const cfg = dropdownRegistry.get(openDropdownId);
+  if (!cfg) return '';
+  return `
+    <div id="hm-floating-dropdown" class="hm-dd-menu" role="listbox" data-dd-id="${esc(openDropdownId)}">
+      ${cfg.options.map((opt) => `
+        <button type="button"
+                class="hm-dd-option ${opt.selected ? 'selected' : ''}"
+                role="option"
+                aria-selected="${Boolean(opt.selected)}"
+                data-action="select-dropdown-option"
+                data-dd-id="${esc(openDropdownId)}"
+                data-value="${esc(opt.value)}"
+                ${opt.disabled ? 'disabled' : ''}>
+          <span class="hm-dd-opt-left">
+            ${opt.dotColor ? `<span class="hm-dot" style="width:7px;height:7px;background:${opt.dotColor}"></span>` : ''}
+            <span class="hm-dd-opt-copy">
+              <span class="hm-dd-opt-name">${esc(opt.label)}</span>
+              ${opt.sub ? `<span class="hm-dd-opt-sub">${esc(opt.sub)}</span>` : ''}
+            </span>
+          </span>
+          <span class="hm-dd-opt-right">
+            ${opt.locked ? `<span class="hm-lock-tag">${ICONS.lock}Save</span>` : (opt.badge ? `<span class="hm-mini-chip ${opt.badgeCls || ''}">${esc(opt.badge)}</span>` : '')}
+            ${opt.selected ? `<span class="hm-dd-check">${ICONS.check}</span>` : '<span style="width:14px;flex-shrink:0"></span>'}
+          </span>
+        </button>
+      `).join('')}
+    </div>`;
+}
+
+function positionFloatingDropdown() {
+  if (!openDropdownId) return;
+  const menu = document.getElementById('hm-floating-dropdown');
+  const trigger = document.querySelector(`[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"]`);
+  if (!menu || !trigger) return;
+
+  const tRect = trigger.getBoundingClientRect();
+  menu.style.minWidth = `${Math.max(210, Math.round(tRect.width))}px`;
+  const mRect = menu.getBoundingClientRect();
+  const pad = 10;
+  const gap = 6;
+
+  let left = tRect.left;
+  if (left + mRect.width > window.innerWidth - pad) {
+    left = tRect.right - mRect.width;
+  }
+  left = Math.max(pad, Math.min(window.innerWidth - mRect.width - pad, left));
+
+  let top = tRect.bottom + gap;
+  if (top + mRect.height > window.innerHeight - pad) {
+    const above = tRect.top - mRect.height - gap;
+    if (above >= pad) top = above;
+    else top = Math.max(pad, window.innerHeight - mRect.height - pad);
+  }
+
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function modelDotColor(model, provider) {
+  const p = String(provider || '').toLowerCase();
+  const m = String(model || '').toLowerCase();
+  if (p === 'codex' || p === 'codex_sol' || m.includes('gpt') || m.includes('astra') || m.includes('sol') || m.includes('codex') || /^o[134](?:-|\s|$)/.test(m)) {
+    return 'var(--dot-codex)';
+  }
+  if (p === 'claude' || p === 'fable' || m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable')) {
+    if (p === 'gclaude' || m.includes('google claude')) return 'var(--dot-gemini)';
+    return 'var(--dot-claude)';
+  }
+  if (p === 'gemini' || p === 'gemini_carbon' || m.includes('gemini') || m.includes('neon') || m.includes('carbon')) {
+    return 'var(--dot-gemini)';
+  }
+  return 'var(--purple-text)';
+}
+
+function cleanModelName(model, provider) {
+  const raw = String(model || '').trim();
+  if (!raw) {
+    if (provider === 'codex') return 'GPT-6.2-Astra';
+    if (provider === 'codex_sol') return 'GPT-6.2-Sol';
+    if (provider === 'claude') return 'Claude Opus 5.5';
+    if (provider === 'gemini_carbon') return 'Gemini 4 Carbon';
+    if (provider === 'fable') return 'Claude Fable';
+    if (provider === 'gclaude') return 'Google Claude';
+    return 'Gemini 4 Neon';
+  }
+  return raw.replace(/\s*\(Escalated\)\s*$/i, '').trim();
+}
+
+function providerEffortTag(p) {
+  if (!p) return '';
+  if (p.effort) return p.effort === 'xhigh' ? 'XHigh' : (p.effort.charAt(0).toUpperCase() + p.effort.slice(1));
+  if (p.id === 'gemini') return 'XHigh';
+  if (p.id === 'gemini_carbon' || p.id === 'codex' || p.id === 'claude') return 'High';
+  if (p.id === 'codex_sol') return 'Fast';
+  if (p.id === 'gclaude') return 'Built-in';
+  if (p.id === 'fable') return 'Offline';
+  return '';
+}
+
+function workerRound(bee) {
+  return Number(bee.id?.match(/^r(\d+)(?=$|[-_a-z])/i)?.[1]) ||
+    Number(bee.title?.match(/^(?:round\s+|r)(\d+)\b/i)?.[1]) || null;
+}
+
+function neonGate(bee, targetScore = 9) {
+  if (bee.historicalShipped || bee.queenStatus === 'approved') {
+    return ['approved', 'Approved'];
+  }
+  const vRaw = String(bee.neonVerdict || '').toLowerCase();
+  const isDenied = bee.queenStatus === 'denied' ||
+    vRaw === 'bounce' || vRaw === 'reject' || vRaw === 'deny' ||
+    /^NEON REJECTED\b/i.test(bee.summary || '') ||
+    (Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
+    bee.status === 'failed';
+  if (isDenied) return ['rework', 'Denied'];
+
+  const isApproved = vRaw === 'approve' ||
+    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore) ||
+    (bee.status === 'done' && !bee.archivedFailure && !bee.needsNeonReview);
+  if (isApproved) return ['approved', 'Approved'];
+
+  if (bee.queenStatus === 'reviewing' || (bee.needsNeonReview && !bee.historicalShipped)) {
+    return ['waiting', 'Reviewing'];
+  }
+  if (bee.status === 'stopped') return ['neutral', 'Stopped'];
+  return ['neutral', 'Pending'];
+}
+
+function statusDisplay(bee, targetScore = 9) {
+  if (bee.status === 'working') return ['working', 'Working'];
+  if (bee.status === 'failed') return ['failed', 'Failed'];
+  if (bee.status === 'queued') return ['queued', 'Queued'];
+  if (bee.status === 'stopped') return ['stopped', 'Stopped'];
+  if (bee.archivedFailure) return ['done', 'Cleared'];
+  const [gate, label] = neonGate(bee, targetScore);
+  if (gate === 'approved') return ['approved', 'Approved'];
+  if (gate === 'waiting') return ['queued', 'Reviewing'];
+  if (gate === 'rework') return ['failed', 'Denied'];
+  return ['done', label || 'Done'];
+}
+
+function findBeeById(id) {
+  if (!payload?.swarm || !id) return null;
+  const s = payload.swarm;
+  if (s.queen?.bee?.id === id) return s.queen.bee;
+  const localHit = [...s.working, ...s.failedQueued, ...s.finished].find((b) => b.id === id);
+  if (localHit) return localHit;
+  const g = s.global;
+  if (g) {
+    return [...(g.working || []), ...(g.failedQueued || []), ...(g.finished || [])].find((b) => b.id === id) || null;
+  }
+  return null;
+}
+
+function getWorkflow(usage) {
+  const wf = usage?.workflow || {};
+  return {
+    maxSelfLoopTries: wf.maxSelfLoopTries ?? 5,
+    maxEscalationTries: wf.maxEscalationTries ?? 3,
+    queenFallback: ['orchestrate_only', 'take_over'].includes(wf.queenFallback) ? wf.queenFallback : 'orchestrate_only',
+    maxQueenTries: wf.maxQueenTries ?? 2,
+    targetQualityScore: wf.targetQualityScore ?? 9,
+    secondReviewPolicy: 'mandatory',
+    stages: {
+      fastBuilder: true,
+      escalation: true,
+      secondReviewer: true,
+      finalReviewer: true,
+      queenSignoff: true,
+    },
+    roles: {
+      worker: wf.roles?.worker || 'codex_sol',
+      escalation: wf.roles?.escalation || 'codex',
+      secondReviewer: wf.roles?.secondReviewer || 'gemini_carbon',
+      finalReviewer: wf.roles?.finalReviewer || 'claude',
+      queen: wf.roles?.queen || usage?.queen?.providerId || 'gemini',
+    },
+  };
+}
+
+function deriveHeaderMeta(swarm, nonQueenWorkers, pipe, loop, wf) {
+  const rawTitle = String(swarm.header?.title || 'Active Workspace').trim();
+  const titleRoundMatch = rawTitle.match(/^(?:round\s+|r)(\d+)\s*(?:[—–:\-]\s*)?(.*)$/i);
+  const badgeRoundMatch = String(swarm.header?.badge || '').match(/\b(?:round\s+|r)(\d+)\b/i);
+  const workerRounds = [...new Set(nonQueenWorkers.map((b) => workerRound(b)).filter(Boolean))].sort((a, b) => b - a);
+  const maxWorkerRound = workerRounds[0] || 0;
+  const parsedRound = Number(titleRoundMatch?.[1]) || maxWorkerRound || Number(badgeRoundMatch?.[1]) || 0;
+  const hasRealRound = parsedRound > 0;
+  const currentRound = parsedRound || pipe.round || 1;
+  const heroTitle = (titleRoundMatch?.[2] && titleRoundMatch[2].trim()) ? titleRoundMatch[2].trim() : rawTitle;
+
+  const proto = swarm.protocol === 'full_tilt' ? 'full_send' : (swarm.protocol || 'full_send');
+  let roundStatus = 'Active';
+  let statusClass = 'is-active';
+  if (proto === 'end_now') {
+    roundStatus = 'Stopped';
+    statusClass = 'is-end';
+  } else if (proto === 'wind_down') {
+    roundStatus = 'Wind down';
+    statusClass = 'is-wind';
+  } else if (swarm.counts.working === 0 && !/active|running/i.test(swarm.header?.badge || '')) {
+    roundStatus = swarm.header?.badge || 'Standby';
+    statusClass = '';
+  }
+
+  let activeStep = PIPELINE_STAGES.find(([id]) => id === pipe.stage)?.[1] || pipe.stage || 'Fast build & self-loop';
+  if (pipe.stage === 'build') {
+    if (loop.escalatedToAstra && ['running', 'escalated_astra'].includes(loop.status)) activeStep = 'Escalation pass';
+    if (['awaiting_neon', 'rework'].includes(loop.status)) activeStep = 'Final sign-off review';
+  }
+  const maxTries = wf.maxSelfLoopTries || loop.maxRounds || 5;
+  const stageSub = hasRealRound
+    ? (loop.round > 0
+      ? `${activeStep} · Try ${Math.min(loop.round, maxTries)}/${maxTries} · Target ≥${wf.targetQualityScore}/10`
+      : `${activeStep} · Target ≥${wf.targetQualityScore}/10`)
+    : `Active workspace · ${nonQueenWorkers.length} workers · Target ≥${wf.targetQualityScore}/10`;
+
+  return { currentRound, hasRealRound, workerRounds, heroTitle, proto, roundStatus, statusClass, activeStep, stageSub };
+}
+
+function cleanSummaryText(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/\*\*/g, '')
+    .replace(/^NEON APPROVED\s*\(([^)]+)\):\s*NEON XHIGH APPROVE\s*\([^)]+\):\s*/i, 'Approved ($1): ')
+    .replace(/^NEON APPROVED\s*\(([^)]+)\):\s*/i, 'Approved ($1): ')
+    .replace(/^NEON REJECTED\s*\(([^)]+)\):\s*/i, 'Rejected ($1): ');
+}
+
+function isIssueWorker(bee) {
+  return bee.status === 'failed' || bee.status === 'stopped';
+}
+
+function matchesWorker(bee, activeFilter, targetScore) {
+  let filterOk = true;
+  if (activeFilter === 'active') {
+    filterOk = bee.status === 'working' || bee.status === 'queued';
+  } else if (activeFilter === 'escalated') {
+    filterOk = Boolean(bee.escalatedToAstra);
+  } else if (activeFilter === 'verified') {
+    filterOk = neonGate(bee, targetScore)[0] === 'approved';
+  } else if (activeFilter === 'issues') {
+    filterOk = isIssueWorker(bee, targetScore);
+  }
+  if (!filterOk) return false;
+
+  if (runFilter !== 'all') {
+    const targetRun = Number(runFilter);
+    if (Number.isFinite(targetRun) && workerRound(bee) !== targetRun) return false;
+  }
+
+  const q = workerSearch.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [bee.id, bee.title, bee.model, bee.provider, bee.summary, bee.latestActivity].join(' ').toLowerCase();
+  return q.split(/\s+/).every((term) => hay.includes(term));
+}
+
+function collectIssueWorkers(nonQueenWorkers, targetScore) {
+  return nonQueenWorkers.filter((b) => isIssueWorker(b, targetScore));
+}
+
+function getBrandStatus(swarm) {
+  const proto = swarm.protocol === 'full_tilt' ? 'full_send' : (swarm.protocol || 'full_send');
+  const gCounts = swarm.global?.counts || swarm.counts || {};
+  const working = gCounts.working || 0;
+  const failed = gCounts.failed || 0;
+  if (proto === 'end_now') {
+    return {
+      cls: 'is-halted',
+      label: 'Halted',
+      tipTitle: 'HiveMind · Halted',
+      tipBody: 'End Now protocol is active — all worker processes are halted.',
+    };
+  }
+  if (failed > 0) {
+    return {
+      cls: 'is-halted',
+      label: 'Needs Attention',
+      tipTitle: 'HiveMind · Needs Attention',
+      tipBody: `${failed} failed ${failed === 1 ? 'worker needs' : 'workers need'} attention.`,
+    };
+  }
+  if (proto === 'wind_down') {
+    return {
+      cls: 'is-wind',
+      label: 'Winding Down',
+      tipTitle: 'HiveMind · Winding Down',
+      tipBody: 'Wind Down active — letting current workers finish while spawning zero new work.',
+    };
+  }
+  if (working > 0) {
+    return {
+      cls: 'is-active',
+      label: 'Active',
+      tipTitle: 'HiveMind · Active',
+      tipBody: `${working} ${working === 1 ? 'worker is' : 'workers are'} actively building or verifying right now.`,
+    };
+  }
+  return {
+    cls: 'is-idle',
+    label: 'Idle',
+    tipTitle: 'HiveMind · Idle',
+    tipBody: 'Standby — 0 active workers running right now.',
+  };
+}
+
+// --- Sidebar (v3.5 Clean Hierarchy: Brand -> PROJECTS -> Bottom Pinned Models & quota + Settings) ---
+function renderSidebar(swarm) {
+  const projects = Array.isArray(swarm.projects) ? swarm.projects : [];
+  const brandSt = getBrandStatus(swarm);
+  const gCounts = swarm.global?.counts || swarm.counts || {};
+  const isHiveBuzzing = (gCounts.working || 0) > 0 && swarm.protocol !== 'end_now';
+
+  return `
+    <aside class="hm-sidebar" aria-label="Primary navigation">
+      <div class="hm-sidebar-top">
+        <div class="hm-brand-bar">
+          <div style="display:inline-flex;align-items:center;gap:6px;min-width:0;position:relative;z-index:1">
+            <button class="hm-brand-link" data-action="nav" data-nav="project-overview" title="Return to active workspace Overview">
+              ${renderBrandBeeSvg(25, isHiveBuzzing)}
+              <span>HiveMind</span>
+            </button>
+            <button type="button" class="hm-brand-status-dot hm-status-tip-trigger"
+                    data-tip-title="${esc(brandSt.tipTitle)}" data-tip-body="${esc(brandSt.tipBody)}"
+                    title="${esc(`${brandSt.tipTitle} — ${brandSt.tipBody}`)}"
+                    aria-label="${esc(brandSt.tipTitle)}">
+              <span class="hm-live-dot ${brandSt.cls}"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Auto-Tracked Antigravity Workspaces (Directly below Brand — strictly ONE active item across sidebar!) -->
+        <section class="hm-projects-section" aria-label="Tracked Antigravity projects">
+          <div class="hm-projects-heading">
+            <span>Projects</span>
+          </div>
+          <div class="hm-proj-list" data-scroll="sidebar-projects" role="list">
+            ${projects.length > 0 ? projects.map((p) => {
+              const isSelected = activeNav === 'project' && p.id === swarm.activeProjectId;
+              const isBuzzing = (p.activeWorkers || 0) > 0;
+              const dotCls = isBuzzing ? 'is-active' : (isSelected ? 'is-selected' : '');
+              const showFolder = p.folder && p.folder.toLowerCase() !== String(p.name || '').toLowerCase() && (isSelected || projects.length === 1);
+              const tip = [p.name, p.path || p.folder, `${p.totalWorkers ?? 0} workers`].filter(Boolean).join(' · ');
+              return `
+                <button class="hm-proj-row ${isSelected ? 'active' : ''}" role="listitem"
+                        data-action="switch-project" data-project-id="${esc(p.id)}"
+                        aria-current="${isSelected ? 'page' : 'false'}"
+                        title="${esc(tip)}" ${busy ? 'disabled' : ''}>
+                  <span class="hm-proj-dot ${dotCls}" aria-hidden="true"></span>
+                  <span class="hm-proj-meta">
+                    <span class="hm-proj-name">${esc(p.name)}</span>
+                    ${showFolder ? `<span class="hm-proj-sub">${esc(p.folder)}</span>` : ''}
+                  </span>
+                  ${isBuzzing ? `<span class="hm-proj-count is-active">${p.activeWorkers}</span>` : ''}
+                </button>`;
+            }).join('') : `
+              <div class="hm-proj-empty">Workspaces where you call HiveMind appear here automatically.</div>
+            `}
+          </div>
+        </section>
+
+        <!-- Compact narrow-pane utility strip (visible only below 860px) -->
+        <nav class="hm-nav hm-nav-narrow-bar" aria-label="Utility views">
+          <button class="hm-nav-item ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models" aria-current="${activeNav === 'models' ? 'page' : 'false'}">
+            ${ICONS.models}
+            <span class="hm-nav-label">Models &amp; quota</span>
+          </button>
+          <button class="hm-nav-item ${activeNav === 'settings' ? 'active' : ''}" data-action="nav" data-nav="settings" aria-current="${activeNav === 'settings' ? 'page' : 'false'}">
+            ${ICONS.settings}
+            <span class="hm-nav-label">Settings</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- Pinned Bottom-Left Utility Stack: Models & quota directly above Settings -->
+      <div class="hm-sidebar-foot">
+        <button class="hm-nav-item ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models" aria-current="${activeNav === 'models' ? 'page' : 'false'}">
+          ${ICONS.models}
+          <span class="hm-nav-label">Models &amp; quota</span>
+        </button>
+        <button class="hm-nav-item ${activeNav === 'settings' ? 'active' : ''}" data-action="nav" data-nav="settings" aria-current="${activeNav === 'settings' ? 'page' : 'false'}">
+          ${ICONS.settings}
+          <span class="hm-nav-label">Settings</span>
+        </button>
+      </div>
+    </aside>`;
+}
+
+// --- Unified Top Header Bar (v3.5: Static Locked Chrome + Permanent Seasonal Canvas Above) ---
+function renderTopBar(swarm, meta) {
+  const endLabel = endNowArmed ? `Confirm stop (${swarm.counts.working})?` : 'End now';
+  const isLive = (swarm.counts?.working || 0) > 0;
+
+  const liveBadge = meta.proto === 'end_now'
+    ? '<span class="hm-live-pill is-halted"><span class="hm-live-dot"></span>Halted</span>'
+    : (meta.proto === 'wind_down'
+      ? '<span class="hm-live-pill is-wind"><span class="hm-live-dot"></span>Wind down</span>'
+      : (isLive
+        ? '<span class="hm-live-pill is-live"><span class="hm-live-dot"></span>Live</span>'
+        : '<span class="hm-live-pill is-idle"><span class="hm-live-dot"></span>Standby</span>'));
+
+  let leftHtml = '';
+  if (activeNav === 'models') {
+    leftHtml = `
+      <div class="hm-topbar-title-row"><h1 class="hm-topbar-title">Models &amp; quota</h1></div>
+      <div class="hm-stage-sub">Global multi-provider telemetry &amp; routing policy</div>`;
+  } else if (activeNav === 'settings') {
+    leftHtml = `
+      <div class="hm-topbar-title-row"><h1 class="hm-topbar-title">Settings</h1></div>
+      <div class="hm-stage-sub">4-step pipeline workflow, model routing &amp; project benchmarks</div>`;
+  } else {
+    const activeProj = (swarm.projects || []).find((p) => p.id === swarm.activeProjectId) || (swarm.projects || [])[0];
+    const projName = activeProj?.name || 'Workspace';
+    const headline = meta.heroTitle || projName;
+    const subline = `${projName} · ${meta.roundStatus} · ${meta.stageSub}`;
+    leftHtml = `
+      <div class="hm-topbar-title-row">
+        <h1 class="hm-topbar-title" title="${esc(headline)}">${esc(headline)}</h1>
+        ${liveBadge}
+      </div>
+      <div class="hm-stage-sub" title="${esc(subline)}">${esc(subline)}</div>`;
+  }
+
+  const themeBtns = [
+    ['system', 'System', 'System theme (follow host / OS)', ICONS.monitor],
+    ['light', 'Light', 'Light theme', ICONS.sun],
+    ['dark', 'Dark', 'Dark theme', ICONS.moon],
+  ];
+
+  return `
+    <header class="hm-topbar">
+      <div class="hm-round-meta">
+        ${leftHtml}
+      </div>
+
+      <div class="hm-proto-bar">
+        <button class="hm-proto-btn ${meta.proto === 'full_send' ? 'is-full' : ''}" data-action="protocol" data-proto="full_send"
+                ${tipAttrs('Full Send', 'Runs all planned waves autonomously end-to-end.')}
+                ${busy ? 'disabled' : ''}>
+          ${ICONS.rocket}
+          <span>Full send</span>
+        </button>
+        <button class="hm-proto-btn ${meta.proto === 'wind_down' ? 'is-wind' : ''}" data-action="protocol" data-proto="wind_down"
+                ${tipAttrs('Wind Down', 'Lets active workers finish cleanly, starts zero new work.')}
+                ${busy ? 'disabled' : ''}>
+          <span>Wind down</span>
+        </button>
+        <button class="hm-proto-btn is-end-soft ${meta.proto === 'end_now' ? 'is-end' : ''} ${endNowArmed ? 'is-armed' : ''}" data-action="protocol" data-proto="end_now"
+                ${tipAttrs('End Now', 'Immediately halts all running workers and stops queued tasks.')}
+                ${busy ? 'disabled' : ''}>
+          <span>${esc(endLabel)}</span>
+        </button>
+        ${renderInfoTip('Execution Protocols', '• **Full send** — Runs all planned waves autonomously end-to-end.\n• **Wind down** — Lets active workers finish cleanly, starts zero new work.\n• **End now** — Immediately halts all running workers and stops queued tasks.')}
+        <button class="hm-icon-btn ${busy ? 'spinning' : ''}" data-action="refresh" ${busy ? 'disabled' : ''} ${tipAttrs('Refresh', 'Refresh live data (reopen pane after plugin UI updates)')} aria-label="Refresh snapshot">
+          ${ICONS.refresh}
+        </button>
+        <span class="hm-topbar-divider" aria-hidden="true"></span>
+        <div class="hm-theme-icons" role="group" aria-label="Color theme">
+          ${themeBtns.map(([mode, label, tip, icon]) => `
+            <button class="hm-theme-icon-btn ${themeMode === mode ? 'active' : ''}" data-action="set-theme" data-theme-mode="${mode}" aria-pressed="${themeMode === mode}" aria-label="${label} theme" title="${tip}">
+              ${icon}
+            </button>
+          `).join('')}
+        </div>
+        ${activeNav === 'project' ? `
+          <button class="hm-icon-btn hm-rail-toggle ${railCollapsed ? '' : 'is-open'}" data-action="toggle-rail"
+                  aria-pressed="${!railCollapsed}" aria-label="${railCollapsed ? 'Show quota rail' : 'Hide quota rail'}"
+                  ${tipAttrs(railCollapsed ? 'Show Quota Rail' : 'Hide Quota Rail', 'Collapse or expand the live Model routing & quota sidebar.')}>
+            ${ICONS.panelRight}
+          </button>
+        ` : ''}
+      </div>
+    </header>`;
+}
+
+// --- Swarm-Style Project View Sub-Tab Bar (Overview | Board | Members | Graph) ---
+function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
+  const entries = [];
+  const rawBoard = Array.isArray(swarm.boardMessages) ? swarm.boardMessages : [];
+  for (let i = 0; i < rawBoard.length; i++) {
+    const m = rawBoard[i];
+    if (!m || !m.text) continue;
+    entries.push({
+      seq: m.seq || (i + 1),
+      agent: m.agent || 'coordinator',
+      model: m.model || '',
+      provider: m.provider || '',
+      category: /queen|neon|coordinator/i.test(m.agent || '') ? 'queen' : 'workers',
+      tag: m.tag || 'Post',
+      tagCls: m.tagCls || 'neutral',
+      text: cleanSummaryText(m.text),
+      timeIso: m.time || m.timestamp || null,
+      beeId: m.beeId || null,
+    });
+  }
+
+  // Synthesize live chronological activity feed from Queen Bee + workers so Board is always rich & actionable
+  const ordered = [...nonQueenWorkers].sort((a, b) => {
+    const ta = Date.parse(a.updatedAt || a.endedAt || a.startedAt || 0) || 0;
+    const tb = Date.parse(b.updatedAt || b.endedAt || b.startedAt || 0) || 0;
+    return tb - ta;
+  });
+
+  let seqCursor = Math.max(100, entries.length + ordered.length);
+  if (swarm.queen?.lastSummary) {
+    entries.push({
+      seq: seqCursor + 1,
+      agent: 'queen-bee',
+      model: swarm.queen.bee?.model || 'Gemini 4 Neon',
+      provider: swarm.queen.bee?.provider || 'gemini',
+      category: 'queen',
+      tag: swarm.queen.active ? 'Active Review' : 'Queen Verdict',
+      tagCls: swarm.queen.active ? 'working' : 'approved',
+      text: cleanSummaryText(swarm.queen.lastSummary),
+      timeIso: swarm.queen.lastReviewedAt || swarm.updatedAt,
+      beeId: swarm.queen.bee?.id || null,
+    });
+  }
+
+  for (const b of ordered.slice(0, 120)) {
+    const [gate, verdict] = neonGate(b, wf.targetQualityScore);
+    const summaryTxt = cleanSummaryText(b.summary || b.latestActivity || '');
+    const text = summaryTxt || `${b.title || b.id} (${b.status})`;
+    let category = 'workers';
+    let tag = verdict;
+    let tagCls = gate;
+    if (b.status === 'working') {
+      tag = 'Working';
+      tagCls = 'working';
+    } else if (b.status === 'failed') {
+      tag = 'Failed';
+      tagCls = 'rework';
+    } else if (b.status === 'stopped') {
+      tag = 'Stopped';
+      tagCls = 'neutral';
+    } else if (/^NEON\s+(APPROVED|REJECTED)/i.test(b.summary || '')) {
+      category = 'queen';
+      tag = gate === 'approved' ? `Approved${Number.isFinite(b.neonScore) ? ` ${b.neonScore}/10` : ''}` : 'Rework';
+    } else if (/^CARBON/i.test(b.summary || '') || Number.isFinite(b.carbonScore)) {
+      category = 'reviews';
+      tag = Number.isFinite(b.carbonScore) ? `2nd Review ${b.carbonScore}/10` : '2nd Review';
+      tagCls = 'waiting';
+    } else if (b.escalatedToAstra) {
+      category = 'escalations';
+      tag = 'Escalated';
+      tagCls = 'escalated';
+    }
+
+    entries.push({
+      seq: seqCursor--,
+      agent: b.id,
+      title: b.title || b.id,
+      model: cleanModelName(b.model, b.provider),
+      provider: b.provider,
+      category,
+      tag,
+      tagCls,
+      text,
+      timeIso: b.updatedAt || b.endedAt || b.startedAt || null,
+      beeId: b.id,
+    });
+  }
+
+  return entries.sort((a, b) => {
+    const ta = a.timeIso ? Date.parse(a.timeIso) : 0;
+    const tb = b.timeIso ? Date.parse(b.timeIso) : 0;
+    if (tb !== ta) return tb - ta;
+    return (b.seq || 0) - (a.seq || 0);
+  });
+}
+
+function renderProjectSubTabs(boardCount, membersCount) {
+  const tabs = [
+    ['overview', 'Overview', null],
+    ['board', 'Board', boardCount],
+    ['members', 'Members', membersCount],
+    ['graph', 'Graph', null],
+  ];
+  return `
+    <nav class="hm-subtab-bar" role="tablist" aria-label="Workspace views">
+      ${tabs.map(([id, label, count]) => `
+        <button class="hm-subtab ${projectSubTab === id ? 'active' : ''}" role="tab" aria-selected="${projectSubTab === id}"
+                data-action="project-subtab" data-subtab="${id}">
+          <span>${esc(label)}</span>
+          ${count !== null ? `<span class="hm-subtab-num">${count}</span>` : ''}
+        </button>
+      `).join('')}
+    </nav>`;
+}
+
+// --- Overview Main Stage ---
+function renderFilterBar(meta, activeFilter, counts) {
+  const tabs = [
+    ['all', 'All', counts.total, ''],
+    ['active', 'Active', counts.active, counts.active > 0 ? 'green' : ''],
+    ['escalated', 'Escalated', counts.escalated, counts.escalated > 0 ? 'purple' : ''],
+    ['verified', 'Verified', counts.verified, ''],
+    ['issues', 'Issues', counts.issues, counts.issues > 0 ? 'amber' : ''],
+  ];
+
+  const runs = meta.workerRounds || [];
+
+  return `
+    <div class="hm-filter-bar">
+      <div class="hm-tabs" role="tablist" aria-label="Worker filters">
+        ${tabs.map(([id, label, count, badgeCls]) => `
+          <button class="hm-tab ${activeFilter === id ? 'active' : ''}" role="tab" aria-selected="${activeFilter === id}" data-action="filter-workers" data-filter="${id}">
+            <span>${esc(label)}</span>
+            <span class="hm-tab-count ${badgeCls}">${count}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="hm-filter-controls">
+        ${runs.length > 0 ? renderCustomDropdown({
+          id: 'run-filter',
+          className: 'is-run',
+          label: runFilter === 'all' ? 'All runs' : `Run #${runFilter}${String(runFilter) === String(runs[0]) ? ' (current)' : ''}`,
+          ariaLabel: 'Filter by run',
+          onSelectAction: 'filter-run',
+          options: [
+            { value: 'all', label: 'All runs', selected: runFilter === 'all' },
+            ...runs.map((r, i) => ({
+              value: String(r),
+              label: `Run #${r}`,
+              badge: i === 0 ? 'Current' : '',
+              badgeCls: i === 0 ? 'amber' : '',
+              selected: String(runFilter) === String(r),
+            })),
+          ],
+        }) : ''}
+        <div class="hm-search-wrap" style="margin-bottom:0">
+          ${ICONS.search}
+          <input type="search" id="${SEARCH_ID}" class="hm-search-input" value="${esc(workerSearch)}" placeholder="Search workers…" autocomplete="off" aria-label="Search workers">
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderActiveAndFailed(swarm, visibleWorkers, totalWorkerCount) {
+  const working = visibleWorkers.filter((b) => b.status === 'working');
+  const failedQueued = visibleWorkers.filter((b) => b.status === 'failed' || b.status === 'queued');
+  const chunks = [];
+
+  if (working.length > 0) {
+    chunks.push(`
+      <div class="hm-active-grid">
+        ${working.map((b) => `
+          <button class="hm-active-card ${selectedBeeId === b.id ? 'selected' : ''} ${shimmerRowId === b.id ? 'is-shimmer-row' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
+            <div class="hm-active-head">
+              <span class="hm-active-id">
+                <span class="hm-dot" style="background:var(--green)"></span>
+                <span>${esc(b.id)}</span>
+              </span>
+              <span class="mono" style="font-size:11px;color:var(--green-text)">${esc(fmtElapsed(b.elapsedSec))}</span>
+            </div>
+            <div class="hm-active-title">${esc(b.title || b.id)}</div>
+            <div class="hm-active-foot">
+              <span class="hm-active-log">${esc(b.latestActivity || b.summary || 'Running…')}</span>
+              <span style="flex-shrink:0">${esc(cleanModelName(b.model, b.provider))}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>`);
+  } else if (workerFilter === 'active' || totalWorkerCount === 0) {
+    chunks.push(`
+      <div class="hm-helper-bar">
+        <span class="hm-dot" style="background:var(--muted-2);width:6px;height:6px"></span>
+        <span>No active workers right now — waiting for the next task</span>
+      </div>`);
+  }
+
+  if (failedQueued.length > 0) {
+    chunks.push(`
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="hm-section-head">
+          <span>Failed / Queued (${failedQueued.length})</span>
+          ${swarm.counts.failed > 0 ? `<button class="hm-btn danger" data-action="clear-fails" ${busy ? 'disabled' : ''}>Clear fails (${swarm.counts.failed})</button>` : ''}
+        </div>
+        <div class="hm-active-grid">
+          ${failedQueued.map((b) => `
+            <button class="hm-active-card ${b.status === 'failed' ? 'is-failed' : 'is-queued'} ${selectedBeeId === b.id ? 'selected' : ''} ${shimmerRowId === b.id ? 'is-shimmer-row' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
+              <div class="hm-active-head">
+                <span class="hm-active-id">
+                  <span class="hm-dot" style="background:${b.status === 'failed' ? 'var(--red)' : 'var(--accent)'}"></span>
+                  <span>${esc(b.id)}</span>
+                </span>
+                <span class="hm-gate ${b.status === 'failed' ? 'rework' : 'waiting'}">${esc(b.status.toUpperCase())}</span>
+              </div>
+              <div class="hm-active-title">${esc(b.title || b.id)}</div>
+              <div class="hm-active-foot">
+                <span class="hm-active-log">${esc(b.summary || b.latestActivity || 'Waiting')}</span>
+                <span style="flex-shrink:0">${esc(cleanModelName(b.model, b.provider))}</span>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      </div>`);
+  }
+
+  return chunks.join('');
+}
+
+function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLimit = 25, targetScore = 9, showProjectTags = false, activeFilter = 'all') {
+  if (!rows.length) {
+    const emptyMsg = activeFilter === 'active'
+      ? 'No active workers right now — waiting for the next task'
+      : 'No matching workers for the current filter.';
+    return `<div class="hm-helper-bar" style="justify-content:center;color:var(--muted)">${esc(emptyMsg)}</div>`;
+  }
+  const limit = showAllFlag ? rows.length : Math.min(rows.length, defaultLimit);
+  const sliced = rows.slice(0, limit);
+  const remaining = rows.length - sliced.length;
+
+  return `
+    <div class="hm-stream-table" role="table" aria-label="Task Stream Table">
+      <div class="hm-stream-head" role="row">
+        <span role="columnheader">ID</span>
+        <span role="columnheader">Task Name</span>
+        <span role="columnheader">Worker</span>
+        <span role="columnheader">Status</span>
+        <span role="columnheader" style="text-align:right">Time</span>
+      </div>
+      <div role="rowgroup">
+        ${sliced.map((bee) => {
+          const [stCls, stText] = statusDisplay(bee, targetScore);
+          const rowNum = indexMap.get(bee.id) ?? '—';
+          const dotColor = modelDotColor(bee.model, bee.provider);
+          const modelLabel = cleanModelName(bee.model, bee.provider);
+          const duration = bee.status === 'working' ? fmtElapsed(bee.elapsedSec) : fmtCompactDuration(bee.elapsedSec);
+          const subLine = cleanSummaryText(bee.latestActivity || bee.summary || '');
+          return `
+            <button class="hm-worker-row hm-stream-row ${selectedBeeId === bee.id ? 'selected' : ''} ${shimmerRowId === bee.id ? 'is-shimmer-row' : ''}"
+                    role="row" data-action="inspect-bee" data-bee-id="${esc(bee.id)}" title="${esc(bee.id)} · ${esc(bee.title || '')}">
+              <span class="hm-row-num" role="cell">#${rowNum}</span>
+              <span class="hm-stream-task" role="cell">
+                <span class="hm-stream-task-title">${showProjectTags && bee.projectName ? `<span class="hm-row-proj-pill">${esc(bee.projectName)}</span>` : ''}${esc(bee.title || bee.id)}</span>
+                ${subLine ? `<span class="hm-stream-task-sub">${esc(subLine)}</span>` : ''}
+              </span>
+              <span class="hm-row-model" role="cell">
+                <span class="hm-dot" style="background:${dotColor}"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis">${esc(modelLabel)}</span>
+              </span>
+              <span class="hm-row-status ${stCls}" role="cell">${esc(stText)}</span>
+              <span class="hm-row-time" role="cell">${esc(duration)}</span>
+            </button>`;
+        }).join('')}
+      </div>
+      ${remaining > 0 ? `
+        <button class="hm-table-more" data-action="${toggleAction}">Show all ${rows.length} workers (+${remaining} more)</button>
+      ` : (showAllFlag && rows.length > defaultLimit ? `
+        <button class="hm-table-more" data-action="${toggleAction}">Show fewer</button>
+      ` : '')}
+    </div>`;
+}
+
+function renderRunningStrip(runningWorkers, indexMap, wf) {
+  if (!runningWorkers.length) return '';
+  return `
+    <section class="hm-running-section" aria-label="Running workers">
+      <div class="hm-section-heading">Running (${runningWorkers.length})</div>
+      <div class="hm-running-list">
+        ${runningWorkers.map((b) => {
+          const rowNum = indexMap.get(b.id) ?? '—';
+          const dotColor = modelDotColor(b.model, b.provider);
+          const isReview = b.needsNeonReview;
+          const isEsc = Boolean(b.escalatedToAstra);
+          const pillCls = isReview ? 'is-review' : (isEsc ? 'is-escalated' : 'is-working');
+          const pillLabel = isReview ? 'In review' : (isEsc ? 'Escalating' : 'Working');
+          const phaseTxt = cleanSummaryText(b.latestActivity || b.summary || '') || (isReview ? 'Awaiting sign-off' : 'Running…');
+          const maxTries = b.maxSolAttempts || wf.maxSelfLoopTries || 5;
+          const pct = isReview ? 92 : Math.min(88, Math.max(18, Math.round(((b.solAttempts || 1) / maxTries) * 85)));
+          return `
+            <button class="hm-running-card ${selectedBeeId === b.id ? 'selected' : ''} ${shimmerRowId === b.id ? 'is-shimmer-row' : ''}"
+                    data-action="inspect-bee" data-bee-id="${esc(b.id)}" title="Inspect ${esc(b.id)}">
+              <span class="hm-running-num">#${rowNum}</span>
+              <span class="hm-running-title">${esc(b.title || b.id)}</span>
+              <span class="hm-running-meta">
+                <span class="hm-run-status-wrap">
+                  ${renderLivingBeeSvg({ size: 18, variant: beeRoleVariant(b), active: true })}
+                  <span class="hm-run-pill ${pillCls}">${esc(pillLabel)}</span>
+                </span>
+                <span class="hm-run-handle">
+                  <span class="hm-dot" style="background:${dotColor}"></span>
+                  <span>${esc(b.id)}</span>
+                </span>
+                <span class="hm-run-prog">
+                  <span class="hm-run-phase">${esc(phaseTxt)}</span>
+                  <span class="hm-run-track"><span class="hm-run-fill ${pillCls}" style="width:${pct}%"></span></span>
+                </span>
+                <span class="hm-chevron" aria-hidden="true">›</span>
+              </span>
+            </button>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function renderQueenStrip(usage, swarm, wf) {
+  const providers = usage.providers || [];
+  const activeQueen = swarm.queen?.active ? swarm.queen.bee : null;
+  const queenInspectId = activeQueen?.id || swarm.queen?.bee?.id || null;
+  const selectedProvId = wf.roles.queen || usage.queen?.providerId || 'gemini';
+  const selectedProv = providers.find((p) => p.id === selectedProvId) || providers[0];
+  const effortTag = providerEffortTag(selectedProv);
+  const queenBadgeLabel = activeQueen
+    ? `${cleanModelName(activeQueen.model, activeQueen.provider)}`
+    : `${selectedProv?.name || 'Gemini 4 Neon'}${effortTag ? ` (${effortTag})` : ''}`;
+
+  const queenTitle = !wf.stages.queenSignoff
+    ? 'Queen Bee · Paused'
+    : (activeQueen ? 'Queen Bee · Active' : 'Queen Bee · Standby');
+  const queenSummary = !wf.stages.queenSignoff
+    ? 'Sign-off stage disabled in Settings — click badge to change orchestrator.'
+    : (activeQueen
+      ? `${activeQueen.title || activeQueen.id} — ${cleanSummaryText(activeQueen.latestActivity || activeQueen.summary || 'Reviewing…')}`
+      : (cleanSummaryText(swarm.queen?.lastSummary) || 'Awaiting next wave sign-off.'));
+  const queenTime = activeQueen ? fmtElapsed(activeQueen.elapsedSec) : fmtShortClock(swarm.queen?.lastReviewedAt);
+
+  return `
+    <div class="hm-queen-wrap">
+      <div class="hm-queen-strip ${activeQueen ? 'is-active' : ''}">
+        <button class="hm-queen-holo-trigger" style="display:inline-flex;align-items:center;gap:9px;background:none;border:0;padding:0;cursor:pointer;flex-shrink:0" data-action="toggle-queen-menu"
+                aria-label="Queen Bee Orchestrator — hover for 3D holo card, click to switch model">
+          <span class="hm-queen-icon">${renderCalm2DQueenSvg(24)}</span>
+          <span class="hm-queen-name">${esc(queenTitle)}</span>
+        </button>
+
+        <button class="hm-queen-badge-btn ${activeQueen ? 'active' : (!wf.stages.queenSignoff ? 'warn' : '')}"
+                data-action="toggle-queen-menu" aria-expanded="${queenMenuOpen}" aria-haspopup="menu"
+                ${tipAttrs('Switch Queen Bee Model', 'Choose which eligible provider leads wave orchestration and final sign-off. Respects all Save locks.')}>
+          <span>${esc(queenBadgeLabel)}</span>
+          <span aria-hidden="true">▾</span>
+        </button>
+
+        <span class="hm-queen-summary" title="${esc(queenSummary)}" ${queenInspectId ? `style="cursor:pointer" data-action="inspect-bee" data-bee-id="${esc(queenInspectId)}"` : ''}>${esc(queenSummary)}</span>
+        <span class="hm-queen-time">${esc(queenTime)}</span>
+      </div>
+
+      ${queenMenuOpen ? `
+        <div class="hm-queen-popover" role="menu" aria-label="Select Queen Bee orchestrator model">
+          <div class="hm-queen-pop-head">
+            <div>
+              <div class="hm-queen-pop-title">Queen Bee (Orchestrator)</div>
+              <div class="hm-queen-pop-sub">Routes lead &amp; final sign-off · respects Save locks</div>
+            </div>
+            <button class="hm-icon-btn" style="width:24px;height:24px" data-action="close-queen-menu" aria-label="Close model menu">${ICONS.close}</button>
+          </div>
+
+          <div class="hm-queen-pop-list">
+            ${providers.map((p) => {
+              const isSelected = p.id === selectedProvId;
+              const isSaveLocked = p.priority === 'SAVE';
+              const isUnavailable = p.id === 'fable';
+              const disabled = isSaveLocked || isUnavailable || busy;
+              const dotColor = modelDotColor(p.name, p.vendor || p.id);
+              const quotaTxt = !p.switchOnly && typeof p.weeklyPct === 'number'
+                ? `${Math.round(p.weeklyPct)}% wk`
+                : (isUnavailable ? 'Unavailable' : 'Built-in');
+              const prioLabel = priorityDisplayLabel(p.priority);
+              const prioChipCls = p.priority === 'BURN' ? 'amber' : (p.priority === 'SAVE' ? 'red' : 'teal');
+              const effort = providerEffortTag(p);
+              return `
+                <button class="hm-queen-opt ${isSelected ? 'selected' : ''} ${disabled ? 'locked' : ''}"
+                        role="menuitemradio" aria-checked="${isSelected}"
+                        data-action="select-queen-model" data-provider="${esc(p.id)}"
+                        ${disabled ? 'disabled' : ''}
+                        title="${isSaveLocked ? `${p.name} is Save-locked — unlock in Models & quota to assign as Queen Bee` : `Assign ${p.name} as Queen Bee orchestrator`}">
+                  <div class="hm-queen-opt-left">
+                    <span class="hm-dot" style="background:${dotColor}"></span>
+                    <div style="min-width:0">
+                      <div class="hm-queen-opt-name">
+                        <span>${esc(p.name)}</span>
+                        ${effort ? `<span class="mono" style="font-size:10px;color:var(--muted);font-weight:500">${esc(effort)}</span>` : ''}
+                      </div>
+                      <div class="hm-queen-opt-sub">
+                        ${isSaveLocked ? 'Save-locked — unlock to assign' : esc(p.modelLabel)}
+                      </div>
+                    </div>
+                  </div>
+                  <div class="hm-queen-opt-right">
+                    <span class="mono" style="font-size:10.5px;color:var(--muted)">${esc(quotaTxt)}</span>
+                    ${isSaveLocked ? `<span class="hm-lock-tag">${ICONS.lock}Save</span>` : `<span class="hm-mini-chip ${prioChipCls}">${prioLabel}</span>`}
+                    ${isSelected ? `<span style="color:var(--accent-text);display:inline-flex;width:14px;height:14px">${ICONS.check}</span>` : '<span style="width:14px"></span>'}
+                  </div>
+                </button>`;
+            }).join('')}
+          </div>
+          ${queenActionStatus ? `<div class="mono" style="font-size:11px;color:var(--accent-text);padding:0 4px" role="status">${esc(queenActionStatus)}</div>` : ''}
+        </div>
+      ` : ''}
+    </div>`;
+}
+
+function renderBoardSubView(boardEntries) {
+  const filters = [
+    ['all', 'All', boardEntries.length],
+    ['queen', 'Queen Bee', boardEntries.filter((e) => e.category === 'queen').length],
+    ['reviews', 'Reviews', boardEntries.filter((e) => e.category === 'reviews').length],
+    ['escalations', 'Escalations', boardEntries.filter((e) => e.category === 'escalations').length],
+    ['workers', 'Workers', boardEntries.filter((e) => e.category === 'workers').length],
+  ];
+  const q = boardSearch.trim().toLowerCase();
+  const visible = boardEntries.filter((e) => {
+    if (boardFilter !== 'all' && e.category !== boardFilter) return false;
+    if (!q) return true;
+    return [e.agent, e.title, e.model, e.tag, e.text].join(' ').toLowerCase().includes(q);
+  });
+
+  return `
+    <div class="hm-stage">
+      <div class="hm-stream-toolbar" style="margin-top:0">
+        <div class="hm-tabs" role="tablist" aria-label="Board filters">
+          ${filters.map(([id, label, count]) => `
+            <button class="hm-tab ${boardFilter === id ? 'active' : ''}" role="tab" aria-selected="${boardFilter === id}"
+                    data-action="filter-board" data-filter="${id}">
+              <span>${esc(label)}</span>
+              <span class="hm-tab-count">${count}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="hm-search-wrap" style="margin-bottom:0">
+          ${ICONS.search}
+          <input type="search" id="board-search" class="hm-search-input" value="${esc(boardSearch)}" placeholder="Search board posts…" autocomplete="off" aria-label="Search board posts">
+        </div>
+      </div>
+
+      <section class="hm-board-feed" aria-label="Swarm Message Board">
+        ${visible.length ? visible.slice(0, 60).map((e) => `
+          <article class="hm-board-card">
+            <div class="hm-board-card-head">
+              <div class="hm-board-card-left">
+                <span class="hm-id-badge">#${e.seq}</span>
+                <span class="hm-board-agent">
+                  <span class="hm-dot" style="background:${modelDotColor(e.model, e.provider)}"></span>
+                  <span>@${esc(e.agent)}</span>
+                </span>
+                ${e.model ? `<span class="hm-board-model">${esc(e.model)}</span>` : ''}
+                <span class="hm-gate ${esc(e.tagCls)}">${esc(e.tag)}</span>
+              </div>
+              <div class="hm-board-card-right">
+                <span class="mono" style="font-size:11px;color:var(--muted)">${esc(fmtShortClock(e.timeIso))}</span>
+                ${e.beeId ? `<button class="hm-board-inspect" data-action="inspect-bee" data-bee-id="${esc(e.beeId)}">Inspect ›</button>` : ''}
+              </div>
+            </div>
+            ${e.title && e.title !== e.agent ? `<div class="hm-board-title">${esc(e.title)}</div>` : ''}
+            <p class="hm-board-text">${esc(e.text)}</p>
+          </article>
+        `).join('') : '<div class="hm-helper-bar" style="justify-content:center;color:var(--muted)">No board posts match the current filter.</div>'}
+      </section>
+    </div>`;
+}
+
+function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
+  const queenProv = (usage.providers || []).find((p) => p.id === (wf.roles.queen || usage.queen?.providerId)) || usage.providers?.[0];
+  const queenBee = swarm.queen?.bee || null;
+  const activeCount = nonQueenWorkers.filter((b) => b.status === 'working').length + (swarm.queen?.active ? 1 : 0);
+  const escCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
+  const approvedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+
+  const q = membersSearch.trim().toLowerCase();
+  const filteredWorkers = nonQueenWorkers.filter((b) => {
+    if (membersFilter === 'working' && b.status !== 'working') return false;
+    if (membersFilter === 'escalated' && !b.escalatedToAstra) return false;
+    if (membersFilter === 'issues' && !isIssueWorker(b)) return false;
+    if (!q) return true;
+    return [b.id, b.title, b.model, b.provider, b.summary].join(' ').toLowerCase().includes(q);
+  });
+
+  const filters = [
+    ['all', 'All', nonQueenWorkers.length + 1],
+    ['working', 'Active', activeCount],
+    ['escalated', 'Escalated', escCount],
+    ['issues', 'Issues', nonQueenWorkers.filter((b) => isIssueWorker(b)).length],
+  ];
+
+  return `
+    <div class="hm-stage">
+      <div class="hm-stream-toolbar" style="margin-top:0">
+        <div class="hm-tabs" role="tablist" aria-label="Members filters">
+          ${filters.map(([id, label, count]) => `
+            <button class="hm-tab ${membersFilter === id ? 'active' : ''}" role="tab" aria-selected="${membersFilter === id}"
+                    data-action="filter-members" data-filter="${id}">
+              <span>${esc(label)}</span>
+              <span class="hm-tab-count">${count}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="hm-search-wrap" style="margin-bottom:0">
+          ${ICONS.search}
+          <input type="search" id="members-search" class="hm-search-input" value="${esc(membersSearch)}" placeholder="Search members…" autocomplete="off" aria-label="Search members">
+        </div>
+      </div>
+
+      <section class="hm-stream-table" aria-label="Swarm Members Roster">
+        <div class="hm-members-head">
+          <span>Member</span>
+          <span>Role</span>
+          <span>Model</span>
+          <span>Tries / Gate</span>
+          <span>Status</span>
+          <span style="text-align:right">Time</span>
+        </div>
+        <!-- Pinned Queen Bee Orchestrator Row -->
+        <button class="hm-members-row is-queen" data-action="${queenBee?.id ? 'inspect-bee' : 'toggle-queen-menu'}" ${queenBee?.id ? `data-bee-id="${esc(queenBee.id)}"` : ''}>
+          <span class="hm-member-id">
+            ${renderQueenBeeSvg(20, Boolean(swarm.queen?.active))}
+            <span style="min-width:0">
+              <div class="hm-stream-task-title">Queen Bee</div>
+              <div class="hm-stream-task-sub">${esc(cleanSummaryText(swarm.queen?.lastSummary) || 'Autonomous orchestrator & final sign-off gate')}</div>
+            </span>
+          </span>
+          <span><span class="hm-mini-chip amber">Orchestrator</span></span>
+          <span class="hm-row-model">
+            <span class="hm-dot" style="background:${modelDotColor(queenProv?.name, queenProv?.vendor || queenProv?.id)}"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis">${esc(queenProv?.name || 'Gemini 4 Neon')}</span>
+          </span>
+          <span class="mono" style="font-size:11px;color:var(--muted)">≥${wf.targetQualityScore}/10 gate · ${approvedCount} ok</span>
+          <span class="hm-row-status ${swarm.queen?.active ? 'working' : 'approved'}">${swarm.queen?.active ? 'Working' : 'Standby'}</span>
+          <span class="hm-row-time">${esc(fmtShortClock(swarm.queen?.lastReviewedAt))}</span>
+        </button>
+
+        ${filteredWorkers.slice(0, 60).map((b) => {
+          const [stCls, stText] = statusDisplay(b, wf.targetQualityScore);
+          const roleChip = b.escalatedToAstra
+            ? '<span class="hm-mini-chip" style="background:var(--purple-bg);color:var(--purple-text);border-color:var(--purple-border)">Escalator</span>'
+            : '<span class="hm-mini-chip">Iterator</span>';
+          const triesStr = `${b.solAttempts || 0}/${b.maxSolAttempts || wf.maxSelfLoopTries}${b.escalatedToAstra ? ` · Esc ${b.escalationAttempts || 1}/${b.maxEscalationAttempts || wf.maxEscalationTries}` : ''}`;
+          const duration = b.status === 'working' ? fmtElapsed(b.elapsedSec) : fmtCompactDuration(b.elapsedSec);
+          return `
+            <button class="hm-members-row ${selectedBeeId === b.id ? 'selected' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
+              <span class="hm-member-id">
+                <span class="hm-dot" style="background:${modelDotColor(b.model, b.provider)};width:8px;height:8px"></span>
+                <span style="min-width:0">
+                  <div class="hm-stream-task-title">@${esc(b.id)}</div>
+                  <div class="hm-stream-task-sub">${esc(b.title || cleanSummaryText(b.summary) || b.id)}</div>
+                </span>
+              </span>
+              <span>${roleChip}</span>
+              <span class="hm-row-model">
+                <span class="hm-dot" style="background:${modelDotColor(b.model, b.provider)}"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis">${esc(cleanModelName(b.model, b.provider))}</span>
+              </span>
+              <span class="mono" style="font-size:11px;color:var(--muted)">${esc(triesStr)}</span>
+              <span class="hm-row-status ${stCls}">${esc(stText)}</span>
+              <span class="hm-row-time">${esc(duration)}</span>
+            </button>`;
+        }).join('')}
+      </section>
+    </div>`;
+}
+
+function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
+  if (graphMode !== 'pipeline') {
+    return `
+      <div class="hm-stage">
+        ${renderHoneycombHiveShell({
+          swarm,
+          nonQueenWorkers,
+          wf,
+          graphMode,
+          replayRatio: graphReplayRatio,
+          replayPlaying: graphReplayPlaying,
+          replaySpeed: graphReplaySpeed,
+          cleanModelName,
+          modelDotColor,
+          statusDisplay,
+          fmtCompactDuration,
+        })}
+      </div>`;
+  }
+
+  const providers = usage.providers || [];
+  const findP = (id, fb) => providers.find((p) => p.id === id)?.name || fb;
+  const pQueen = findP(wf.roles.queen, 'Gemini 4 Neon');
+  const pIter = findP(wf.roles.worker, 'GPT-6.2-Sol');
+  const pEsc = findP(wf.roles.escalation, 'GPT-6.2-Astra');
+  const pRev = findP(wf.roles.secondReviewer, 'Gemini 4 Carbon');
+
+  const workingCount = nonQueenWorkers.filter((b) => b.status === 'working').length;
+  const escCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
+  const secondReviewedCount = nonQueenWorkers.filter((b) => Number.isFinite(b.carbonScore) || neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const approvedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const awaitingCount = nonQueenWorkers.filter((b) => b.needsNeonReview).length;
+
+  // Group workers by round/wave (top 4 most recent rounds)
+  const byRound = new Map();
+  for (const b of nonQueenWorkers) {
+    const r = workerRound(b);
+    const key = Number.isFinite(r) ? `Run #${r}` : 'Workspace';
+    if (!byRound.has(key)) byRound.set(key, { key, round: Number.isFinite(r) ? r : -1, bees: [] });
+    byRound.get(key).bees.push(b);
+  }
+  const waveGroups = [...byRound.values()]
+    .sort((a, b) => b.round - a.round)
+    .slice(0, 4);
+
+  return `
+    <div class="hm-stage">
+      <!-- Interactive 4-Stage Pipeline Flow Topology SVG -->
+      <section class="hm-card hm-graph-card" aria-label="Pipeline Flow Topology">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>
+            <h2 class="hm-card-title">Pipeline &amp; Quality Gate Topology</h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Live routing flow synced with Settings · Target ≥${wf.targetQualityScore}/10</div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <div class="hm-graph-legend">
+              <span><i class="hm-dot" style="background:var(--green)"></i>Working (${workingCount})</span>
+              <span><i class="hm-dot" style="background:var(--purple-text)"></i>Escalated (${escCount})</span>
+              <span><i class="hm-dot" style="background:var(--accent)"></i>Reviewing (${awaitingCount})</span>
+              <span><i class="hm-dot" style="background:var(--teal)"></i>Approved (${approvedCount})</span>
+            </div>
+            <div class="hm-prio-seg" role="group" aria-label="Graph visualization mode">
+              <button type="button" class="hm-prio-btn ${graphMode === 'hive' ? 'active' : ''}" data-action="graph-mode" data-mode="hive" aria-pressed="${graphMode === 'hive'}">Hive</button>
+              <button type="button" class="hm-prio-btn ${graphMode === 'pipeline' ? 'active' : ''}" data-action="graph-mode" data-mode="pipeline" aria-pressed="${graphMode === 'pipeline'}">Pipeline</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="hm-graph-svg-wrap">
+          <svg class="hm-graph-svg" viewBox="0 0 920 214" role="img" aria-label="Queen Bee to Iterator, Auto-Escalator, 2nd-Opinion Reviewer, and Sign-Off graph">
+            <defs>
+              <marker id="hm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Primary forward edges -->
+            <path class="hm-g-edge is-primary" d="M 166 72 C 194 72, 196 72, 218 72" marker-end="url(#hm-arrow)"/>
+            <path class="hm-g-edge is-escalate" d="M 382 72 C 408 72, 412 72, 434 72" marker-end="url(#hm-arrow)"/>
+            <path class="hm-g-edge" d="M 598 72 C 624 72, 628 72, 650 72" marker-end="url(#hm-arrow)"/>
+            <!-- Fast-pass bypass arc: Iterator directly to Review -> Ship -->
+            <path class="hm-g-edge is-fast" d="M 300 108 C 300 148, 732 148, 732 110" marker-end="url(#hm-arrow)"/>
+            <text class="hm-g-edge-lbl" x="516" y="156" text-anchor="middle">Fast-pass ≥${wf.targetQualityScore}/10 skips Auto-Escalator</text>
+
+            <!-- Rework & dispatch feedback arc from Sign-Off back to Queen Bee -->
+            <path class="hm-g-edge is-rework" d="M 814 108 C 814 192, 88 192, 88 110" marker-end="url(#hm-arrow)"/>
+            <text class="hm-g-edge-lbl" x="452" y="204" text-anchor="middle">Queen Bee sign-off &amp; wave dispatch loop</text>
+
+            <!-- Node 0: Queen Bee Orchestrator -->
+            <g class="hm-g-node is-queen" transform="translate(12, 32)">
+              <rect width="154" height="76" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="21">ORCHESTRATOR</text>
+              <text class="hm-g-title" x="14" y="41">Queen Bee</text>
+              <text class="hm-g-sub" x="14" y="59">${esc(pQueen.slice(0, 19))}</text>
+            </g>
+
+            <!-- Node 1: Iterator -->
+            <g class="hm-g-node is-iter" transform="translate(224, 32)">
+              <rect width="158" height="76" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="21">01 · MAX ${wf.maxSelfLoopTries} TRIES</text>
+              <text class="hm-g-title" x="14" y="41">Iterator</text>
+              <text class="hm-g-sub" x="14" y="59">${esc(pIter.slice(0, 17))} · ${nonQueenWorkers.length}</text>
+            </g>
+
+            <!-- Node 2: Auto-Escalator -->
+            <g class="hm-g-node is-esc" transform="translate(440, 32)">
+              <rect width="158" height="76" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="21">02 · MAX ${wf.maxEscalationTries} TRIES</text>
+              <text class="hm-g-title" x="14" y="41">Auto-Escalator</text>
+              <text class="hm-g-sub" x="14" y="59">${esc(pEsc.slice(0, 15))} · ${escCount}</text>
+            </g>
+
+            <!-- Node 3: 2nd-Opinion Reviewer -->
+            <g class="hm-g-node is-rev" transform="translate(656, 32)">
+              <rect width="158" height="76" rx="10"/>
+              <text class="hm-g-kicker" x="14" y="21">03 · 04 SIGN-OFF</text>
+              <text class="hm-g-title" x="14" y="41">Review → Ship</text>
+              <text class="hm-g-sub" x="14" y="59">${esc(pRev.slice(0, 12))} · ${approvedCount}/${secondReviewedCount}</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <!-- Interactive Wave Grouping Topology (click any worker node -> opens Inspector Drawer) -->
+      <section class="hm-card" aria-label="Wave Worker Topology">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div>
+            <h2 class="hm-card-title">Wave &amp; Worker Topology</h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Click any worker node to open its full review trail &amp; logs</div>
+          </div>
+          <span class="mono" style="font-size:11px;color:var(--muted)">${waveGroups.length} recent wave groups</span>
+        </div>
+
+        <div class="hm-wave-grid">
+          ${waveGroups.map((wg) => `
+            <div class="hm-wave-col">
+              <div class="hm-wave-col-head">
+                <span>${esc(wg.key)}</span>
+                <span class="mono" style="font-size:10.5px;color:var(--muted)">${wg.bees.length}</span>
+              </div>
+              <div class="hm-wave-nodes">
+                ${wg.bees.slice(0, 10).map((b) => {
+                  const [stCls] = statusDisplay(b, wf.targetQualityScore);
+                  const dotCol = stCls === 'working' ? 'var(--green)'
+                    : (stCls === 'rework' ? 'var(--red)'
+                      : (stCls === 'waiting' ? 'var(--accent)'
+                        : (b.escalatedToAstra ? 'var(--purple-text)' : 'var(--teal)')));
+                  return `
+                    <button class="hm-wave-node ${selectedBeeId === b.id ? 'selected' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}" title="${esc(b.title || b.id)}">
+                      <span class="hm-dot" style="background:${dotCol}"></span>
+                      <span class="hm-wave-node-copy">
+                        <span class="hm-wave-node-title">${esc(b.title || b.id)}</span>
+                        <span class="hm-wave-node-sub">${esc(cleanModelName(b.model, b.provider))} · ${esc(fmtCompactDuration(b.elapsedSec))}</span>
+                      </span>
+                    </button>`;
+                }).join('')}
+                ${wg.bees.length > 10 ? `<div class="mono" style="font-size:10.5px;color:var(--muted);padding:4px 6px">+${wg.bees.length - 10} more in ${esc(wg.key)}</div>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    </div>`;
+}
+
+function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries) {
+  if (projectSubTab === 'board') {
+    return renderBoardSubView(boardEntries);
+  }
+  if (projectSubTab === 'members') {
+    return renderMembersSubView(usage, swarm, nonQueenWorkers, wf);
+  }
+  if (projectSubTab === 'graph') {
+    return renderGraphSubView(usage, swarm, nonQueenWorkers, wf);
+  }
+
+  const pctExact = scopeCounts.total > 0 ? (scopeCounts.finished / scopeCounts.total) * 100 : 0;
+  const pctStr = pctExact === 0 ? '0%' : (pctExact >= 99.95 ? '100%' : `${pctExact.toFixed(1)}%`);
+
+  const carbonVal = Number.isFinite(solLoop.carbonScore)
+    ? solLoop.carbonScore
+    : nonQueenWorkers.find((b) => Number.isFinite(b.carbonScore))?.carbonScore;
+  const neonVal = Number.isFinite(solLoop.neonScore)
+    ? solLoop.neonScore
+    : nonQueenWorkers.find((b) => Number.isFinite(b.neonScore))?.neonScore;
+  const solPassedCount = nonQueenWorkers.filter((b) => !b.escalatedToAstra && b.solScore >= wf.targetQualityScore).length;
+  const astraEscalatedCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
+  const neonApprovedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+
+  // LIVE SYNC with Settings: render ONLY enabled pipeline KPI columns!
+  const kpiCells = [];
+  if (wf.stages.secondReviewer) {
+    kpiCells.push(['2nd Review', Number.isFinite(carbonVal) ? `${carbonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
+  }
+  if (wf.stages.queenSignoff) {
+    kpiCells.push(['Queen Sign-Off', Number.isFinite(neonVal) ? `${neonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
+  }
+  if (wf.stages.fastBuilder) {
+    kpiCells.push(['Fast passed', String(solPassedCount)]);
+  }
+  if (wf.stages.escalation) {
+    kpiCells.push(['Escalated', String(astraEscalatedCount)]);
+  }
+  if (wf.stages.queenSignoff) {
+    kpiCells.push(['Approved', String(neonApprovedCount)]);
+  }
+  if (kpiCells.length === 0) {
+    kpiCells.push(['Completed', String(scopeCounts.finished)], ['Total', String(scopeCounts.total)]);
+  }
+
+  const issueCount = issueItems.length;
+  const activeWorkersCount = nonQueenWorkers.filter((b) => b.status === 'working' || b.status === 'queued').length;
+  const verifiedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const resolvedFilter = workerFilter || 'all';
+  const filtered = resolvedFilter !== 'all' || runFilter !== 'all' || Boolean(workerSearch.trim());
+  const visibleWorkers = nonQueenWorkers.filter((b) => matchesWorker(b, resolvedFilter, wf.targetQualityScore));
+  const runningWorkers = nonQueenWorkers.filter((b) => b.status === 'working');
+  const showProjectTags = false;
+  const goalTitle = meta.heroTitle;
+  const goalSub = cleanSummaryText(swarm.header?.subtitle) || meta.stageSub;
+
+  return `
+    <div class="hm-stage">
+      <!-- Unified GOAL + KPI Summary Card (1:1 Mockup #2 Architecture) -->
+      <section class="hm-goal-kpi-card" aria-label="Goal and quality summary">
+        <div class="hm-goal-top">
+          <div class="hm-goal-kicker">GOAL</div>
+          <h2 class="hm-goal-title">${esc(goalTitle)}</h2>
+          <div class="hm-goal-sub">${esc(goalSub)}</div>
+        </div>
+        <div class="hm-goal-metrics">
+          <div class="hm-goal-prog-col">
+            <div class="hm-goal-prog-head">${scopeCounts.finished} of ${scopeCounts.total} tasks done (${pctStr})</div>
+            <div class="hm-goal-prog-meta">
+              <span>${scopeCounts.working} running</span>
+              <span>·</span>
+              <button type="button" class="hm-inline-issues-btn ${issueCount > 0 ? 'has-issues' : ''}" data-action="open-issues-drawer"
+                      title="${issueCount > 0 ? `Inspect ${issueCount} failed or stopped workers` : 'Zero failed/stopped workers — click to inspect review queue'}">
+                ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}
+              </button>
+              ${scopeCounts.awaitingNeonReview > 0 ? `<span>·</span><span style="color:var(--accent-text)">${scopeCounts.awaitingNeonReview} in review</span>` : ''}
+            </div>
+            <div class="hm-progress-track" role="progressbar" aria-valuenow="${Math.round(pctExact)}" aria-valuemin="0" aria-valuemax="100">
+              <div class="hm-progress-fill" style="width:${Math.min(100, Math.max(0, pctExact)).toFixed(1)}%"></div>
+            </div>
+          </div>
+
+          <div class="hm-goal-kpis" style="--kpi-cols:${kpiCells.length}" aria-label="Quality gate summary">
+            ${kpiCells.map(([label, valHtml]) => `
+              <div class="hm-goal-kpi-cell">
+                <span class="hm-kpi-label">${esc(label)}</span>
+                <span class="hm-kpi-value">${valHtml}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact Interactive Queen Bee Status Bar + Model Switcher Popover -->
+      ${renderQueenStrip(usage, swarm, wf)}
+
+      <!-- Running (N) Live Card Strip (shown whenever N > 0, hidden cleanly when 0) -->
+      ${renderRunningStrip(runningWorkers, indexMap, wf)}
+
+      <!-- Task Stream Table (Header + Inline Filter Tabs + Run Popover + Search + Structured Rows) -->
+      <section class="hm-stream-section" aria-label="Task Stream Table">
+        <div class="hm-section-heading">Task Stream Table</div>
+        ${renderFilterBar(meta, resolvedFilter, { total: nonQueenWorkers.length, active: activeWorkersCount, escalated: astraEscalatedCount, verified: verifiedCount, issues: issueCount })}
+        ${renderWorkerTable(visibleWorkers, indexMap, overviewShowAll || filtered, 'toggle-overview-all', 25, wf.targetQualityScore, showProjectTags, resolvedFilter)}
+      </section>
+    </div>`;
+}
+
+// --- Overview Right Rail (Clean 3-Provider Summary Chips + Lean Active Roster + Review Queue — ZERO Week Pace Clutter!) ---
+function renderRightRail(usage, reviewQueue, wf) {
+  const allProviders = usage.providers || [];
+  // Keep right rail ultra-lean: hide hidden, unavailable (fable), or unentitled preview ghosts (mythos/fable)
+  // while leaving all underlying SAVE locks untouched & editable in Models & quota!
+  const providers = allProviders.filter((p) =>
+    !p.hidden &&
+    p.id !== 'fable' &&
+    !/(?:^|[-_.\s])(?:mythos|fable)(?:[-_.\s\d]|$)/i.test(String(p.modelId || p.name || '')));
+  const codex = allProviders.find((p) => p.id === 'codex');
+  const claude = allProviders.find((p) => p.id === 'claude');
+  const codexWk = typeof codex?.weeklyPct === 'number' ? codex.weeklyPct : null;
+  const codex5h = typeof codex?.fiveHourPct === 'number' ? codex.fiveHourPct : null;
+  const claudeWk = typeof claude?.weeklyPct === 'number' ? claude.weeklyPct : null;
+  const claude5h = typeof claude?.fiveHourPct === 'number' ? claude.fiveHourPct : null;
+
+  return `
+    <aside class="hm-rail" aria-label="Model routing and review queue">
+      <section class="hm-rail-section">
+        <div class="hm-rail-head">
+          <h2 class="hm-rail-title">Model routing &amp; quota</h2>
+        </div>
+
+        <div class="hm-prov-summary">
+          <div class="hm-prov-stat">
+            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-codex)"></span>Codex</span>
+            <span class="hm-prov-stat-sub">${codexWk !== null ? `${Math.round(codexWk)}%` : 'n/a'} · 5h ${codex5h !== null ? `${Math.round(codex5h)}%` : '--'}</span>
+          </div>
+          <div class="hm-prov-stat">
+            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-claude)"></span>Claude</span>
+            <span class="hm-prov-stat-sub">${claudeWk !== null ? `${Math.round(claudeWk)}%` : 'n/a'} · 5h ${claude5h !== null ? `${Math.round(claude5h)}%` : '--'}</span>
+          </div>
+          <div class="hm-prov-stat">
+            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-gemini)"></span>Gemini</span>
+            <span class="hm-prov-stat-sub">Built-in</span>
+          </div>
+        </div>
+
+        <div class="hm-model-list">
+          ${providers.map((p) => {
+            const dotColor = modelDotColor(p.name, p.vendor || p.id);
+            const isPriority = p.priority === 'BURN';
+            const isSave = p.priority === 'SAVE';
+            const isUnavailable = p.id === 'fable';
+            const hasLivePct = !p.switchOnly && typeof p.weeklyPct === 'number';
+            const barWidth = hasLivePct
+              ? Math.min(100, Math.max(0, p.weeklyPct))
+              : (isUnavailable ? 0 : (isSave ? 24 : 70));
+            const fillClass = p.quotaCapped
+              ? 'capped'
+              : (hasLivePct && p.weeklyPct >= 80 ? 'warn' : (p.switchOnly ? (isSave ? 'locked' : 'builtin') : ''));
+            const badgeHtml = isPriority
+              ? '<span class="hm-rail-prio-badge is-priority">Priority</span>'
+              : (isSave
+                ? `<span class="hm-rail-prio-badge is-save">${p.switchOnly ? 'Locked' : 'Save'}</span>`
+                : '');
+            const quotaText = hasLivePct
+              ? `${Math.round(p.weeklyPct)}%`
+              : (isUnavailable ? 'Offline' : 'Built-in');
+            const roleHints = [];
+            if (wf.roles.queen === p.id && wf.stages.queenSignoff) roleHints.push('Queen Bee');
+            if (wf.roles.worker === p.id && wf.stages.fastBuilder) roleHints.push('Iterator');
+            if (wf.roles.escalation === p.id && wf.stages.escalation) roleHints.push('Auto-Escalator');
+            if (wf.roles.secondReviewer === p.id && wf.stages.secondReviewer) roleHints.push('2nd-Opinion Reviewer');
+            const tooltip = [
+              p.modelLabel,
+              roleHints.length ? `Roles: ${roleHints.join(', ')}` : '',
+              !p.switchOnly ? `Weekly ${typeof p.weeklyPct === 'number' ? `${p.weeklyPct.toFixed(1)}%` : 'n/a'} · 5h ${typeof p.fiveHourPct === 'number' ? `${p.fiveHourPct.toFixed(0)}%` : '--'}` : p.cliLabel,
+              'Manage priorities in Models & quota',
+            ].filter(Boolean).join(' · ');
+
+            return `
+              <div class="hm-model-row ${isUnavailable && isSave ? 'is-dimmed' : ''}" title="${esc(tooltip)}">
+                <div class="hm-model-top">
+                  <span class="hm-model-name">
+                    <span class="hm-dot" style="background:${dotColor}"></span>
+                    <span style="overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</span>
+                  </span>
+                  <span class="hm-rail-meta-right">
+                    ${badgeHtml}
+                    <span class="hm-model-quota ${p.quotaCapped ? 'capped' : ''}">${esc(quotaText)}</span>
+                  </span>
+                </div>
+                <div class="hm-model-bar-row">
+                  <div class="hm-model-track">
+                    <div class="hm-model-fill ${fillClass}" style="width:${barWidth}%"></div>
+                  </div>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+
+        <button type="button" class="hm-rail-manage-btn" data-action="nav" data-nav="models">
+          <span>Manage models</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </section>
+
+      <section class="hm-rail-section">
+        <div class="hm-rail-head">
+          <h2 class="hm-rail-title">Queen Bee queue</h2>
+          <span class="hm-nav-badge ${reviewQueue.length > 0 ? 'amber' : ''}">${reviewQueue.length}</span>
+        </div>
+
+        <div class="hm-rail-queue" data-scroll="queue">
+          ${reviewQueue.length ? reviewQueue.map((bee) => `
+            <button class="hm-rail-queue-item ${selectedBeeId === bee.id ? 'selected' : ''} ${shimmerRowId === bee.id ? 'is-shimmer-row' : ''}" data-action="inspect-bee" data-bee-id="${esc(bee.id)}" title="${esc(bee.title || bee.id)}">
+              <span class="hm-rail-queue-title">${esc(bee.title || bee.id)}</span>
+              <span class="hm-chevron" aria-hidden="true">›</span>
+            </button>
+          `).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0">Orchestrator queue clear.</div>'}
+        </div>
+      </section>
+    </aside>`;
+}
+
+// --- Models & Quota Tab ---
+function renderModelsView(usage) {
+  const pace = usage.pace;
+  const allProviders = usage.providers || [];
+  const providers = allProviders.filter((p) => !p.hidden);
+  const codex = allProviders.find((p) => p.id === 'codex');
+  const claude = allProviders.find((p) => p.id === 'claude');
+  const gemini = allProviders.find((p) => p.id === 'gemini');
+  const geminiCarbon = allProviders.find((p) => p.id === 'gemini_carbon');
+
+  const codexWk = typeof codex?.weeklyPct === 'number' ? codex.weeklyPct : null;
+  const claudeWk = typeof claude?.weeklyPct === 'number' ? claude.weeklyPct : null;
+  const codex5h = typeof codex?.fiveHourPct === 'number' ? codex.fiveHourPct : null;
+  const claude5h = typeof claude?.fiveHourPct === 'number' ? claude.fiveHourPct : null;
+  const geminiReady = gemini?.priority !== 'SAVE' || geminiCarbon?.priority !== 'SAVE';
+  const paceLeftPct = Math.min(99, Math.max(1, pace.pacePct));
+
+  const routeChip = (roleLabel, route) => {
+    if (!route?.ok) {
+      return `<span class="hm-route-chip red"><span class="hm-dot" style="background:var(--red)"></span>${roleLabel} → Blocked</span>`;
+    }
+    const dotColor = modelDotColor(route.name, route.provider);
+    const cls = (route.provider === 'codex' || route.provider === 'codex_sol') ? 'teal' : '';
+    return `<span class="hm-route-chip ${cls}"><span class="hm-dot" style="background:${dotColor}"></span>${roleLabel} → ${esc(route.name)}</span>`;
+  };
+
+  const providerSubtitle = (p) => {
+    if (p.id === 'gemini') return 'Built-in · Reasoning';
+    if (p.id === 'gemini_carbon') return 'Built-in · 2nd Opinion';
+    if (p.id === 'codex' || p.id === 'codex_sol') return 'Codex / GPT Pro';
+    if (p.id === 'claude') return 'Claude Code';
+    if (p.id === 'gclaude') return p.priority === 'SAVE' ? 'Restricted' : 'Built-in · Switch only';
+    if (p.id === 'fable') return 'Offline · No subscription';
+    return p.modelLabel || p.cliLabel || '';
+  };
+
+  const findExistingForCatalog = (m) => allProviders.find((p) =>
+    (m.builtinId && p.id === m.builtinId) ||
+    p.name.toLowerCase() === m.name.toLowerCase() ||
+    (p.modelId && p.modelId.toLowerCase() === m.modelId.toLowerCase()));
+
+  const codexPoolNames = providers
+    .filter((p) => p.id === 'codex' || p.id === 'codex_sol' || p.quotaPool === 'codex')
+    .map((p) => p.name);
+  const claudePoolNames = providers
+    .filter((p) => p.id === 'claude' || p.quotaPool === 'claude')
+    .map((p) => p.name);
+  const geminiPoolNames = providers
+    .filter((p) => p.id === 'gemini' || p.id === 'gemini_carbon' || p.vendor === 'gemini')
+    .map((p) => p.name);
+  const resetSchedule = pace.weekLabel || 'Mon 10:00';
+  const geminiRoles = [];
+  if (usage.routes?.head?.provider === 'gemini' || usage.routes?.head?.provider === 'gemini_carbon') geminiRoles.push('Queen Bee');
+  if (usage.routes?.review?.provider === 'gemini' || usage.routes?.review?.provider === 'gemini_carbon') geminiRoles.push('Reviewer');
+  if (usage.routes?.worker?.provider === 'gemini' || usage.routes?.worker?.provider === 'gemini_carbon') geminiRoles.push('Worker');
+
+  return `
+    <div class="hm-stage">
+      <!-- 3 Provider Quota Pool Cards ONLY (rich bottom details + embedded vertical pace marker) -->
+      <section class="hm-mq-top4" aria-label="Provider quota pools">
+        <div class="hm-mq-card" title="Weekly pace target: ${pace.pacePct.toFixed(1)}% (${pace.elapsedDays}d / 7d)">
+          <div class="hm-mq-card-head">
+            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-codex)"></span>Codex / GPT Pro</span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Pace ${pace.pacePct.toFixed(0)}%</span>
+          </div>
+          <div class="hm-mq-track">
+            <div class="hm-mq-track-fill" style="width:${codexWk !== null ? Math.min(100, codexWk) : 0}%;background:var(--dot-codex)"></div>
+            <div class="hm-mq-track-pace" style="left:${paceLeftPct}%"></div>
+          </div>
+          <div class="hm-mq-sub">Weekly ${codexWk !== null ? `${Math.round(codexWk)}%` : 'n/a'} · 5h window ${codex5h !== null ? `${Math.round(codex5h)}%` : '--'} · Resets ${esc(resetSchedule)}</div>
+          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(codexPoolNames.join(', '))}">Active: ${esc(codexPoolNames.join(', ') || 'None enabled')}</div>
+        </div>
+
+        <div class="hm-mq-card" title="Weekly pace target: ${pace.pacePct.toFixed(1)}% (${pace.elapsedDays}d / 7d)">
+          <div class="hm-mq-card-head">
+            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-claude)"></span>Claude Code</span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Pace ${pace.pacePct.toFixed(0)}%</span>
+          </div>
+          <div class="hm-mq-track">
+            <div class="hm-mq-track-fill" style="width:${claudeWk !== null ? Math.min(100, claudeWk) : 0}%;background:var(--dot-claude)"></div>
+            <div class="hm-mq-track-pace" style="left:${paceLeftPct}%"></div>
+          </div>
+          <div class="hm-mq-sub">Weekly ${claudeWk !== null ? `${Math.round(claudeWk)}%` : 'n/a'} · 5h window ${claude5h !== null ? `${Math.round(claude5h)}%` : '--'} · Resets ${esc(resetSchedule)}</div>
+          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(claudePoolNames.join(', '))}">Active: ${esc(claudePoolNames.join(', ') || 'None enabled')}</div>
+        </div>
+
+        <div class="hm-mq-card">
+          <div class="hm-mq-card-head">
+            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-gemini)"></span>Gemini</span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Built-in</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px"><span class="hm-dot" style="background:${geminiReady ? 'var(--dot-gemini)' : 'var(--muted-2)'}"></span><span class="hm-mq-sub">${geminiReady ? `Built-in · Ready${geminiRoles.length ? ` · Routing: ${geminiRoles.join(', ')}` : ''}` : 'Locked (Save)'}</span></div>
+          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(geminiPoolNames.join(', '))}">Active: ${esc(geminiPoolNames.join(', ') || 'None enabled')}</div>
+        </div>
+      </section>
+
+      <section class="hm-routing-bar" aria-label="Live active routing">
+        <div class="hm-routing-left">
+          <span class="hm-routing-label">Live active routing</span>
+          ${routeChip('Worker', usage.routes?.worker)}
+          ${routeChip('Queen Bee', usage.routes?.head)}
+          ${routeChip('Reviewer', usage.routes?.review)}
+        </div>
+        <span class="hm-save-lock-badge" ${tipAttrs('Strict Save Lock', 'Any provider switched to Save is hard-locked across the router, Queen Bee picker, and CLI tools — HiveMind will NEVER spend its quota, even under Full Send.')}>
+          ${ICONS.shield}
+          <span>Strict Save Lock · Enabled</span>
+        </span>
+      </section>
+
+      <!-- Active Roster Toolbar (Show available models toggle + Sync CLI Models + Custom) -->
+      <section class="hm-mq-table-bar">
+        <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2 class="hm-card-title" style="font-size:13.5px">Active Roster (${providers.length})</h2>
+          ${modelsActionStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(modelsActionStatus)}</span>` : ''}
+        </div>
+        <div class="hm-actions-group">
+          <button class="hm-avail-toggle-pill ${showAvailableModels ? 'is-on' : ''}" data-action="toggle-available-models" aria-pressed="${showAvailableModels}"
+                  ${tipAttrs('Show Available Models', 'Expand or collapse the catalog of Anthropic/Claude, OpenAI/Codex, and Google/Gemini models to enable or hide them from your active roster.')}>
+            <span class="hm-dot" style="width:6px;height:6px;background:${showAvailableModels ? 'var(--accent)' : 'var(--muted-2)'}"></span>
+            <span>Show available models</span>
+          </button>
+          <button class="hm-btn" data-action="discover-models" ${busy ? 'disabled' : ''}
+                  ${tipAttrs('Sync CLI Models', 'Read-only scan of your local Codex, Claude, and Gemini CLI configs (including custom env paths & models_cache.json) to detect installed models.')}>
+            ${ICONS.refresh}
+            <span>Sync CLI Models</span>
+          </button>
+          <button class="hm-btn primary" data-action="toggle-add-model" ${busy ? 'disabled' : ''}
+                  ${tipAttrs('Add Custom / Local Model', 'Connect Ollama, LM Studio, llama.cpp, or vLLM in one click via localhost scan, or register any custom CLI model ID.')}>
+            ${ICONS.plus}
+            <span>Custom</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Local CLI Model Discovery Banner -->
+      ${discoveredModels !== null ? `
+        <section class="hm-discover-strip" aria-label="Discovered local CLI models">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <strong style="font-size:12px;color:var(--text)">Local CLI Discovery (${discoveredModels.length} found)</strong>
+            <button class="hm-icon-btn" style="width:24px;height:24px" data-action="close-discover" aria-label="Dismiss discovery">${ICONS.close}</button>
+          </div>
+          ${discoveredModels.length ? `
+            <div class="hm-discover-chips">
+              ${discoveredModels.map((m) => `
+                <button class="hm-discover-chip" data-action="quick-add-model"
+                        data-name="${esc(m.name)}" data-model-id="${esc(m.modelId)}" data-vendor="${esc(m.vendor)}"
+                        data-cli="${esc(m.cliDriver)}" data-pool="${esc(m.quotaPool)}" data-effort="${esc(m.effort)}"
+                        ${m.alreadyAdded || busy ? 'disabled' : ''}>
+                  <span class="hm-dot" style="background:${modelDotColor(m.name, m.vendor)}"></span>
+                  <span>${esc(m.name)}</span>
+                  <span class="mono" style="font-size:10px;color:var(--muted)">${esc(m.source)}</span>
+                  <span style="color:var(--accent-text);font-weight:650">${m.alreadyAdded ? 'Added' : '+ Add'}</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : '<span style="font-size:11.5px;color:var(--text-soft)">All models referenced in ~/.codex, ~/.claude, and ~/.gemini are already tracked.</span>'}
+        </section>
+      ` : ''}
+
+      <!-- Expandable + Custom Model Form (One-Click Local Presets + Scan Local Models!) -->
+      ${addModelPanelOpen ? (() => {
+        const activePreset = LOCAL_CONNECT_PRESETS.find((p) => p.id === customPreset) || LOCAL_CONNECT_PRESETS[0];
+        const isLocalMode = activePreset.isLocal;
+        return `
+        <section class="hm-add-panel" aria-label="Add custom model">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:12.5px;color:var(--text)">Add Custom Model</strong>
+              <div style="font-size:11px;color:var(--muted)">Connect a local model server in one click or register a custom CLI model ID</div>
+            </div>
+            <button class="hm-icon-btn" style="width:26px;height:26px" data-action="toggle-add-model" aria-label="Close Add Custom Model panel">${ICONS.close}</button>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <span class="hm-preset-kicker">What are you connecting?</span>
+            <div class="hm-preset-row" role="radiogroup" aria-label="Connection preset">
+              ${LOCAL_CONNECT_PRESETS.map((pr) => `
+                <button type="button" class="hm-preset-btn ${customPreset === pr.id ? 'active' : ''}"
+                        role="radio" aria-checked="${customPreset === pr.id}"
+                        data-action="select-custom-preset" data-preset="${pr.id}">
+                  <span class="hm-preset-name">${esc(pr.name)}</span>
+                  <span class="hm-preset-port">${esc(pr.portHint)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          ${isLocalMode ? `
+            <div class="hm-role-field">
+              <label class="hm-field-label" for="cm-endpoint">${esc(activePreset.name)} Endpoint URL</label>
+              <div class="hm-endpoint-scan-row">
+                <input id="cm-endpoint" class="hm-project-input" style="height:32px" type="text" value="${esc(customModelEndpoint)}" placeholder="${esc(activePreset.endpoint)}">
+                <button type="button" class="hm-btn primary" style="height:32px" data-action="scan-local-models" ${busy || localProbeState?.scanning ? 'disabled' : ''}>
+                  ${ICONS.refresh}
+                  <span>${localProbeState?.scanning ? 'Scanning…' : 'Scan Local Models'}</span>
+                </button>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">Probes localhost directly to list your downloaded ${esc(activePreset.name)} models for 1-click add.</div>
+            </div>
+
+            ${localProbeState && !localProbeState.scanning ? `
+              <div class="hm-local-probe-box ${localProbeState.reachable && (localProbeState.models?.length || 0) > 0 ? 'is-ok' : 'is-warn'}" role="status">
+                <div style="font-size:11.5px;font-weight:600;color:var(--text)">${esc(localProbeState.message)}</div>
+                ${(localProbeState.models || []).length > 0 ? `
+                  <div class="hm-discover-chips">
+                    ${localProbeState.models.map((m) => `
+                      <button type="button" class="hm-discover-chip"
+                              data-action="quick-add-local-model"
+                              data-name="${esc(m.name)}"
+                              data-model-id="${esc(m.modelId)}"
+                              data-endpoint="${esc(localProbeState.endpointUrl || customModelEndpoint)}"
+                              ${m.alreadyAdded || busy ? 'disabled' : ''}>
+                        <span class="hm-dot" style="background:var(--teal)"></span>
+                        <span>${esc(m.name)}</span>
+                        ${m.detail ? `<span class="mono" style="font-size:10px;color:var(--muted)">${esc(m.detail)}</span>` : ''}
+                        <span style="color:var(--accent-text);font-weight:650">${m.alreadyAdded ? 'Added ✓' : '+ Add'}</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            <div class="hm-custom-form-grid">
+              <div class="hm-role-field">
+                <label class="hm-field-label" for="cm-name">Model Name <span style="font-weight:400;color:var(--muted)">(manual add)</span></label>
+                <input id="cm-name" class="hm-project-input" style="height:32px" type="text" value="${esc(customModelName)}" placeholder="e.g. Gemma 5 Local">
+              </div>
+              <div class="hm-role-field">
+                <label class="hm-field-label" for="cm-id">Exact Model ID <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+                <input id="cm-id" class="hm-project-input" style="height:32px" type="text" value="${esc(customModelId)}" placeholder="e.g. gemma5:latest">
+              </div>
+            </div>
+          ` : `
+            <div class="hm-custom-form-grid">
+              <div class="hm-role-field">
+                <label class="hm-field-label" for="cm-name">Display Name</label>
+                <input id="cm-name" class="hm-project-input" style="height:32px" type="text" value="${esc(customModelName)}" placeholder="e.g. Claude Sonnet 5.5">
+              </div>
+              <div class="hm-role-field">
+                <label class="hm-field-label" for="cm-id">Exact Model ID</label>
+                <input id="cm-id" class="hm-project-input" style="height:32px" type="text" value="${esc(customModelId)}" placeholder="e.g. claude-sonnet-5-5">
+              </div>
+              <div class="hm-role-field">
+                <label class="hm-field-label">Vendor / CLI Driver</label>
+                ${renderCustomDropdown({
+                  id: 'cm-vendor',
+                  className: 'is-form',
+                  label: ({ claude: 'Anthropic / Claude', codex: 'OpenAI / Codex', gemini: 'Google / Gemini', custom: 'Custom Provider' })[customModelVendor] || 'Custom Provider',
+                  ariaLabel: 'Vendor Family',
+                  onSelectAction: 'cm-field',
+                  extraData: { field: 'vendor' },
+                  options: [
+                    { value: 'claude', label: 'Anthropic / Claude', dotColor: 'var(--dot-claude)', selected: customModelVendor === 'claude' },
+                    { value: 'codex', label: 'OpenAI / Codex', dotColor: 'var(--dot-codex)', selected: customModelVendor === 'codex' },
+                    { value: 'gemini', label: 'Google / Gemini', dotColor: 'var(--dot-gemini)', selected: customModelVendor === 'gemini' },
+                    { value: 'custom', label: 'Custom Provider', dotColor: 'var(--purple-text)', selected: customModelVendor === 'custom' },
+                  ],
+                })}
+              </div>
+              <div class="hm-role-field">
+                <label class="hm-field-label">Quota Pool</label>
+                ${renderCustomDropdown({
+                  id: 'cm-pool',
+                  className: 'is-form',
+                  label: ({ claude: 'Shares Claude Quota', codex: 'Shares Codex Quota', 'switch-only': 'Switch-Only / Built-in' })[customModelPool] || 'Switch-Only / Built-in',
+                  ariaLabel: 'Quota Pool',
+                  onSelectAction: 'cm-field',
+                  extraData: { field: 'pool' },
+                  options: [
+                    { value: 'claude', label: 'Shares Claude Quota', selected: customModelPool === 'claude' },
+                    { value: 'codex', label: 'Shares Codex Quota', selected: customModelPool === 'codex' },
+                    { value: 'switch-only', label: 'Switch-Only / Built-in', selected: customModelPool === 'switch-only' },
+                  ],
+                })}
+              </div>
+            </div>
+          `}
+
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="hm-btn" data-action="toggle-add-model">Cancel</button>
+            <button type="button" class="hm-btn primary" data-action="submit-custom-model" ${busy ? 'disabled' : ''}>Save Model</button>
+          </div>
+        </section>`;
+      })() : ''}
+
+      <!-- Visible Available Models Catalog (Grouped by Anthropic/Claude, OpenAI/GPT, Google/Gemini with Enable / Hide switches!) -->
+      ${showAvailableModels ? `
+        <section class="hm-avail-section" aria-label="Available Models Catalog">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div>
+              <h3 class="hm-card-title" style="font-size:13px">Available Models</h3>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px">Enable or hide models in your active roster &amp; Overview right rail</div>
+            </div>
+            <span class="mono" style="font-size:11px;color:var(--muted)">${providers.length} active</span>
+          </div>
+          <div class="hm-catalog-grid">
+            ${MODEL_CATALOG.map((group) => `
+              <div class="hm-catalog-col">
+                <div class="hm-catalog-head"><span class="hm-dot" style="background:${group.dot}"></span>${esc(group.vendorTitle)}</div>
+                ${group.models.map((m) => {
+                  const existing = findExistingForCatalog(m);
+                  const isEnabled = Boolean(existing && !existing.hidden);
+                  return `
+                    <div class="hm-avail-row ${isEnabled ? '' : 'is-hidden-item'}">
+                      <div style="min-width:0">
+                        <div class="hm-avail-name">${esc(m.name)}</div>
+                        <div class="hm-avail-sub">${esc(m.modelId)}</div>
+                      </div>
+                      <button class="hm-avail-switch-btn ${isEnabled ? 'is-enabled' : ''}"
+                              data-action="toggle-catalog-model"
+                              data-existing-id="${esc(existing?.id || '')}"
+                              data-is-custom="${existing?.isCustom ? '1' : '0'}"
+                              data-is-enabled="${isEnabled ? '1' : '0'}"
+                              data-name="${esc(m.name)}" data-model-id="${esc(m.modelId)}" data-vendor="${esc(group.vendor)}"
+                              data-cli="${esc(m.cliDriver)}" data-pool="${esc(m.quotaPool)}" data-effort="${esc(m.effort)}"
+                              aria-pressed="${isEnabled}" ${busy ? 'disabled' : ''}>
+                        ${isEnabled ? 'Enabled' : 'Enable'}
+                      </button>
+                    </div>`;
+                }).join('')}
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- Inline Zero-Anxiety Confirmation Banner for Local Reset Tracker -->
+      ${pendingResetConfirm ? `
+        <section class="hm-reset-confirm" role="alertdialog" aria-label="Confirm local reset tracking">
+          <span><strong>Mark vendor reset as used for ${esc(pendingResetConfirm.providerName)} this week?</strong> <span style="color:var(--text-soft)">(Local tracker only — does not change your external account)</span></span>
+          <div class="hm-actions-group">
+            <button class="hm-btn" data-action="cancel-reset-confirm">Cancel</button>
+            <button class="hm-btn primary" data-action="confirm-reset-used" data-provider="${esc(pendingResetConfirm.providerId)}" ${busy ? 'disabled' : ''}>Mark used</button>
+          </div>
+        </section>
+      ` : ''}
+
+      <section class="hm-table-wrap" aria-label="Provider routing table">
+        <table class="hm-prov-table">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Weekly Quota</th>
+              <th>5h Window</th>
+              <th><span style="display:inline-flex;align-items:center;gap:5px">Routing Priority ${renderInfoTip('Routing Priority', '• **Priority** — Actively drains this provider\'s quota first.\n• **Auto** — Rotates automatically in balanced order.\n• **Save** — Hard-locked; HiveMind will never spend quota here.')}</span></th>
+              <th><span style="display:inline-flex;align-items:center;gap:5px">Reset tracked ${renderInfoTip('Reset tracked (Local Tracker Only)', 'Local pace tracker only — HiveMind never triggers resets on your Claude or ChatGPT account. Use any reset directly in the vendor app, then mark it here so weekly pace tracking stays accurate.')}</span></th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${providers.map((p) => {
+              const dotColor = modelDotColor(p.name, p.vendor || p.id);
+              const isSave = p.priority === 'SAVE';
+              const isUnavailable = p.id === 'fable';
+              const isLockedRow = isUnavailable || (p.switchOnly && isSave);
+              const hasLive = !p.switchOnly && typeof p.weeklyPct === 'number';
+
+              const displayName = isUnavailable
+                ? `${p.name} [UNAVAILABLE]`
+                : (p.id === 'gclaude' && isSave ? `${p.name} [LOCKED]` : p.name);
+
+              const barWidth = hasLive
+                ? Math.min(100, Math.max(0, p.weeklyPct))
+                : (isLockedRow ? 0 : 100);
+              const barCls = p.quotaCapped
+                ? 'capped'
+                : (hasLive && p.weeklyPct >= 80 ? 'warn' : (p.switchOnly && !isLockedRow ? 'builtin-grad' : ''));
+              const quotaLabel = hasLive
+                ? `${Math.round(p.weeklyPct)}% quota`
+                : (isUnavailable ? 'Unavailable' : (isSave ? 'Locked' : (p.isCustom ? 'Switch-only' : 'Built-in')));
+
+              const fiveHourLabel = !p.switchOnly
+                ? (typeof p.fiveHourPct === 'number' ? `${Math.round(p.fiveHourPct)}% 5h` : '-- 5h')
+                : (isUnavailable ? 'Unavailable' : (isSave ? 'Locked' : '0% 5h'));
+
+              const resetUsed = Boolean(p.resetUsed);
+              const resetTip = resetUsed
+                ? 'Marked as used this week (local tracker only) — click to clear'
+                : 'Not marked used (local tracker only — never modifies your external account)';
+
+              return `
+                <tr class="${isLockedRow ? 'is-dimmed' : ''}">
+                  <td>
+                    <div class="hm-pt-model">
+                      <span class="hm-dot" style="background:${dotColor}"></span>
+                      <div>
+                        <div class="hm-pt-model-name" style="display:inline-flex;align-items:center;gap:6px">
+                          <span>${esc(displayName)}</span>
+                          ${p.isCustom ? '<span class="hm-mini-chip" style="font-size:9.5px;padding:0 5px">Custom</span>' : ''}
+                        </div>
+                        <div class="hm-pt-model-sub">${esc(providerSubtitle(p))}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="hm-pt-quota" title="${!p.switchOnly && p.weeklyResetIn ? `Resets in ${p.weeklyResetIn}` : esc(p.modelLabel)}">
+                      <div class="hm-pt-bar"><div class="hm-pt-bar-fill ${barCls}" style="width:${barWidth}%"></div></div>
+                      <span class="hm-pt-qtxt" style="${p.quotaCapped ? 'color:var(--red-text);font-weight:650' : ''}">${esc(quotaLabel)}</span>
+                    </div>
+                  </td>
+                  <td class="num" style="font-size:12px;color:${isLockedRow ? 'var(--muted)' : 'var(--text-soft)'};white-space:nowrap">${esc(fiveHourLabel)}</td>
+                  <td>
+                    <div class="hm-prio-seg" role="group" aria-label="${esc(p.name)} routing priority">
+                      ${PRIORITY_META.map(([mode, label, tip]) => `
+                        <button class="hm-prio-btn ${p.priority === mode ? `active ${isUnavailable && mode === 'SAVE' ? 'is-save-muted' : ''}` : ''}"
+                                data-action="priority" data-provider="${esc(p.id)}" data-priority="${mode}"
+                                aria-pressed="${p.priority === mode}" ${tipAttrs(`${label} Priority`, tip)} ${busy ? 'disabled' : ''}>${label}</button>
+                      `).join('')}
+                    </div>
+                  </td>
+                  <td>
+                    <button class="hm-reset-pill ${resetUsed ? 'is-used' : ''}" role="checkbox" aria-checked="${resetUsed}"
+                            data-action="prompt-reset-track" data-provider="${esc(p.id)}" data-provider-name="${esc(p.name)}" data-reset-used="${resetUsed ? '1' : '0'}"
+                            title="${resetTip}" aria-label="${esc(p.name)} used vendor reset" ${busy || isUnavailable ? 'disabled' : ''}>
+                      <span class="hm-reset-box" aria-hidden="true">${resetUsed ? '✓' : ''}</span>
+                      <span>${resetUsed ? 'Used' : 'Not used'}</span>
+                    </button>
+                  </td>
+                  <td>
+                    <div class="hm-row-actions">
+                      <button class="hm-icon-btn ${busy ? 'spinning' : ''}" data-action="refresh" title="Refresh live quota telemetry" aria-label="Refresh ${esc(p.name)} quota" ${busy ? 'disabled' : ''}>
+                        ${ICONS.refresh}
+                      </button>
+                      ${p.isCustom ? `
+                        <button class="hm-remove-btn" data-action="remove-provider" data-provider="${esc(p.id)}" title="Remove custom model ${esc(p.name)}" aria-label="Remove ${esc(p.name)}" ${busy ? 'disabled' : ''}>
+                          ${ICONS.close}
+                        </button>
+                      ` : ''}
+                    </div>
+                  </td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </section>
+    </div>`;
+}
+
+// --- Settings Tab (2-Row Layout: Pipeline Workflow Top -> Project Quality Benchmarks + Quality Gate Thresholds Below) ---
+function renderSettingsView(usage, swarm, wf) {
+  const providers = usage.providers || [];
+  const projects = swarm.projects || [];
+  const activeProj = projects.find((p) => p.id === swarm.activeProjectId) || { id: swarm.activeProjectId || 'workspace', name: 'Workspace', benchmarks: '' };
+
+  if (benchmarksProjectId !== activeProj.id) {
+    benchmarksProjectId = activeProj.id;
+    benchmarksDraft = swarm.activeProjectBenchmarks ?? activeProj.benchmarks ?? '';
+  }
+
+  const buildModelOptions = (selectedId, blockSave) => providers.map((p) => {
+    const isSave = p.priority === 'SAVE';
+    const isUnavail = p.id === 'fable';
+    const locked = blockSave && isSave;
+    const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
+      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
+      : p.modelLabel;
+    const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
+    const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
+    return {
+      value: p.id,
+      label: p.name,
+      sub: locked ? 'Save-locked — unlock in Models & quota' : quotaSub,
+      dotColor: modelDotColor(p.name, p.vendor || p.id),
+      badge,
+      badgeCls,
+      locked: isSave,
+      disabled: locked || isUnavail,
+      selected: selectedId === p.id,
+    };
+  });
+
+  const findProv = (id) => providers.find((p) => p.id === id) || providers[0];
+  const pWorker = findProv(wf.roles.worker);
+  const pEsc = findProv(wf.roles.escalation);
+  const pSecond = findProv(wf.roles.secondReviewer);
+  const pQueen = findProv(wf.roles.queen);
+
+  const secondOn = wf.secondReviewPolicy !== 'off';
+
+  return `
+    <div class="hm-stage">
+      <!-- Row 1 (Full-Width): Unified 4-Step Pipeline Workflow -->
+      <section class="hm-card" aria-label="Pipeline Workflow">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div>
+            <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+              <span>Pipeline Workflow</span>
+              ${renderInfoTip('4-Step Autonomous Pipeline', 'Every task flows through Iterator → Auto-Escalator → 2nd-Opinion Reviewer → Queen Bee Sign-Off. Hover any stage name to see its exact role, or click any model pill to swap models live.')}
+            </h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Swap any step's model inline — synced live with Overview and the Queen Bee picker</div>
+          </div>
+          ${settingsStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(settingsStatus)}</span>` : ''}
+        </div>
+
+        <div class="hm-wf-list">
+          <!-- Step 1: Iterator (Required) -->
+          <div class="hm-wf-row">
+            <div class="hm-wf-left" ${tipAttrs('Step 1 · Iterator (Required)', `Your primary coding engine. Builds features quickly and runs up to ${wf.maxSelfLoopTries} iterative self-review tries fixing its own bugs before escalating to Step 2 (Auto-Escalator).`)}>
+              <span class="hm-wf-step-num">1</span>
+              <div class="hm-wf-copy">
+                <div class="hm-wf-title-row">
+                  <span class="hm-wf-title">Iterator</span>
+                </div>
+                <div class="hm-wf-desc">Primary implementation engine &amp; iterative self-review loop</div>
+              </div>
+            </div>
+            <div class="hm-wf-controls">
+              ${renderCustomDropdown({
+                id: 'role-worker',
+                className: 'is-stage-model',
+                label: pWorker?.name || 'GPT-6.2-Sol',
+                dotColor: modelDotColor(pWorker?.name, pWorker?.vendor || pWorker?.id),
+                subTag: priorityDisplayLabel(pWorker?.priority),
+                disabled: busy,
+                ariaLabel: 'Model for Iterator',
+                onSelectAction: 'change-role',
+                extraData: { roleKey: 'worker' },
+                options: buildModelOptions(wf.roles.worker, false),
+              })}
+              <div class="hm-wf-policy-slot">
+                <span class="hm-req-pill">Required</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Auto-Escalator (Required) -->
+          <div class="hm-wf-row">
+            <div class="hm-wf-left" ${tipAttrs('Step 2 · Auto-Escalator (Required)', `Heavy-hitter specialist that automatically takes over with full failure history if Step 1 (Iterator) exhausts all ${wf.maxSelfLoopTries} tries without hitting your target score — capped at ${wf.maxEscalationTries} Auto-Escalator tries.`)}>
+              <span class="hm-wf-step-num">2</span>
+              <div class="hm-wf-copy">
+                <div class="hm-wf-title-row">
+                  <span class="hm-wf-title">Auto-Escalator</span>
+                </div>
+                <div class="hm-wf-desc">Automatically takes over with failure history if Step 1 exhausts its tries</div>
+              </div>
+            </div>
+            <div class="hm-wf-controls">
+              ${renderCustomDropdown({
+                id: 'role-escalation',
+                className: 'is-stage-model',
+                label: pEsc?.name || 'GPT-6.2-Astra',
+                dotColor: modelDotColor(pEsc?.name, pEsc?.vendor || pEsc?.id),
+                subTag: priorityDisplayLabel(pEsc?.priority),
+                disabled: busy,
+                ariaLabel: 'Model for Auto-Escalator',
+                onSelectAction: 'change-role',
+                extraData: { roleKey: 'escalation' },
+                options: buildModelOptions(wf.roles.escalation, false),
+              })}
+              <div class="hm-wf-policy-slot">
+                <span class="hm-req-pill">Required</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 3: 2nd-Opinion Reviewer (Required — always ON) -->
+          <div class="hm-wf-row">
+            <div class="hm-wf-left" ${tipAttrs('Step 3 · 2nd-Opinion Reviewer (Required)', 'Independent cross-model read-only auditor (Carbon, Opus, Sonnet, Astra, or any model). Every deliverable receives an independent 2nd-opinion audit before Queen Bee sign-off.')}>
+              <span class="hm-wf-step-num">3</span>
+              <div class="hm-wf-copy">
+                <div class="hm-wf-title-row">
+                  <span class="hm-wf-title">2nd-Opinion Reviewer</span>
+                </div>
+                <div class="hm-wf-desc">Independent cross-model read-only audit before final sign-off</div>
+              </div>
+            </div>
+            <div class="hm-wf-controls">
+              ${renderCustomDropdown({
+                id: 'role-secondReviewer',
+                className: 'is-stage-model',
+                label: pSecond?.name || 'Gemini 4 Carbon',
+                dotColor: modelDotColor(pSecond?.name, pSecond?.vendor || pSecond?.id),
+                subTag: priorityDisplayLabel(pSecond?.priority),
+                disabled: busy,
+                ariaLabel: 'Model for 2nd-Opinion Reviewer',
+                onSelectAction: 'change-role',
+                extraData: { roleKey: 'secondReviewer' },
+                options: buildModelOptions(wf.roles.secondReviewer, false),
+              })}
+              <div class="hm-wf-policy-slot">
+                <span class="hm-req-pill">Required</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 4: Queen Bee Sign-Off (Required) -->
+          <div class="hm-wf-row">
+            <div class="hm-wf-left" ${tipAttrs('Step 4 · Queen Bee Sign-Off (Required)', `The autonomous orchestrator and final shipping gate (live-synced with Overview's Queen Bee picker). Independently inspects diffs and proof screenshots, approves clean work scoring ≥ ${Number(wf.targetQualityScore).toFixed(1)}/10, or bounces anything lower back into rework.`)}>
+              <span class="hm-wf-step-num">4</span>
+              <div class="hm-wf-copy">
+                <div class="hm-wf-title-row">
+                  <span class="hm-wf-title">Queen Bee Sign-Off</span>
+                </div>
+                <div class="hm-wf-desc">Final orchestrator gate &amp; wave approval · live-synced with Overview</div>
+              </div>
+            </div>
+            <div class="hm-wf-controls">
+              ${renderCustomDropdown({
+                id: 'role-queen',
+                className: 'is-stage-model',
+                label: pQueen?.name || 'Gemini 4 Neon',
+                dotColor: modelDotColor(pQueen?.name, pQueen?.vendor || pQueen?.id),
+                subTag: priorityDisplayLabel(pQueen?.priority),
+                disabled: busy,
+                ariaLabel: 'Model for Queen Bee Sign-Off',
+                onSelectAction: 'change-role',
+                extraData: { roleKey: 'queen' },
+                options: buildModelOptions(wf.roles.queen, true),
+              })}
+              <div class="hm-wf-policy-slot">
+                <span class="hm-req-pill">Required</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Row 2 (Side-by-Side): Project Quality Benchmarks + Quality Gate Thresholds -->
+      <div class="hm-grid-2">
+        <!-- Left Card: Project Quality Benchmarks ("What are we scoring against?") -->
+        <section class="hm-card hm-bench-card" aria-label="Project Quality Benchmarks">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div>
+              <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+                <span>Project Quality Benchmarks</span>
+                ${renderInfoTip('Project Quality Benchmarks', 'Anchors every reviewer\'s 0–10 score against real external reference products, specs, or benchmarks you want to match — stored separately per project.')}
+              </h2>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Define the external bar reviewers grade 0–10 against</div>
+            </div>
+            <span class="hm-mini-chip amber">${esc(activeProj.name)}</span>
+          </div>
+
+          <div class="hm-bench-guide">
+            <strong>What are we scoring against?</strong> Agents deliver far stronger results when they grade against real external products, specs, or benchmarks you're trying to match — not against your own earlier drafts (unless preserving an existing baseline is the goal).
+          </div>
+
+          <textarea id="settings-benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <span style="font-size:11px;color:var(--muted)">Scoped to <b>${esc(activeProj.name)}</b></span>
+            <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
+          </div>
+        </section>
+
+        <!-- Right Card: Quality Gate Thresholds -->
+        <section class="hm-card" aria-label="Quality Gate Thresholds">
+          <div>
+            <h2 class="hm-card-title">Quality Gate Thresholds</h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Retry ceilings and minimum shipping bar against your benchmarks</div>
+          </div>
+
+          <div class="hm-threshold-block" ${tipAttrs('Max Iterator Tries', 'Maximum fast iteration passes Step 1 (Iterator) may attempt before HiveMind automatically escalates the task with full failure history to Step 2 (Auto-Escalator).')}>
+            <div class="hm-threshold-head">
+              <span class="hm-field-label">Max Iterator Tries</span>
+              <span class="hm-threshold-val">${wf.maxSelfLoopTries} ${wf.maxSelfLoopTries === 1 ? 'try' : 'tries'}</span>
+            </div>
+            <div class="hm-range-row">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="-1" ${busy || wf.maxSelfLoopTries <= 1 ? 'disabled' : ''} aria-label="Decrease max iterator tries">−</button>
+              <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxSelfLoopTries}" data-action="range-workflow" data-field="maxSelfLoopTries" aria-label="Max iterator tries">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="1" ${busy || wf.maxSelfLoopTries >= 5 ? 'disabled' : ''} aria-label="Increase max iterator tries">+</button>
+            </div>
+            <div style="font-size:11px;color:var(--muted)">Step 1 (Iterator) escalates automatically after ${wf.maxSelfLoopTries} iterator tries.</div>
+          </div>
+
+          <div class="hm-threshold-block" ${tipAttrs('Max Auto-Escalator Tries', 'Hard ceiling on how many times Step 2 (Auto-Escalator) may retry an escalated task before stopping cleanly — preventing runaway loops.')}>
+            <div class="hm-threshold-head">
+              <span class="hm-field-label">Max Auto-Escalator Tries</span>
+              <span class="hm-threshold-val">${wf.maxEscalationTries} ${wf.maxEscalationTries === 1 ? 'try' : 'tries'}</span>
+            </div>
+            <div class="hm-range-row">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="-1" ${busy || wf.maxEscalationTries <= 1 ? 'disabled' : ''} aria-label="Decrease max auto-escalator tries">−</button>
+              <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxEscalationTries}" data-action="range-workflow" data-field="maxEscalationTries" aria-label="Max auto-escalator tries">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="1" ${busy || wf.maxEscalationTries >= 5 ? 'disabled' : ''} aria-label="Increase max auto-escalator tries">+</button>
+            </div>
+            <div style="font-size:11px;color:var(--muted)">Caps Step 2 (Auto-Escalator) passes at ${wf.maxEscalationTries} tries (e.g. Auto-Escalator Try 1/${wf.maxEscalationTries}).</div>
+          </div>
+
+          <div class="hm-threshold-block">
+            <div class="hm-threshold-head">
+              <span class="hm-field-label" ${tipAttrs('Queen Bee Fallback', 'Controls what happens if BOTH Step 1 (Iterator) and Step 2 (Auto-Escalator) exhaust their max tries without hitting Target Quality Score.')}>Queen Bee Fallback</span>
+              <div class="hm-prio-seg" role="group" aria-label="Queen Bee fallback mode">
+                <button class="hm-prio-btn ${wf.queenFallback === 'orchestrate_only' ? 'active' : ''}"
+                        data-action="set-queen-fallback" data-fallback="orchestrate_only"
+                        ${tipAttrs('Orchestrate Only (Default)', 'If both Iterator and Auto-Escalator exhaust their max tries, flag cleanly for review/user rather than having the Queen code directly.')}
+                        aria-pressed="${wf.queenFallback === 'orchestrate_only'}" ${busy ? 'disabled' : ''}>Orchestrate Only</button>
+                <button class="hm-prio-btn ${wf.queenFallback === 'take_over' ? 'active' : ''}"
+                        data-action="set-queen-fallback" data-fallback="take_over"
+                        ${tipAttrs('Step In & Take Over', 'If both Iterator and Auto-Escalator exhaust their tries without hitting target quality, Queen Bee steps in directly to finish it.')}
+                        aria-pressed="${wf.queenFallback === 'take_over'}" ${busy ? 'disabled' : ''}>Step In &amp; Take Over</button>
+              </div>
+            </div>
+            <div style="font-size:11px;color:var(--muted)">${wf.queenFallback === 'take_over' ? `If both Iterator and Auto-Escalator exhaust their tries, Queen Bee steps in directly (up to ${wf.maxQueenTries} tries).` : 'Default — if both Iterator and Auto-Escalator exhaust their tries, flag cleanly for review/user.'}</div>
+          </div>
+
+          ${wf.queenFallback === 'take_over' ? `
+            <div class="hm-threshold-block" ${tipAttrs('Max Queen Tries', 'Maximum direct implementation passes the Queen Bee may run when Step In & Take Over is enabled (1–3 tries) before stopping cleanly.')}>
+              <div class="hm-threshold-head">
+                <span class="hm-field-label">Max Queen Tries</span>
+                <span class="hm-threshold-val">${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}</span>
+              </div>
+              <div class="hm-range-row">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="-1" ${busy || wf.maxQueenTries <= 1 ? 'disabled' : ''} aria-label="Decrease max queen tries">−</button>
+                <input class="hm-range" type="range" min="1" max="3" step="1" value="${wf.maxQueenTries}" data-action="range-workflow" data-field="maxQueenTries" aria-label="Max queen tries">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="1" ${busy || wf.maxQueenTries >= 3 ? 'disabled' : ''} aria-label="Increase max queen tries">+</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">Caps direct Queen Bee takeover attempts at ${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}.</div>
+            </div>
+          ` : ''}
+
+          <div class="hm-threshold-block" ${tipAttrs('Target Quality Score', 'Minimum score against your Project Quality Benchmarks on the left required to pass sign-off. Anything lower bounces automatically back into rework.')}>
+            <div class="hm-threshold-head">
+              <span class="hm-field-label">Target Quality Score</span>
+              <span class="hm-threshold-val">≥ ${Number(wf.targetQualityScore).toFixed(1)} / 10</span>
+            </div>
+            <div class="hm-range-row">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="-0.5" ${busy || wf.targetQualityScore <= 7 ? 'disabled' : ''} aria-label="Decrease target score">−</button>
+              <input class="hm-range" type="range" min="7" max="10" step="0.5" value="${wf.targetQualityScore}" data-action="range-workflow" data-field="targetQualityScore" aria-label="Target quality score">
+              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="0.5" ${busy || wf.targetQualityScore >= 10 ? 'disabled' : ''} aria-label="Increase target score">+</button>
+            </div>
+            <div style="font-size:11px;color:var(--muted)">Minimum score against your Project Quality Benchmarks on the left required to pass sign-off.</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Row 3 (Compact): Seasonal Inspector Scrim Diorama & Floating 3D Queen Bee Controls -->
+      ${(() => {
+        const autoSeasonKey = detectClockSeason(new Date());
+        const autoSeasonMeta = SEASON_META[autoSeasonKey] || SEASON_META.winter;
+        const effectiveKey = resolveEffectiveSeason();
+        const effectiveMeta = SEASON_META[effectiveKey] || autoSeasonMeta;
+        const ddLabel = seasonalMode === 'auto'
+          ? `Auto (${autoSeasonMeta.label})`
+          : effectiveMeta.label;
+        const seasonOptions = [
+          {
+            value: 'auto',
+            label: 'Auto (System Clock)',
+            sub: `Currently ${autoSeasonMeta.label} · zero network calls`,
+            dotColor: autoSeasonMeta.dot,
+            badge: autoSeasonMeta.label,
+            badgeCls: 'teal',
+            selected: seasonalMode === 'auto',
+          },
+          ...['winter', 'christmas', 'spring', 'summer', 'halloween', 'autumn', 'off'].map((k) => ({
+            value: k,
+            label: SEASON_META[k].label,
+            sub: SEASON_META[k].sub,
+            dotColor: SEASON_META[k].dot,
+            selected: seasonalMode === k,
+          })),
+        ];
+        const curPal = PALETTE_META[paletteTheme] || PALETTE_META.amber;
+        const paletteOptions = ['amber', 'cyan', 'emerald', 'amethyst', 'sakura', 'sandstone'].map((k) => ({
+          value: k,
+          label: k === 'amber' ? `${PALETTE_META[k].label} (Default)` : PALETTE_META[k].label,
+          sub: PALETTE_META[k].sub,
+          dotColor: PALETTE_META[k].dot,
+          selected: paletteTheme === k,
+        }));
+        return `
+          <section class="hm-card hm-season-settings-card" aria-label="Appearance, Color Theme, Seasonal Scrim and Companions">
+            <div class="hm-season-settings-row">
+              <div style="min-width:0">
+                <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
+                  <span>Color Theme</span>
+                  <span class="hm-mini-chip teal">${esc(curPal.label)}</span>
+                </h2>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Switch accent &amp; surface palette cleanly across both Light and Dark modes</div>
+              </div>
+              ${renderCustomDropdown({
+                id: 'palette-theme',
+                className: 'is-stage-model',
+                label: curPal.label,
+                dotColor: curPal.dot,
+                ariaLabel: 'Color Theme',
+                onSelectAction: 'set-palette-theme',
+                options: paletteOptions,
+              })}
+            </div>
+
+            <div class="hm-season-settings-row" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
+              <div style="min-width:0">
+                <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
+                  <span>Seasonal Scrim</span>
+                  <span class="hm-mini-chip ${effectiveKey === 'off' ? '' : 'teal'}">${esc(effectiveMeta.label)}</span>
+                </h2>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">PixiJS WebGL2 3D wave + Hive Arcade games exclusively inside the dimmed Worker Inspector scrim · 0% CPU when closed</div>
+              </div>
+              ${renderCustomDropdown({
+                id: 'seasonal-mode',
+                className: 'is-stage-model',
+                label: ddLabel,
+                dotColor: effectiveMeta.dot,
+                ariaLabel: 'Seasonal Scrim',
+                onSelectAction: 'set-seasonal-mode',
+                options: seasonOptions,
+              })}
+            </div>
+
+            <div class="hm-season-toggles">
+              <div class="hm-season-toggle-item">
+                <div style="min-width:0">
+                  <div class="hm-field-label">Woodland Critters</div>
+                  <div style="font-size:11px;color:var(--muted)">Pixel-art rabbit &amp; fox chase, owl, songbird, deer &amp; honeybees riding the live scrim snowbank</div>
+                </div>
+                <button type="button" class="hm-toggle ${scrimCrittersEnabled ? 'on' : ''}" role="switch"
+                        aria-checked="${scrimCrittersEnabled}" aria-label="Toggle Woodland Critters"
+                        data-action="toggle-scrim-critters">
+                  <span class="hm-toggle-knob"></span>
+                </button>
+              </div>
+
+              <div class="hm-season-toggle-item">
+                <div style="min-width:0">
+                  <div class="hm-field-label">Floating 3D Queen Bee</div>
+                  <div style="font-size:11px;color:var(--muted)">Optional standalone draggable @pixi/3d Queen Bee orb (off by default — hover card stays active on bar)</div>
+                </div>
+                <button type="button" class="hm-toggle ${floatingQueenEnabled ? 'on' : ''}" role="switch"
+                        aria-checked="${floatingQueenEnabled}" aria-label="Toggle Floating 3D Queen Bee"
+                        data-action="toggle-floating-queen">
+                  <span class="hm-toggle-knob"></span>
+                </button>
+              </div>
+            </div>
+          </section>`;
+      })()}
+    </div>`;
+}
+
+// --- Right-Side Slide-Over Issues Drawer ---
+function renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf) {
+  const list = issuesDrawerTab === 'review' ? reviewQueue : issueItems;
+
+  return `
+    <div class="hm-drawer-backdrop" data-action="close-issues-backdrop">
+      <section class="hm-drawer" id="issues-drawer" role="dialog" aria-modal="true" aria-labelledby="issues-drawer-title" tabindex="-1">
+        <header class="hm-drawer-head">
+          <div class="hm-drawer-top">
+            <span class="hm-drawer-kicker">${meta.hasRealRound ? `Needs Attention · Run #${meta.currentRound}` : 'Needs Attention'}</span>
+            <div class="hm-actions-group">
+              ${swarm.counts.failed > 0 ? `<button class="hm-btn danger" data-action="clear-fails" ${busy ? 'disabled' : ''}>Clear fails (${swarm.counts.failed})</button>` : ''}
+              ${swarm.counts.stopped > 0 ? `<button class="hm-btn" data-action="prune-stale" ${busy ? 'disabled' : ''}>Prune stopped (${swarm.counts.stopped})</button>` : ''}
+              <button class="hm-icon-btn" data-action="close-issues-drawer" aria-label="Close issues drawer" title="Close (Esc)">${ICONS.close}</button>
+            </div>
+          </div>
+
+          <h3 id="issues-drawer-title" style="margin:0;font-size:15.5px;font-weight:650;color:var(--text)">
+            ${issueItems.length > 0 ? `${issueItems.length} Incomplete &amp; Flagged Workers` : 'All Workers Completed Cleanly'}
+          </h3>
+
+          <div class="hm-drawer-tabs" role="tablist" aria-label="Issues drawer view">
+            <button class="hm-drawer-tab ${issuesDrawerTab === 'issues' ? 'active' : ''}" role="tab" aria-selected="${issuesDrawerTab === 'issues'}" data-action="issues-tab" data-tab="issues">
+              <span>Issues</span>
+              <span class="hm-nav-badge ${issueItems.length > 0 ? 'amber' : ''}">${issueItems.length}</span>
+            </button>
+            <button class="hm-drawer-tab ${issuesDrawerTab === 'review' ? 'active' : ''}" role="tab" aria-selected="${issuesDrawerTab === 'review'}" data-action="issues-tab" data-tab="review">
+              <span>Queen Bee Queue</span>
+              <span class="hm-nav-badge">${reviewQueue.length}</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="hm-drawer-body" data-scroll="issues-drawer">
+          ${list.length ? list.map((bee) => {
+            const rowNum = indexMap.get(bee.id) ?? '—';
+            const [gate, autoLabel] = neonGate(bee, wf.targetQualityScore);
+            const cardCls = bee.status === 'failed' ? 'is-failed' : (gate === 'rework' ? 'is-rework' : (bee.status === 'queued' ? 'is-queued' : 'is-stopped'));
+            const badgeCls = bee.status === 'failed' || gate === 'rework' ? 'rework' : 'waiting';
+            const badgeText = bee.status === 'failed'
+              ? 'Failed'
+              : (gate === 'rework' ? 'Auto-Reworking' : (bee.status === 'stopped' ? 'Stopped' : (bee.status === 'queued' ? 'Queued' : autoLabel)));
+            const scoreParts = [];
+            if (Number.isFinite(bee.solScore)) scoreParts.push(`Sol ${bee.solScore}/10`);
+            if (Number.isFinite(bee.carbonScore)) scoreParts.push(`2nd ${bee.carbonScore}/10`);
+            if (Number.isFinite(bee.neonScore)) scoreParts.push(`Verified ${bee.neonScore}/10`);
+            const reason = cleanSummaryText(bee.summary || bee.latestActivity) || 'Stopped before completion.';
+
+            return `
+              <article class="hm-issue-card ${cardCls}">
+                <div class="hm-issue-top">
+                  <div style="display:flex;align-items:flex-start;gap:8px;min-width:0">
+                    <span class="hm-id-badge">#${rowNum}</span>
+                    <span class="hm-issue-title">${esc(bee.title || bee.id)}</span>
+                  </div>
+                  <span class="hm-gate ${badgeCls}">${esc(badgeText)}</span>
+                </div>
+
+                <div class="hm-issue-meta">
+                  <span style="display:inline-flex;align-items:center;gap:5px;color:var(--text-soft)">
+                    <span class="hm-dot" style="background:${modelDotColor(bee.model, bee.provider)}"></span>
+                    ${esc(cleanModelName(bee.model, bee.provider))}
+                  </span>
+                  <span class="mono">${esc(bee.id)}</span>
+                  ${scoreParts.length ? `<span class="mono" style="color:var(--accent-text)">${esc(scoreParts.join(' · '))}</span>` : ''}
+                  <span class="mono">${esc(fmtCompactDuration(bee.elapsedSec))}</span>
+                </div>
+
+                <div class="hm-issue-reason">${esc(reason)}</div>
+
+                <div class="hm-issue-actions">
+                  <button class="hm-btn" data-action="inspect-from-issues" data-bee-id="${esc(bee.id)}">Inspect</button>
+                  ${bee.status === 'working' ? `<button class="hm-btn danger" data-action="stop-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
+                  ${['failed', 'stopped'].includes(bee.status) ? `<button class="hm-btn primary" data-action="retry-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Retry</button>` : ''}
+                  ${bee.status === 'done' ? `<button class="hm-btn primary" data-action="iterate-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Iterate</button>` : ''}
+                </div>
+              </article>`;
+          }).join('') : `
+            <div class="hm-helper-bar" style="justify-content:center;color:var(--muted)">
+              ${issuesDrawerTab === 'review' ? 'Queen Bee review pipeline is clear.' : 'Zero incomplete or failed workers — all clear.'}
+            </div>`}
+        </div>
+      </section>`;
+}
+
+// --- Slide-Over Worker & Review Inspector Drawer ---
+function renderInspectorDrawer(bee, wf) {
+  const [gate, verdict] = neonGate(bee, wf.targetQualityScore);
+  const reports = selectedBeeLog?.reports || [];
+  const lastReport = reports.filter((r) => r.text).at(-1);
+  const solReport = reports.filter((r) => !r.escalated && r.text).at(-1);
+  const astraReport = reports.filter((r) => r.escalated && r.text).at(-1);
+  const reportScore = (r) => r?.text.match(/^\s*SELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*\/\s*10\s*$/im)?.[1];
+  const solScore = bee.escalatedToAstra ? Number(reportScore(solReport)) : bee.solScore;
+  const astraScore = Number(reportScore(astraReport));
+
+  const summary = bee.summary || '';
+  const carbonNote = /^CARBON 2ND-OPINION\b/i.test(summary) ? summary : '';
+  const neonNote = /^NEON (APPROVED|REJECTED)\b/i.test(summary) ? summary : '';
+  const isTerminal = ['done', 'stopped', 'failed'].includes(bee.status);
+  const completion = isTerminal || ['waiting', 'rework'].includes(gate) ? lastReport?.text : '';
+
+  const snapshotLines = bee.recentLines || [];
+  const detailedLines = selectedBeeLog?.lines || [];
+  const activity = detailedLines.length && (!snapshotLines.length || snapshotLines.at(-1) === detailedLines.at(-1))
+    ? detailedLines
+    : snapshotLines;
+
+  const escReports = reports.filter((r) => r.escalated);
+  const escCount = bee.escalationAttempts > 0
+    ? bee.escalationAttempts
+    : (escReports.length > 0 ? escReports.length : (bee.escalatedToAstra ? 1 : 0));
+  const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
+  const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
+
+  // Stage 03 2nd-opinion policy-aware status (matches Settings Required | Optional | Off!)
+  const secondPolicy = wf.secondReviewPolicy || 'mandatory';
+  let secondStageState = 'Required · Pending';
+  let secondStageCls = 'waiting';
+  if (secondPolicy === 'off') {
+    secondStageState = 'Off (Disabled in Settings)';
+    secondStageCls = 'neutral';
+  } else if (Number.isFinite(bee.carbonScore)) {
+    secondStageState = secondPolicy === 'mandatory' ? `Required · ${bee.carbonScore}/10` : `Optional · ${bee.carbonScore}/10`;
+    secondStageCls = bee.carbonScore >= wf.targetQualityScore ? 'approved' : 'waiting';
+  } else if (secondPolicy === 'optional') {
+    secondStageState = 'Optional · Standby';
+    secondStageCls = 'neutral';
+  } else if (bee.historicalShipped || gate === 'approved') {
+    secondStageState = 'Required · Cleared';
+    secondStageCls = 'approved';
+  }
+
+  const stages = [
+    ['01', 'Iterator', bee.solAttempts > 0 ? `Iterator tries ${bee.solAttempts}/${builderMax}` : 'No iterator tries', scoreLabel(solScore), 'neutral'],
+    ['02', 'Auto-Escalator', bee.escalatedToAstra ? `Auto-Escalator tries ${escCount}/${escMax}` : (solScore >= wf.targetQualityScore ? 'Skipped · Passed' : 'Standby'), scoreLabel(astraScore), bee.escalatedToAstra ? 'escalated' : 'neutral'],
+    ['03', '2nd-Opinion Reviewer', secondStageState, scoreLabel(bee.carbonScore), secondStageCls],
+    ['04', 'Queen Bee Sign-Off', verdict, scoreLabel(bee.neonScore), gate],
+  ];
+
+  // Proof images discovered from bee.proofImages + log/report extraction
+  const proofItems = selectedBeeLog?.proofImages || (bee.proofImages || []).map((p) => ({ path: p, name: p.split(/[\\/]/).pop() || p }));
+
+  let escIdx = 0;
+
+  const openCls = inspectorJustOpenedId === bee.id ? 'is-opening' : '';
+  const closeCls = inspectorClosing ? 'is-closing' : '';
+
+  return `
+    <div class="hm-drawer-scrim ${openCls} ${closeCls}" data-action="close-inspect-backdrop"></div>
+    <section class="hm-drawer is-fixed ${openCls} ${closeCls}" id="review-inspector" data-worker="${esc(bee.id)}" role="dialog" aria-modal="true" aria-labelledby="inspector-title" tabindex="-1">
+        <header class="hm-drawer-head">
+          <div class="hm-drawer-top">
+            <div style="display:inline-flex;align-items:center;gap:8px">
+              ${openedInspectorFromIssues ? `<button class="hm-btn" style="height:24px;padding:0 8px;font-size:11px" data-action="back-to-issues">← Issues</button>` : ''}
+              <span class="hm-drawer-kicker">Worker &amp; Review Inspector</span>
+            </div>
+            <div class="hm-actions-group">
+              ${bee.status === 'working' ? `<button class="hm-btn danger" data-action="stop-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
+              ${['failed', 'stopped'].includes(bee.status) ? `<button class="hm-btn primary" data-action="retry-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Retry</button>` : ''}
+              ${bee.status === 'done' ? `<button class="hm-btn primary" data-action="iterate-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''} title="Ask the Queen Bee to run another autonomous polish pass">Iterate</button>` : ''}
+              <button class="hm-icon-btn" data-action="close-inspect" aria-label="Close inspector" title="Close (Esc)">${ICONS.close}</button>
+            </div>
+          </div>
+
+          <div class="hm-drawer-worker">
+            ${renderLivingBeeSvg({ size: 28, variant: bee.isQueen ? 'queen' : beeRoleVariant(bee), active: bee.status === 'working' })}
+            <div style="min-width:0">
+              <h3 id="inspector-title">${esc(bee.title || bee.id)}</h3>
+              <code>${esc(bee.id)}</code>
+            </div>
+          </div>
+
+          <div class="hm-drawer-meta">
+            <span style="display:inline-flex;align-items:center;gap:5px;color:var(--text-soft);font-weight:550">
+              <span class="hm-dot" style="background:${modelDotColor(bee.model, bee.provider)}"></span>
+              ${esc([bee.model, bee.provider].filter(Boolean).join(' · '))}
+            </span>
+            <span>·</span>
+            <span class="mono">${esc(bee.status)} · ${esc(fmtElapsed(bee.elapsedSec))} · PID ${esc(bee.pid ?? '—')}</span>
+          </div>
+        </header>
+
+        <div class="hm-drawer-body" data-scroll="inspector">
+          <ol class="hm-gate-steps" aria-label="Four-stage quality gate">
+            ${stages.map(([idx, name, state, score, badgeCls]) => `
+              <li>
+                <span class="hm-gate-idx">${idx}</span>
+                <div class="hm-gate-info">
+                  <b>${esc(name)}</b>
+                  <span class="hm-gate ${badgeCls}">${esc(state)}</span>
+                </div>
+                <strong class="hm-gate-score">${esc(score)}</strong>
+              </li>
+            `).join('')}
+          </ol>
+
+          <!-- Verification Proofs Thumbnail Gallery -->
+          ${proofItems.length > 0 ? `
+            <article class="hm-note-card">
+              <div class="hm-note-head">
+                <h4>Verification Proofs</h4>
+                <span class="mono" style="font-size:11px;color:var(--muted)">${proofItems.length} ${proofItems.length === 1 ? 'screenshot' : 'screenshots'} · click to expand</span>
+              </div>
+              <div class="hm-proof-grid">
+                ${proofItems.map((item) => {
+                  const cached = proofImageCache.get(item.path);
+                  return `
+                    <button class="hm-proof-card" data-action="open-proof-lightbox" data-proof-path="${esc(item.path)}" data-proof-name="${esc(item.name)}" title="${esc(item.path)}">
+                      <div class="hm-proof-thumb-wrap">
+                        ${cached?.status === 'ok' && cached.dataUrl
+                          ? `<img class="hm-proof-thumb" src="${cached.dataUrl}" alt="${esc(item.name)}">`
+                          : `<span class="mono" style="font-size:10px;color:var(--muted)">${cached?.status === 'error' ? 'Unavailable' : 'Loading…'}</span>`}
+                      </div>
+                      <span class="hm-proof-caption">${esc(item.name)}</span>
+                    </button>`;
+                }).join('')}
+              </div>
+            </article>
+          ` : ''}
+
+          <article class="hm-note-card neon">
+            <div class="hm-note-head">
+              <h4>Queen Bee Autonomous Verdict</h4>
+              <span class="hm-gate ${gate}">${esc(verdict)}</span>
+            </div>
+            <p class="hm-note-text">${esc(cleanSummaryText(neonNote) || (bee.historicalShipped ? 'Shipped in earlier round.' : (verdict === 'Reviewing' ? 'Queued for autonomous Queen Bee verification — no manual approval required.' : (verdict === 'Approved' ? (Number.isFinite(bee.neonScore) ? `Approved autonomously at ${bee.neonScore}/10.` : 'Approved and shipped.') : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.')))))}</p>
+          </article>
+
+          <article class="hm-note-card carbon">
+            <div class="hm-note-head">
+              <h4>2nd-Opinion Reviewer</h4>
+              <span class="hm-gate ${secondStageCls}">${esc(secondStageState)}</span>
+            </div>
+            <p class="hm-note-text">${esc(carbonNote || (Number.isFinite(bee.carbonScore) ? `Score recorded (${bee.carbonScore}/10). Written notes unavailable in current record.` : (secondPolicy === 'off' ? '2nd-opinion review disabled in Settings.' : (secondPolicy === 'mandatory' ? (bee.historicalShipped || gate === 'approved' ? 'Shipped in earlier round.' : 'Required cross-model audit pending before final sign-off.') : 'Optional review. No score recorded.'))))}</p>
+          </article>
+
+          <article class="hm-note-card">
+            <div class="hm-note-head">
+              <h4>Attempt trail</h4>
+              <span class="mono" style="font-size:11px;color:var(--muted)">Iterator tries ${bee.solAttempts || 0}/${builderMax}${bee.escalatedToAstra ? ` · Auto-Escalator tries ${escCount}/${escMax}` : ''}</span>
+            </div>
+            ${reports.filter((r) => r.attempt !== null).map((r, i) => {
+              const passLabel = r.escalated
+                ? `Auto-Escalator Try ${++escIdx}/${escMax}`
+                : `Iterator Try ${esc(r.attempt)}/${esc(builderMax)}`;
+              return `
+                <details data-detail="attempt-${i}">
+                  <summary>${passLabel}${reportScore(r) ? ` · ${esc(reportScore(r))}/10` : ''}</summary>
+                  <p class="hm-note-text" style="margin-top:6px">${esc(r.text || 'No report for this pass yet.')}</p>
+                </details>`;
+            }).join('') || '<p class="mono" style="margin:0;font-size:11px;color:var(--muted)">No individual pass reports in this log.</p>'}
+          </article>
+
+          <article class="hm-note-card">
+            <div class="hm-note-head"><h4>${isTerminal || bee.needsNeonReview ? 'Worker completion' : 'Worker update'}</h4></div>
+            <p class="hm-note-text">${esc(cleanSummaryText(completion || (!carbonNote && !neonNote && summary)) || (logStatus === 'Loading log…' ? logStatus : 'No worker report recorded.'))}</p>
+            ${completion && summary && !carbonNote && !neonNote && summary !== completion ? `<p class="hm-note-text" style="color:var(--muted);border-top:1px solid var(--border-subtle);padding-top:6px">${esc(cleanSummaryText(summary))}</p>` : ''}
+          </article>
+
+          <article class="hm-note-card">
+            <div class="hm-note-head">
+              <h4>Worker log</h4>
+              <span class="mono" style="font-size:10.5px;color:var(--muted)">Start ${esc(fmtClock(bee.startedAt))} · End ${esc(fmtClock(bee.endedAt))}</span>
+            </div>
+            ${bee.log ? `
+              <button class="hm-log-path" data-action="open-log">${esc(bee.log)}</button>
+              <div class="hm-actions-group">
+                <button class="hm-btn" data-action="copy-log">Copy path</button>
+                <button class="hm-btn" data-action="refresh-log">Reload log</button>
+              </div>
+            ` : ''}
+            ${(logPathStatus || logStatus) ? `<span class="mono" style="font-size:11px;color:var(--muted)" role="status">${esc(logPathStatus || logStatus)}</span>` : ''}
+            <details data-detail="log" open>
+              <summary>Recent activity (${activity.length} lines)</summary>
+              <pre class="hm-log-pre" data-scroll="log" tabindex="0">${esc(activity.join('\n') || 'No activity lines available.')}</pre>
+            </details>
+          </article>
+        </div>
+      </section>`;
+}
+
+// --- Master Render ---
+function render() {
+  const root = document.getElementById('app');
+  if (!payload) {
+    root.innerHTML = '<div class="loading-state">Connecting to HiveMind…</div>';
+    return;
+  }
+
+  if (!VALID_NAVS.has(activeNav)) activeNav = 'project';
+
+  const { usage, swarm } = payload;
+  const wf = getWorkflow(usage);
+  const pipe = swarm.pipeline || { stage: 'build', activeSkill: 'full-send', round: 1 };
+  const solLoop = swarm.solLoop || { round: 0, maxRounds: wf.maxSelfLoopTries, status: 'standby', openFindings: 0, summary: '' };
+
+  const scope = swarm;
+  const scopeCounts = scope.counts || swarm.counts;
+
+  const allWorkers = [...(scope.working || []), ...(scope.failedQueued || []), ...(scope.finished || [])];
+  const nonQueenWorkers = allWorkers.filter((b) => !b.isQueen);
+  const reviewQueue = nonQueenWorkers.filter((b) => b.needsNeonReview);
+  const issueItems = collectIssueWorkers(nonQueenWorkers, wf.targetQualityScore);
+  const meta = deriveHeaderMeta(swarm, nonQueenWorkers, pipe, solLoop, wf);
+
+  const indexMap = new Map();
+  nonQueenWorkers.forEach((b, i) => {
+    indexMap.set(b.id, nonQueenWorkers.length - i);
+  });
+
+  const selectedBee = findBeeById(selectedBeeId);
+  const showRail = activeNav === 'project' && !railCollapsed;
+  const renderState = captureRenderState(root);
+  dropdownRegistry = new Map();
+
+  let subTabsHtml = '';
+  let mainStageBodyHtml = '';
+  if (activeNav === 'models') {
+    mainStageBodyHtml = renderModelsView(usage);
+  } else if (activeNav === 'settings') {
+    mainStageBodyHtml = renderSettingsView(usage, swarm, wf);
+  } else {
+    const boardEntries = buildSwarmBoardEntries(swarm, nonQueenWorkers, wf);
+    subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
+    mainStageBodyHtml = renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries);
+  }
+
+  let drawerHtml = '';
+  if (selectedBee) {
+    drawerHtml = renderInspectorDrawer(selectedBee, wf);
+  } else if (issuesDrawerOpen) {
+    drawerHtml = renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf);
+  }
+
+  const lightboxHtml = lightboxProof ? `
+    <div class="hm-lightbox-backdrop" data-action="close-lightbox-backdrop">
+      <div class="hm-lightbox-dialog" role="dialog" aria-modal="true" aria-label="${esc(lightboxProof.name)}">
+        <div class="hm-lightbox-head">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:650;color:var(--text)">${esc(lightboxProof.name)}</div>
+            <div class="mono" style="font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lightboxProof.path)}</div>
+          </div>
+          <button class="hm-icon-btn" data-action="close-lightbox" aria-label="Close lightbox">${ICONS.close}</button>
+        </div>
+        <div class="hm-lightbox-img-wrap">
+          <img class="hm-lightbox-img" src="${lightboxProof.dataUrl}" alt="${esc(lightboxProof.name)}">
+        </div>
+      </div>
+    </div>` : '';
+
+  const dropdownPortalHtml = renderActiveDropdownPortal();
+
+  root.innerHTML = `
+    <div class="hm-layout ${showRail ? '' : 'no-rail'}">
+      ${renderSidebar(swarm)}
+      <main class="hm-main">
+        ${renderTopBar(swarm, meta)}
+        ${subTabsHtml}
+        <div class="hm-stage-wrap" id="hm-stage-wrap">
+          <div class="hm-stage-viewport" id="hm-stage-viewport">
+            ${mainStageBodyHtml}
+          </div>
+        </div>
+      </main>
+      ${showRail ? renderRightRail(usage, reviewQueue, wf) : ''}
+    </div>
+    ${drawerHtml}
+    ${lightboxHtml}
+    ${dropdownPortalHtml}
+  `;
+
+  positionFloatingDropdown();
+  restoreRenderState(root, renderState);
+
+  // Mount or pause the PixiJS WebGL2 Honeycomb Hive Graph cleanly (0% GPU/CPU when off Graph->Hive!)
+  if (pixiHiveGraph) {
+    if (activeNav === 'project' && projectSubTab === 'graph' && graphMode !== 'pipeline') {
+      const hiveHost = document.getElementById('hm-hive-canvas-host');
+      if (hiveHost) {
+        pixiHiveGraph.mount(hiveHost, { swarm, nonQueenWorkers, wf, selectedBeeId });
+      }
+    } else {
+      pixiHiveGraph.stop();
+    }
+  }
+
+  // Sync live data to the Draggable Floating 3D Queen Bee companion node (without disturbing drag/3D state!)
+  if (floatingQueen) {
+    const brandSt = getBrandStatus(swarm);
+    const queenBee = swarm.queen;
+    const queenProv = (usage.providers || []).find((p) => p.id === (usage.routes?.head?.provider || wf.roles?.queen));
+    const qModelName = cleanModelName(queenBee?.model || queenProv?.name || 'Gemini 4 Neon', queenBee?.provider || queenProv?.id);
+    const qDot = modelDotColor(qModelName, queenBee?.provider || queenProv?.id);
+    const qSummary = cleanSummaryText(queenBee?.summary || swarm.solLoop?.summary || swarm.header?.subtitle) || brandSt.tipBody;
+    floatingQueen.updateData({
+      modelName: qModelName,
+      dotColor: qDot,
+      statusLabel: brandSt.label,
+      statusCls: brandSt.cls,
+      summary: qSummary,
+      activeWorkers: scopeCounts.working || 0,
+      totalWorkers: scopeCounts.total || 0,
+      proto: meta.proto,
+      busy,
+    });
+  }
+}
+
+// --- Server RPC & Polling ---
+async function runTool(name, args = {}) {
+  if (busy) return { ok: false, error: 'Busy' };
+  busy = true;
+  mutationVersion += 1;
+  render();
+  try {
+    const res = await app.callServerTool({ name, arguments: args });
+    if (res?.isError) {
+      return { ok: false, error: res.content?.[0]?.text || 'Action rejected by server.' };
+    }
+    if (res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+      payload = res.structuredContent;
+      return { ok: true, structured: res.structuredContent };
+    }
+    return { ok: true, structured: res?.structuredContent || null };
+  } catch (err) {
+    console.error(err);
+    return { ok: false, error: err?.message || 'Server tool call failed.' };
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function pollSnapshot() {
+  if (inFlightPoll || busy || inspectorClosing || stageTransitionActive) return;
+  inFlightPoll = true;
+  const version = mutationVersion;
+  try {
+    const res = await app.callServerTool({ name: 'usage_swarm_snapshot', arguments: {} });
+    if (mutationVersion === version && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+      const previous = findBeeById(selectedBeeId);
+      payload = res.structuredContent;
+      const current = findBeeById(selectedBeeId);
+      if (previous && current && ['status', 'solAttempts', 'escalatedToAstra', 'log'].some((f) => previous[f] !== current[f])) {
+        if (previous.log !== current.log) selectedBeeLog = null;
+        void loadBeeLog(current.id);
+      } else {
+        render();
+      }
+    }
+  } catch { /* ignore transient poll errors */ }
+  finally {
+    inFlightPoll = false;
+  }
+}
+
+async function loadProofThumbnails(items) {
+  for (const item of (items || [])) {
+    if (!item?.path || proofImageCache.has(item.path)) continue;
+    proofImageCache.set(item.path, { status: 'loading', name: item.name });
+    try {
+      const res = await app.callServerTool({ name: 'app_read_proof_image', arguments: { path: item.path } });
+      const sc = res?.structuredContent;
+      if (!res?.isError && sc?.dataUrl) {
+        proofImageCache.set(item.path, { status: 'ok', dataUrl: sc.dataUrl, name: sc.name || item.name });
+      } else {
+        proofImageCache.set(item.path, { status: 'error', name: item.name });
+      }
+    } catch {
+      proofImageCache.set(item.path, { status: 'error', name: item.name });
+    }
+    render();
+  }
+}
+
+async function loadBeeLog(beeId) {
+  const reqId = ++logRequest;
+  logStatus = 'Loading log…';
+  logPathStatus = '';
+  render();
+  try {
+    const res = await app.callServerTool({ name: 'app_read_bee_log', arguments: { beeId } });
+    if (reqId !== logRequest) return;
+    const detail = res?.structuredContent;
+    if (!detail?.log) throw new Error('Log unavailable');
+    selectedBeeLog = { ...detail.log, reports: detail.reports, proofImages: detail.proofImages || [] };
+    logStatus = detail.log.exists ? '' : 'Log file unavailable.';
+    if (selectedBeeLog.proofImages.length > 0) {
+      void loadProofThumbnails(selectedBeeLog.proofImages);
+    }
+  } catch {
+    if (reqId !== logRequest) return;
+    logStatus = 'Could not load the detailed log.';
+  }
+  render();
+}
+
+// --- Gemini Nano Banana 3 Silky Prismatic Micro-Dot Caustic Wave + Organic Cloud-Bloom Engine (0% idle CPU at rest) ---
+const DOT_WAVE_BANDS = 3; // 0 = pearl-cyan shoulder, 1 = champagne-gold / pearl ridge, 2 = pale-lavender shoulder
+const DOT_WAVE_LEVELS = 8;
+const DOT_WAVE_BUCKETS = DOT_WAVE_BANDS * DOT_WAVE_LEVELS;
+const TWO_PI = Math.PI * 2;
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function createDotGrid(w, h, targetStep = 8.4, pad = 52) {
+  // Silky dense micro-dot halftone weave (capped cleanly for effortless 60fps across all viewports)
+  const adaptiveStep = Math.max(targetStep, Math.sqrt(((w + pad * 2) * (h + pad * 2)) / 5600));
+  const step = Number(adaptiveStep.toFixed(2));
+  const cols = Math.ceil((w + pad * 2) / step) + 1;
+  const rows = Math.ceil((h + pad * 2) / step) + 1;
+  const count = cols * rows;
+  const baseX = new Float32Array(count);
+  const baseY = new Float32Array(count);
+  const normX = new Float32Array(count);
+  const normY = new Float32Array(count);
+  const diagU = new Float32Array(count);
+  const invW = 1 / Math.max(1, w);
+  const invH = 1 / Math.max(1, h);
+
+  let idx = 0;
+  for (let r = 0; r < rows; r++) {
+    const gy = -pad + r * step;
+    const ny = gy * invH;
+    for (let c = 0; c < cols; c++) {
+      const gx = -pad + c * step;
+      const nx = gx * invW;
+      baseX[idx] = gx;
+      baseY[idx] = gy;
+      normX[idx] = nx;
+      normY[idx] = ny;
+      diagU[idx] = nx * 0.64 + ny * 0.36;
+      idx++;
+    }
+  }
+  return { count, baseX, baseY, normX, normY, diagU };
+}
+
+function topoBucketColor(b, env, isDark, strength = 1.0) {
+  const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1); // 0 = recessed slate/pearl trough, 1 = crisp honey-amber / ivory crest
+  let r, g, bl;
+
+  if (isDark) {
+    // Sleek architectural Dark Mode: cool graphite-pearl valleys -> warm honey-amber ridges -> crisp ivory crests (ZERO pastel rainbow fog!)
+    if (k < 0.56) {
+      const u = k / 0.56;
+      r = Math.round(118 + (186 - 118) * u);
+      g = Math.round(126 + (192 - 126) * u);
+      bl = Math.round(142 + (202 - 142) * u);
+    } else {
+      const u = (k - 0.56) / 0.44;
+      r = Math.round(186 + (245 - 186) * u);
+      g = Math.round(192 + (195 - 192) * u);
+      bl = Math.round(202 + (94 - 202) * u);
+    }
+    const alpha = Math.min(0.86, (0.14 + Math.pow(k, 1.25) * 0.70) * env * strength);
+    return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
+  }
+
+  // Sleek architectural Light Mode: crisp slate-charcoal valleys -> rich burnished honey-amber crests (ZERO pastel rainbow wash!)
+  if (k < 0.58) {
+    const u = k / 0.58;
+    r = Math.round(71 + (120 - 71) * u);
+    g = Math.round(85 + (113 - 85) * u);
+    bl = Math.round(105 + (92 - 105) * u);
+  } else {
+    const u = (k - 0.58) / 0.42;
+    r = Math.round(120 + (214 - 120) * u);
+    g = Math.round(113 + (145 - 113) * u);
+    bl = Math.round(92 + (28 - 92) * u);
+  }
+  const alpha = Math.min(0.82, (0.16 + Math.pow(k, 1.18) * 0.64) * env * strength);
+  return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
+}
+
+function paintTopoDotField(ctx, w, h, grid, bucketPts, { phase, env, isDark, sweepCenter = null, scrimMode = false, clearCenter = 0 }) {
+  // ZERO rainbow/pastel gradient fog wash — pure transparent backdrop so incoming content breathes cleanly
+  // right through our crisp architectural 3D topographic micro-dot wave grid!
+  for (let b = 0; b < DOT_WAVE_BUCKETS; b++) bucketPts[b].length = 0;
+
+  const aspect = Math.max(0.6, Math.min(2.1, w / Math.max(1, h)));
+  const fx = 3.0 * aspect;
+  const fy = 3.2;
+  const p1 = phase * 1.12;
+  const p2 = phase * 0.86;
+  const p3 = phase * 1.38;
+
+  const { count, baseX, baseY, normX, normY, diagU } = grid;
+  const hasSweep = sweepCenter !== null;
+  const hasClear = clearCenter > 0.01;
+
+  for (let i = 0; i < count; i++) {
+    const nx = normX[i];
+    const ny = normY[i];
+
+    // Part silk wave mist organically outward from center during cloud-bloom reveal!
+    let radialMask = 1;
+    if (hasClear) {
+      const dxC = (nx - 0.5) * 1.06;
+      const dyC = (ny - 0.48) * 1.08;
+      const ang = Math.atan2(dyC, dxC);
+      const lobeWobble = 0.085 * Math.sin(ang * 3.0 + 0.6) + 0.055 * Math.cos(ang * 5.0 - 0.4);
+      const rNorm = Math.hypot(dxC, dyC) * 1.48 + lobeWobble;
+      radialMask = smoothstep(clearCenter - 0.28, clearCenter + 0.16, rNorm);
+      if (radialMask < 0.04) continue;
+    }
+
+    let localMask = radialMask;
+    if (hasSweep) {
+      const du = diagU[i] - sweepCenter;
+      localMask *= Math.exp(-(du * du) / 0.34);
+      if (localMask < 0.04) continue;
+    }
+
+    const sx = nx * aspect;
+    const a1 = nx * fx + ny * 2.15 + p1;
+    const a2 = nx * (2.25 * aspect) - ny * fy - p2;
+    const a3 = nx * (4.1 * aspect) + ny * 3.6 + p3;
+    const rx = sx - 0.34 * aspect;
+    const ry = ny - 0.54;
+    const rDist = Math.hypot(rx, ry);
+    const a4 = rDist * 5.2 - p2 * 1.2;
+
+    const z = 0.44 * Math.sin(a1)
+            + 0.32 * Math.cos(a2)
+            + 0.13 * Math.sin(a3)
+            + 0.20 * Math.cos(a4);
+
+    const invR = rDist > 0.001 ? (1 / rDist) : 0;
+    const dzdx = 0.44 * 3.0 * Math.cos(a1)
+               - 0.32 * 2.25 * Math.sin(a2)
+               + 0.13 * 4.1 * Math.cos(a3)
+               - 0.20 * 5.2 * Math.sin(a4) * rx * invR;
+    const dzdy = 0.44 * 2.15 * Math.cos(a1)
+               + 0.32 * 3.2 * Math.sin(a2)
+               + 0.13 * 3.6 * Math.cos(a3)
+               - 0.20 * 5.2 * Math.sin(a4) * ry * invR;
+
+    // Fluid rolling silk-sheet displacement
+    const px = baseX[i] + dzdx * 6.4 + z * 8.8;
+    const py = baseY[i] + dzdy * 6.4 - z * 19.5;
+    if (px < -3 || px > w + 3 || py < -3 || py > h + 3) continue;
+
+    // Diagonal rolling liquid-light caustic ribbon + subtle slope prism fringe
+    const caustic = Math.pow(0.5 + 0.5 * Math.sin(nx * (4.0 * aspect) + ny * 3.4 - phase * 1.18 + z * 1.4), 2.3);
+    const prism = (dzdx - dzdy) * 0.24;
+    const rim = (-dzdx * 0.44 - dzdy * 0.64) * 0.12;
+    const elev = Math.max(0, Math.min(1, (0.42 + 0.42 * z + rim + caustic * 0.26) * (hasSweep || hasClear ? (0.30 + 0.70 * localMask) : 1)));
+
+    // Fine silky micro-dot radii (refined halftone light sheet!)
+    const radius = 0.48 + Math.pow(elev, 1.32) * 0.88 + caustic * 0.22;
+    const band = caustic > 0.48 ? 1 : (prism < -0.20 ? 0 : (prism > 0.20 ? 2 : 1));
+    const lvl = Math.min(DOT_WAVE_LEVELS - 1, Math.max(0, (elev * DOT_WAVE_LEVELS) | 0));
+    bucketPts[band * DOT_WAVE_LEVELS + lvl].push(px, py, radius);
+  }
+
+  const strength = scrimMode ? 1.0 : 0.94;
+  for (let b = 0; b < DOT_WAVE_BUCKETS; b++) {
+    const pts = bucketPts[b];
+    if (!pts.length) continue;
+    ctx.fillStyle = topoBucketColor(b, env, isDark, strength);
+    const lvl = b % DOT_WAVE_LEVELS;
+    if (lvl < 3) {
+      for (let j = 0; j < pts.length; j += 3) {
+        const r = pts[j + 2];
+        const d = r * 2;
+        ctx.fillRect(pts[j] - r, pts[j + 1] - r, d, d);
+      }
+    } else {
+      ctx.beginPath();
+      for (let j = 0; j < pts.length; j += 3) {
+        const x = pts[j];
+        const y = pts[j + 1];
+        const r = pts[j + 2];
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, TWO_PI);
+      }
+      ctx.fill();
+    }
+  }
+}
+
+// Organic multi-lobe feathered center cloud-bloom CSS mask (channels Gemini Nano Banana 3 00:13–00:15!)
+function buildCloudBloomMask(progress) {
+  if (progress >= 0.96) return 'none';
+  const rMain = progress * 116;
+  const rFeather = rMain + 26;
+  const rLobeA = progress * 102;
+  const rLobeB = progress * 108;
+  const rLobeC = progress * 96;
+  return [
+    `radial-gradient(ellipse at 50% 48%, #000 ${Math.max(0, rMain - 14).toFixed(1)}%, rgba(0,0,0,0.62) ${rMain.toFixed(1)}%, transparent ${rFeather.toFixed(1)}%)`,
+    `radial-gradient(circle at 41% 44%, #000 ${Math.max(0, rLobeA - 18).toFixed(1)}%, rgba(0,0,0,0.48) ${rLobeA.toFixed(1)}%, transparent ${(rLobeA + 28).toFixed(1)}%)`,
+    `radial-gradient(circle at 59% 53%, #000 ${Math.max(0, rLobeB - 18).toFixed(1)}%, rgba(0,0,0,0.48) ${rLobeB.toFixed(1)}%, transparent ${(rLobeB + 28).toFixed(1)}%)`,
+    `radial-gradient(circle at 48% 60%, #000 ${Math.max(0, rLobeC - 16).toFixed(1)}%, rgba(0,0,0,0.42) ${rLobeC.toFixed(1)}%, transparent ${(rLobeC + 26).toFixed(1)}%)`,
+  ].join(', ');
+}
+
+// Strictly Transition-Only 3D Topographic Micro-Dot Wave Controller (0% idle CPU once settled!)
+let waveCanvasEl = null;
+let waveRafId = null;
+
+function ensureWaveCanvas() {
+  if (!waveCanvasEl) {
+    waveCanvasEl = document.createElement('canvas');
+    waveCanvasEl.id = 'hm-wave-canvas';
+    waveCanvasEl.className = 'hm-wave-canvas';
+    waveCanvasEl.setAttribute('aria-hidden', 'true');
+    waveCanvasEl.style.display = 'none';
+    document.body.appendChild(waveCanvasEl);
+  }
+  return waveCanvasEl;
+}
+
+function stopTopoDotWave() {
+  if (waveRafId !== null) {
+    cancelAnimationFrame(waveRafId);
+    waveRafId = null;
+  }
+  if (waveCanvasEl) {
+    const ctx = waveCanvasEl.getContext('2d');
+    if (ctx && waveCanvasEl.width > 0 && waveCanvasEl.height > 0) {
+      ctx.clearRect(0, 0, waveCanvasEl.width, waveCanvasEl.height);
+    }
+    waveCanvasEl.style.display = 'none';
+    waveCanvasEl.width = 0;
+    waveCanvasEl.height = 0;
+  }
+}
+
+function playTopoDotWave({
+  targetSelector = null,
+  duration = 520,
+  zIndex = 50,
+  step = 9.5,
+  reverse = false,
+  fullViewport = false,
+  scrimAccent = false,
+} = {}) {
+  stopTopoDotWave();
+  if (reducedMotionQuery?.matches) return;
+
+  const readRect = () => {
+    if (fullViewport || !targetSelector) {
+      const scrim = document.querySelector('.hm-drawer-scrim');
+      const sRect = scrim ? scrim.getBoundingClientRect() : null;
+      return {
+        left: 0,
+        top: 0,
+        width: Math.max(window.innerWidth, document.documentElement.clientWidth, sRect?.width || 0),
+        height: Math.max(window.innerHeight, document.documentElement.clientHeight, sRect?.height || 0),
+      };
+    }
+    const tEl = document.querySelector(targetSelector);
+    if (!tEl) return null;
+    const raw = tEl.getBoundingClientRect();
+    const vw = Math.max(window.innerWidth, document.documentElement.clientWidth);
+    const vh = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    const left = Math.max(0, raw.left);
+    const top = Math.max(0, raw.top);
+    const right = Math.min(vw, raw.right);
+    const bottom = Math.min(vh, raw.bottom);
+    return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  };
+
+  let rect = readRect();
+  if (!rect || rect.width < 24 || rect.height < 24) return;
+
+  const canvas = ensureWaveCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let w = Math.round(rect.width);
+  let h = Math.round(rect.height);
+  const borderRadius = (!fullViewport && targetSelector)
+    ? (getComputedStyle(document.querySelector(targetSelector)).borderRadius || '0px')
+    : '0px';
+
+  let grid = createDotGrid(w, h, step, 64);
+  const syncCanvasRect = (r) => {
+    const nw = Math.max(1, Math.round(r.width));
+    const nh = Math.max(1, Math.round(r.height));
+    canvas.style.left = `${Math.round(r.left)}px`;
+    canvas.style.top = `${Math.round(r.top)}px`;
+    if (nw !== w || nh !== h || canvas.width !== Math.round(nw * dpr) || canvas.height !== Math.round(nh * dpr)) {
+      w = nw;
+      h = nh;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      grid = createDotGrid(w, h, step, 64);
+    }
+  };
+
+  canvas.style.zIndex = String(zIndex);
+  canvas.style.borderRadius = borderRadius;
+  syncCanvasRect(rect);
+  canvas.style.display = 'block';
+
+  const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+  const phase0 = (Date.now() % 6283) / 1000;
+  let startTime = null;
+
+  const drawAt = (t) => {
+    // Smooth bell envelope: glides in cleanly, peaks mid-transition, dissolves to 0% before RAF cancels
+    const env = reverse
+      ? smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.56, 1.0, t))
+      : smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.62, 1.0, t));
+    const ease = reverse
+      ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
+      : (1 - Math.pow(1 - t, 2.35));
+    const phase = phase0 + (reverse ? -ease * 1.45 : ease * 1.75);
+    const sweepCenter = -0.18 + 1.38 * ease;
+    const isDark = document.documentElement.dataset.theme !== 'light';
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (env > 0.002) {
+      paintTopoDotField(ctx, w, h, grid, bucketPts, {
+        phase,
+        env,
+        isDark,
+        sweepCenter: scrimAccent ? null : sweepCenter,
+        scrimMode: scrimAccent,
+      });
+    }
+  };
+
+  // Paint frame 0 immediately (zero 16ms blank flash on trigger)
+  drawAt(0.08);
+
+  const frame = (now) => {
+    if (startTime === null) startTime = now;
+    const t = Math.max(0.08, Math.min(1, 0.08 + ((now - startTime) / duration) * 0.92));
+    if (t >= 1) {
+      stopTopoDotWave();
+      return;
+    }
+
+    const liveRect = readRect();
+    if (!liveRect) {
+      stopTopoDotWave();
+      return;
+    }
+    syncCanvasRect(liveRect);
+
+    drawAt(t);
+    waveRafId = requestAnimationFrame(frame);
+  };
+
+  waveRafId = requestAnimationFrame(frame);
+}
+
+// --- v3.6 Content-Only 520ms Flush Stage Veil + Organic Center Cloud-Bloom Transition ---
+// Static chrome (.hm-sidebar, .hm-topbar, .hm-subtab-bar, .hm-rail) NEVER dissolves or moves!
+// Stage veil canvas is pinned flush (inset: 0 inside #hm-stage-wrap directly below .hm-subtab-bar) -> ZERO top gap!
+let stageTransitionActive = false;
+let stageTransitionToken = 0;
+let stageTransitionRaf = null;
+let stageWaveCanvasEl = null;
+
+function ensureStageWaveCanvas(wrap) {
+  if (!stageWaveCanvasEl) {
+    stageWaveCanvasEl = document.createElement('canvas');
+    stageWaveCanvasEl.id = 'hm-stage-wave-canvas';
+    stageWaveCanvasEl.className = 'hm-stage-wave-canvas';
+    stageWaveCanvasEl.setAttribute('aria-hidden', 'true');
+    stageWaveCanvasEl.style.display = 'none';
+  }
+  if (wrap && stageWaveCanvasEl.parentElement !== wrap) {
+    wrap.appendChild(stageWaveCanvasEl);
+  }
+  return stageWaveCanvasEl;
+}
+
+function stopStageWaveCanvas() {
+  if (!stageWaveCanvasEl) return;
+  const ctx = stageWaveCanvasEl.getContext('2d');
+  if (ctx && stageWaveCanvasEl.width > 0 && stageWaveCanvasEl.height > 0) {
+    ctx.clearRect(0, 0, stageWaveCanvasEl.width, stageWaveCanvasEl.height);
+  }
+  stageWaveCanvasEl.style.display = 'none';
+  stageWaveCanvasEl.width = 0;
+  stageWaveCanvasEl.height = 0;
+}
+
+function clearStageViewportFx() {
+  const vp = document.getElementById('hm-stage-viewport');
+  if (!vp) return;
+  vp.style.opacity = '';
+  vp.style.filter = '';
+  vp.style.transform = '';
+  vp.style.maskImage = '';
+  vp.style.webkitMaskImage = '';
+  vp.style.willChange = '';
+}
+
+function cancelStageWaveTransition() {
+  stageTransitionToken += 1;
+  if (stageTransitionRaf !== null) {
+    cancelAnimationFrame(stageTransitionRaf);
+    stageTransitionRaf = null;
+  }
+  stageTransitionActive = false;
+  clearStageViewportFx();
+  stopStageWaveCanvas();
+}
+
+function readStageWrapMetrics() {
+  const wrap = document.getElementById('hm-stage-wrap');
+  if (!wrap) return null;
+  const rect = wrap.getBoundingClientRect();
+  const vh = Math.max(window.innerHeight, document.documentElement.clientHeight);
+  const topOffset = Math.max(0, Math.round(-rect.top));
+  const fullW = Math.max(0, Math.round(wrap.clientWidth));
+  const availH = Math.max(0, Math.round(wrap.clientHeight) - topOffset);
+  const visH = Math.max(Math.min(availH, vh), Math.min(wrap.clientHeight, 360));
+  return { wrap, topOffset, width: fullW, height: visH };
+}
+
+function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighlight = null } = {}) {
+  cancelStageWaveTransition();
+
+  if (reducedMotionQuery?.matches || typeof window === 'undefined') {
+    if (preSwapAsync) {
+      void Promise.resolve(preSwapAsync()).then((res) => {
+        commitState?.(res);
+        render();
+      });
+    } else {
+      commitState?.();
+      render();
+    }
+    return;
+  }
+
+  const token = ++stageTransitionToken;
+  instantHighlight?.();
+
+  // SINGLE SEAMLESS 520ms FLUSH REVEAL — NEVER blanks the screen to opacity: 0 and NEVER double-flashes!
+  const startReveal = () => {
+    if (token !== stageTransitionToken) return;
+    const m0 = readStageWrapMetrics();
+    if (!m0 || m0.width < 32 || m0.height < 32) {
+      clearStageViewportFx();
+      stageTransitionActive = false;
+      return;
+    }
+
+    const canvas = ensureStageWaveCanvas(m0.wrap);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      clearStageViewportFx();
+      stageTransitionActive = false;
+      return;
+    }
+
+    stageTransitionActive = true;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let w = 0;
+    let h = 0;
+    let grid = null;
+    const step = 8.4;
+    const syncRect = (m) => {
+      if (canvas.parentElement !== m.wrap) m.wrap.appendChild(canvas);
+      const nw = Math.max(1, Math.round(m.width));
+      const nh = Math.max(1, Math.round(m.height));
+      canvas.style.top = `${m.topOffset}px`;
+      canvas.style.left = '0px';
+      canvas.style.width = '100%';
+      canvas.style.height = `${nh}px`;
+      if (nw !== w || nh !== h || canvas.width !== Math.round(nw * dpr) || canvas.height !== Math.round(nh * dpr)) {
+        w = nw;
+        h = nh;
+        canvas.width = Math.max(1, Math.round(w * dpr));
+        canvas.height = Math.max(1, Math.round(h * dpr));
+        grid = createDotGrid(w, h, step, 52);
+      }
+    };
+
+    syncRect(m0);
+    canvas.style.display = 'block';
+
+    const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+    const phase0 = (Date.now() % 6283) / 1000;
+    const REVEAL_MS = 520;
+    let startTime = null;
+
+    const paintWave = (phase, env, sweepCenter, clearCenter) => {
+      if (!grid) return;
+      const isDark = document.documentElement.dataset.theme !== 'light';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      if (env > 0.004) {
+        paintTopoDotField(ctx, w, h, grid, bucketPts, {
+          phase,
+          env,
+          isDark,
+          sweepCenter,
+          scrimMode: false,
+          clearCenter,
+        });
+      }
+    };
+
+    const applyStageReveal = (p) => {
+      const vp = document.getElementById('hm-stage-viewport');
+      if (!vp) return;
+      const ease = 1 - Math.pow(1 - p, 2.3);
+      // Starts already softly visible (0.28 -> 1.0) with open center cloud-bloom (0.26 -> 1.0) so NEVER blank white!
+      const maskProg = 0.26 + 0.74 * ease;
+      const mask = p >= 0.90 ? 'none' : buildCloudBloomMask(maskProg);
+      vp.style.willChange = 'opacity, filter, transform';
+      vp.style.opacity = (0.28 + 0.72 * smoothstep(0.0, 0.78, p)).toFixed(3);
+      vp.style.filter = p >= 0.92 ? 'none' : `blur(${((1 - ease) * 3.8).toFixed(2)}px)`;
+      vp.style.transform = p >= 0.94 ? 'none' : `scale(${(0.992 + 0.008 * ease).toFixed(4)})`;
+      vp.style.webkitMaskImage = mask;
+      vp.style.maskImage = mask;
+    };
+
+    // Frame 0 painted immediately on the very same click tick -> zero blank flash!
+    applyStageReveal(0.02);
+    paintWave(phase0 + 0.08, 0.94, 0.14, 0.04);
+
+    const frame = (now) => {
+      if (token !== stageTransitionToken) return;
+      if (startTime === null) startTime = now;
+      const elapsed = Math.max(0, now - startTime);
+      const p = Math.min(1, elapsed / REVEAL_MS);
+      const ease = 1 - Math.pow(1 - p, 2.2);
+
+      const liveM = readStageWrapMetrics();
+      if (liveM && liveM.width >= 24 && liveM.height >= 24) {
+        syncRect(liveM);
+      }
+
+      applyStageReveal(p);
+
+      // Iridescent caustic silk wave sweeps diagonally & parts smoothly from center to 0% over 520ms!
+      const phase = phase0 + 0.08 + p * 2.25;
+      const env = (1 - smoothstep(0.32, 1.0, p)) * 0.96;
+      const sweep = 0.14 + 1.08 * ease;
+      const clearR = smoothstep(0.16, 1.0, p) * 1.42;
+      paintWave(phase, env, sweep, clearR);
+
+      if (p >= 1) {
+        clearStageViewportFx();
+        stopStageWaveCanvas();
+        stageTransitionRaf = null;
+        stageTransitionActive = false;
+        return;
+      }
+      stageTransitionRaf = requestAnimationFrame(frame);
+    };
+
+    stageTransitionRaf = requestAnimationFrame(frame);
+  };
+
+  if (preSwapAsync) {
+    // Keep current stage softly shimmering while async project switch resolves, then mount ONCE & bloom!
+    stageTransitionActive = true;
+    void Promise.resolve(preSwapAsync()).then((res) => {
+      if (token !== stageTransitionToken) return;
+      commitState?.(res);
+      render();
+      startReveal();
+    }).catch(() => {
+      if (token !== stageTransitionToken) return;
+      commitState?.({ ok: false });
+      render();
+      startReveal();
+    });
+  } else {
+    // Immediate single mount -> zero blank white delay, instant response!
+    commitState?.();
+    render();
+    startReveal();
+  }
+}
+
+// --- v3.5.1 Right-Rail Silky Prismatic Shimmer + Cloud-Bloom Toggle (~460ms, 0% idle CPU at rest) ---
+let railWaveCanvasEl = null;
+let railTransitionRaf = null;
+let railTransitionToken = 0;
+
+function stopRailWaveOverlay() {
+  if (railTransitionRaf !== null) {
+    cancelAnimationFrame(railTransitionRaf);
+    railTransitionRaf = null;
+  }
+  if (railWaveCanvasEl) {
+    const ctx = railWaveCanvasEl.getContext('2d');
+    if (ctx && railWaveCanvasEl.width > 0 && railWaveCanvasEl.height > 0) {
+      ctx.clearRect(0, 0, railWaveCanvasEl.width, railWaveCanvasEl.height);
+    }
+    railWaveCanvasEl.style.display = 'none';
+    railWaveCanvasEl.width = 0;
+    railWaveCanvasEl.height = 0;
+  }
+  const railEl = document.querySelector('.hm-rail');
+  if (railEl) {
+    railEl.style.opacity = '';
+    railEl.style.filter = '';
+    railEl.style.transform = '';
+    railEl.style.maskImage = '';
+    railEl.style.webkitMaskImage = '';
+    railEl.style.willChange = '';
+  }
+}
+
+function ensureRailWaveCanvas() {
+  if (!railWaveCanvasEl) {
+    railWaveCanvasEl = document.createElement('canvas');
+    railWaveCanvasEl.id = 'hm-rail-wave-canvas';
+    railWaveCanvasEl.className = 'hm-wave-canvas';
+    railWaveCanvasEl.setAttribute('aria-hidden', 'true');
+    railWaveCanvasEl.style.display = 'none';
+    document.body.appendChild(railWaveCanvasEl);
+  }
+  return railWaveCanvasEl;
+}
+
+function runRailBloomTransition() {
+  railTransitionToken += 1;
+  const token = railTransitionToken;
+  stopRailWaveOverlay();
+
+  const opening = railCollapsed; // true -> opening right rail, false -> closing right rail
+  if (reducedMotionQuery?.matches || typeof window === 'undefined') {
+    railCollapsed = !railCollapsed;
+    saveRailCollapsed(railCollapsed);
+    render();
+    return;
+  }
+
+  const paintRailOverlay = (rect, durationMs, isOpening) => {
+    if (!rect || rect.width < 24 || rect.height < 24) return;
+    const canvas = ensureRailWaveCanvas();
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    canvas.style.left = `${Math.round(rect.left)}px`;
+    canvas.style.top = `${Math.round(rect.top)}px`;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    canvas.style.zIndex = '46';
+    canvas.style.borderRadius = '0px';
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.display = 'block';
+
+    const grid = createDotGrid(w, h, 7.6, 36);
+    const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+    const phase0 = (Date.now() % 6283) / 1000;
+    let startT = null;
+    let committedClose = false;
+
+    const stepFrame = (now) => {
+      if (token !== railTransitionToken) return;
+      if (startT === null) startT = now;
+      const elapsed = Math.max(0, now - startT);
+      const t = Math.min(1, elapsed / durationMs);
+      const isDark = document.documentElement.dataset.theme !== 'light';
+      const phase = phase0 + t * 2.1;
+
+      if (isOpening) {
+        const ease = 1 - Math.pow(1 - t, 2.3);
+        const railEl = document.querySelector('.hm-rail');
+        if (railEl) {
+          const mask = buildCloudBloomMask(ease);
+          railEl.style.willChange = 'opacity, filter, transform';
+          railEl.style.opacity = smoothstep(0.0, 0.58, t).toFixed(3);
+          railEl.style.filter = t >= 0.92 ? 'none' : `blur(${((1 - ease) * 3.0).toFixed(2)}px)`;
+          railEl.style.transform = t >= 0.95 ? 'none' : `translate3d(${((1 - ease) * 14).toFixed(2)}px, 0, 0)`;
+          railEl.style.webkitMaskImage = mask;
+          railEl.style.maskImage = mask;
+        }
+        const env = smoothstep(0.0, 0.22, t) * (1 - smoothstep(0.42, 1.0, t)) * 0.95;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        if (env > 0.004) {
+          paintTopoDotField(ctx, w, h, grid, bucketPts, {
+            phase,
+            env,
+            isDark,
+            sweepCenter: null,
+            clearCenter: ease * 1.32,
+          });
+        }
+      } else {
+        // Closing right rail: 0..48% dissolve rail into prismatic silk mist -> commit collapse -> 48..100% mist fades cleanly
+        if (t < 0.48) {
+          const p1 = t / 0.48;
+          const ease1 = p1 * p1 * (3 - 2 * p1);
+          const railEl = document.querySelector('.hm-rail');
+          if (railEl) {
+            const mask = buildCloudBloomMask(Math.max(0.02, 1 - ease1 * 0.95));
+            railEl.style.willChange = 'opacity, filter, transform';
+            railEl.style.opacity = Math.max(0, 1 - ease1).toFixed(3);
+            railEl.style.filter = `blur(${(ease1 * 3.0).toFixed(2)}px)`;
+            railEl.style.transform = `translate3d(${(ease1 * 12).toFixed(2)}px, 0, 0)`;
+            railEl.style.webkitMaskImage = mask;
+            railEl.style.maskImage = mask;
+          }
+          const env = 0.28 + 0.70 * ease1;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+          paintTopoDotField(ctx, w, h, grid, bucketPts, {
+            phase,
+            env,
+            isDark,
+            sweepCenter: -0.1 + ease1 * 1.05,
+            clearCenter: 0,
+          });
+        } else {
+          if (!committedClose) {
+            committedClose = true;
+            railCollapsed = true;
+            saveRailCollapsed(true);
+            render();
+          }
+          const p2 = (t - 0.48) / 0.52;
+          const env = (1 - smoothstep(0.0, 1.0, p2)) * 0.88;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+          if (env > 0.004) {
+            paintTopoDotField(ctx, w, h, grid, bucketPts, {
+              phase,
+              env,
+              isDark,
+              sweepCenter: null,
+              clearCenter: p2 * 1.4,
+            });
+          }
+        }
+      }
+
+      if (t >= 1) {
+        stopRailWaveOverlay();
+        return;
+      }
+      railTransitionRaf = requestAnimationFrame(stepFrame);
+    };
+
+    railTransitionRaf = requestAnimationFrame(stepFrame);
+  };
+
+  if (opening) {
+    railCollapsed = false;
+    saveRailCollapsed(false);
+    render();
+    const railEl = document.querySelector('.hm-rail');
+    if (railEl) {
+      railEl.style.opacity = '0';
+      railEl.style.filter = 'blur(3.0px)';
+      railEl.style.webkitMaskImage = buildCloudBloomMask(0.01);
+      railEl.style.maskImage = buildCloudBloomMask(0.01);
+      paintRailOverlay(railEl.getBoundingClientRect(), 460, true);
+    }
+  } else {
+    const railEl = document.querySelector('.hm-rail');
+    if (railEl) {
+      paintRailOverlay(railEl.getBoundingClientRect(), 460, false);
+    } else {
+      railCollapsed = true;
+      saveRailCollapsed(true);
+      render();
+    }
+  }
+}
+
+// --- v3.5 Elevated Inspector Scrim Diorama (PixiJS WebGL2 3D Waves + Seasonal Snowpack + Woodland Critters + Runner) ---
+scrimDiorama = createInspectorScrimDiorama({
+  getSeason: () => resolveEffectiveSeason(),
+  getCrittersEnabled: () => scrimCrittersEnabled,
+  isReducedMotion: () => Boolean(reducedMotionQuery?.matches),
+  isInspectorOpen: () => Boolean(selectedBeeId),
+});
+
+// --- v3.5 Draggable Floating 3D Queen Bee Companion Node ---
+floatingQueen = createFloatingQueenBee({
+  isEnabled: () => floatingQueenEnabled,
+  isReducedMotion: () => Boolean(reducedMotionQuery?.matches),
+  onSetProtocol: (proto) => {
+    if (!proto) return;
+    disarmEndNow();
+    void runTool('app_set_swarm_protocol', { protocol: proto });
+  },
+  onHide: () => {
+    floatingQueenEnabled = false;
+    saveSavedBool(FLOATING_QUEEN_KEY, false, true);
+    floatingQueen.setEnabled(false);
+    render();
+  },
+});
+
+// --- v3.5.1 Full CSP-Safe PixiJS WebGL2 GPU Honeycomb Hive Graph (Flying-In Bees + Live Timeline Replay) ---
+pixiHiveGraph = createPixiHiveGraph({
+  isReducedMotion: () => Boolean(reducedMotionQuery?.matches),
+  cleanModelName,
+  neonGate,
+  fmtCompactDuration,
+  onInspectBee: (beeId) => inspectBeeById(beeId, false),
+  onShowTooltip: (x, y, title, body) => showFloatingTooltipAt(x, y, title, body),
+  onHideTooltip: () => hideFloatingTooltip(),
+  onReplayStateChange: (st) => {
+    graphReplayRatio = st.replayRatio;
+    graphReplayPlaying = st.replayPlaying;
+    graphReplaySpeed = st.replaySpeed;
+  },
+});
+
+function stopGraphReplay() {
+  graphReplayPlaying = false;
+  pixiHiveGraph?.stop();
+}
+
+function inspectBeeById(beeId, fromIssues = false) {
+  const bee = findBeeById(beeId);
+  if (!bee) return;
+  if (inspectorCloseTimer) {
+    clearTimeout(inspectorCloseTimer);
+    inspectorCloseTimer = null;
+  }
+  inspectorClosing = false;
+  hideFloatingTooltip();
+  openedInspectorFromIssues = fromIssues;
+  if (fromIssues) issuesDrawerOpen = false;
+  queenMenuOpen = false;
+  floatingQueen?.closePopover();
+
+  shimmerRowId = beeId;
+  if (shimmerRowTimer) clearTimeout(shimmerRowTimer);
+  shimmerRowTimer = setTimeout(() => {
+    shimmerRowId = null;
+    shimmerRowTimer = null;
+  }, 440);
+
+  const isFreshOpen = selectedBeeId !== beeId;
+  if (isFreshOpen) {
+    inspectorJustOpenedId = beeId;
+    lastInspectTrigger = { id: beeId };
+    selectedBeeId = beeId;
+    selectedBeeLog = null;
+    void loadBeeLog(beeId);
+  } else {
+    render();
+  }
+  inspectorJustOpenedId = null;
+  const inspector = document.getElementById('review-inspector');
+  inspector?.focus({ preventScroll: true });
+  if (isFreshOpen || !scrimDiorama.isActive()) {
+    scrimDiorama.start();
+  }
+}
+
+function closeInspector() {
+  if (!selectedBeeId || inspectorClosing) return;
+  hideFloatingTooltip();
+  const finalizeClose = () => {
+    inspectorCloseTimer = null;
+    inspectorClosing = false;
+    logRequest += 1;
+    selectedBeeId = null;
+    selectedBeeLog = null;
+    logStatus = '';
+    logPathStatus = '';
+    openedInspectorFromIssues = false;
+    scrimDiorama.stop();
+    render();
+    if (lastInspectTrigger?.id) {
+      const btn = document.querySelector(`[data-action="inspect-bee"][data-bee-id="${CSS.escape(lastInspectTrigger.id)}"]`);
+      btn?.focus({ preventScroll: true });
+    }
+  };
+
+  const scrim = document.querySelector('.hm-drawer-scrim');
+  const drawer = document.getElementById('review-inspector');
+  if (!drawer || reducedMotionQuery?.matches) {
+    finalizeClose();
+    return;
+  }
+
+  inspectorClosing = true;
+  scrim?.classList.remove('is-opening');
+  drawer.classList.remove('is-opening');
+  scrim?.classList.add('is-closing');
+  drawer.classList.add('is-closing');
+  scrimDiorama.dismiss(360);
+  inspectorCloseTimer = setTimeout(finalizeClose, 360);
+}
+
+function disarmEndNow() {
+  endNowArmed = false;
+  if (endNowArmTimer) {
+    clearTimeout(endNowArmTimer);
+    endNowArmTimer = null;
+  }
+}
+
+async function handleLogPath(action) {
+  const bee = findBeeById(selectedBeeId);
+  if (!bee?.log) return;
+  let message;
+  try {
+    if (action === 'open-log') {
+      const normalized = bee.log.replace(/\\/g, '/');
+      if (!/^(?:[a-z]:\/|\/(?!\/))/i.test(normalized)) throw new Error('Local path unavailable');
+      const encoded = normalized.split('/').map((part, i) => (i === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part))).join('/');
+      const url = `file://${encoded.startsWith('/') ? '' : '/'}${encoded}`;
+      if (!app.getHostCapabilities()?.openLinks || (await app.openLink({ url })).isError) throw new Error('Host could not open log');
+      message = 'Log opened.';
+    } else {
+      await navigator.clipboard.writeText(bee.log);
+      message = 'Path copied.';
+    }
+  } catch {
+    if (action === 'copy-log' && selectedBeeId === bee.id) {
+      const pathEl = document.querySelector('.hm-log-path');
+      const sel = window.getSelection();
+      if (pathEl && sel) {
+        const range = document.createRange();
+        range.selectNodeContents(pathEl);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { if (document.execCommand('copy')) message = 'Path copied.'; } catch { /* blocked */ }
+      }
+    }
+    message ||= action === 'open-log'
+      ? 'Local file unavailable through host. Use Copy path.'
+      : 'Clipboard unavailable. Select path to copy manually.';
+  }
+  if (selectedBeeId === bee.id) {
+    logPathStatus = message;
+    render();
+  }
+}
+
+function focusWorkerSearch() {
+  if (activeNav !== 'project' || projectSubTab !== 'overview') {
+    activeNav = 'project';
+    projectSubTab = 'overview';
+    render();
+  }
+  const input = document.getElementById(SEARCH_ID);
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+// --- Viewport-Aware Floating (i) Info Tooltip Controller ---
+let floatingTipEl = null;
+
+function ensureFloatingTooltip() {
+  if (!floatingTipEl) {
+    floatingTipEl = document.createElement('div');
+    floatingTipEl.id = 'hm-floating-tooltip';
+    floatingTipEl.className = 'hm-tooltip-pop';
+    floatingTipEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(floatingTipEl);
+  }
+  return floatingTipEl;
+}
+
+function formatTooltipBodyHtml(body) {
+  const raw = String(body || '');
+  if (!raw.includes('\n')) {
+    return `<div class="hm-tooltip-body">${esc(raw).replace(/\*\*([^*]+)\*\*/g, '<strong class="hm-tooltip-lead">$1</strong>')}</div>`;
+  }
+  const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+  return `<div class="hm-tooltip-list">${lines.map((line) => {
+    const hasBullet = /^[•\-*]\s+/.test(line);
+    const clean = line.replace(/^[•\-*]\s+/, '');
+    const formatted = esc(clean).replace(/\*\*([^*]+)\*\*/g, '<strong class="hm-tooltip-lead">$1</strong>');
+    return hasBullet
+      ? `<div class="hm-tooltip-row"><span class="hm-tooltip-bullet" aria-hidden="true"></span><span>${formatted}</span></div>`
+      : `<div class="hm-tooltip-line">${formatted}</div>`;
+  }).join('')}</div>`;
+}
+
+function showFloatingTooltip(trigger) {
+  const title = trigger.dataset.tipTitle || '';
+  const body = trigger.dataset.tipBody || '';
+  if (!title && !body) return;
+  const pop = ensureFloatingTooltip();
+  pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}${formatTooltipBodyHtml(body)}`;
+  pop.classList.remove('visible');
+  pop.style.left = '0px';
+  pop.style.top = '0px';
+
+  const tRect = trigger.getBoundingClientRect();
+  const pRect = pop.getBoundingClientRect();
+  const pad = 10;
+  const gap = 8;
+
+  let left = tRect.left + tRect.width / 2 - pRect.width / 2;
+  left = Math.max(pad, Math.min(window.innerWidth - pRect.width - pad, left));
+
+  let top = tRect.top - pRect.height - gap;
+  if (top < pad) {
+    top = tRect.bottom + gap;
+    if (top + pRect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - pRect.height - pad);
+    }
+  }
+
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.classList.add('visible');
+}
+
+function showFloatingTooltipAt(clientX, clientY, title, body) {
+  if (!title && !body) return;
+  const pop = ensureFloatingTooltip();
+  pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}${formatTooltipBodyHtml(body)}`;
+  pop.classList.remove('visible');
+  pop.style.left = '0px';
+  pop.style.top = '0px';
+
+  const pRect = pop.getBoundingClientRect();
+  const pad = 10;
+  const gap = 14;
+  let left = clientX - pRect.width / 2;
+  left = Math.max(pad, Math.min(window.innerWidth - pRect.width - pad, left));
+  let top = clientY - pRect.height - gap;
+  if (top < pad) {
+    top = clientY + gap;
+    if (top + pRect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - pRect.height - pad);
+    }
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.classList.add('visible');
+}
+
+function hideFloatingTooltip() {
+  if (floatingTipEl) floatingTipEl.classList.remove('visible');
+}
+
+let activeTipTrigger = null;
+
+document.addEventListener('mouseover', (e) => {
+  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
+  if (tip && tip !== activeTipTrigger) {
+    activeTipTrigger = tip;
+    showFloatingTooltip(tip);
+  }
+});
+
+document.addEventListener('mouseout', (e) => {
+  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
+  if (tip && (!e.relatedTarget || !tip.contains(e.relatedTarget))) {
+    const nextTip = e.relatedTarget?.closest?.('[data-tip-title], [data-tip-body]');
+    if (nextTip) {
+      activeTipTrigger = nextTip;
+      showFloatingTooltip(nextTip);
+    } else {
+      activeTipTrigger = null;
+      hideFloatingTooltip();
+    }
+  }
+});
+
+document.addEventListener('focusin', (e) => {
+  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
+  if (tip) {
+    activeTipTrigger = tip;
+    showFloatingTooltip(tip);
+  }
+});
+
+document.addEventListener('focusout', (e) => {
+  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
+  if (tip) {
+    activeTipTrigger = null;
+    hideFloatingTooltip();
+  }
+});
+
+window.addEventListener('scroll', hideFloatingTooltip, true);
+
+// --- Event Wiring ---
+document.addEventListener('input', (e) => {
+  if (e.target.id === SEARCH_ID && !e.isComposing) {
+    workerSearch = e.target.value;
+    render();
+  } else if (e.target.id === 'board-search' && !e.isComposing) {
+    boardSearch = e.target.value;
+    render();
+  } else if (e.target.id === 'members-search' && !e.isComposing) {
+    membersSearch = e.target.value;
+    render();
+  } else if (e.target.id === 'settings-benchmarks') {
+    benchmarksDraft = e.target.value;
+  } else if (e.target.id === 'cm-name') {
+    customModelName = e.target.value;
+  } else if (e.target.id === 'cm-id') {
+    customModelId = e.target.value;
+  } else if (e.target.id === 'cm-endpoint') {
+    customModelEndpoint = e.target.value;
+  } else if (e.target.id === 'hive-timeline-slider') {
+    const v = Number(e.target.value);
+    if (Number.isFinite(v)) {
+      graphReplayRatio = Math.max(0, Math.min(1, v / 100));
+      graphReplayPlaying = false;
+      pixiHiveGraph?.seek(graphReplayRatio);
+    }
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  activeTipTrigger = null;
+  hideFloatingTooltip();
+  if (action === 'filter-run') {
+    runFilter = el.value || 'all';
+    render();
+  } else if (action === 'cm-field') {
+    const field = el.dataset.field;
+    if (field === 'vendor') {
+      customModelVendor = el.value;
+      if (el.value === 'claude') { customModelCli = 'claude'; customModelPool = 'claude'; }
+      else if (el.value === 'codex') { customModelCli = 'codex'; customModelPool = 'codex'; }
+      else if (el.value === 'gemini') { customModelCli = 'gemini'; customModelPool = 'switch-only'; }
+      else if (el.value === 'local') { customModelCli = 'local'; customModelPool = 'switch-only'; }
+      else { customModelCli = 'antigravity'; customModelPool = 'switch-only'; }
+      render();
+    } else if (field === 'cli') {
+      customModelCli = el.value;
+    } else if (field === 'pool') {
+      customModelPool = el.value;
+    } else if (field === 'effort') {
+      customModelEffort = el.value;
+    }
+  } else if (action === 'change-role') {
+    const roleKey = el.dataset.roleKey;
+    const providerId = el.value;
+    settingsStatus = 'Saving role…';
+    render();
+    void runTool('app_update_workflow_settings', { roles: { [roleKey]: providerId } }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
+      render();
+    });
+  } else if (action === 'range-workflow') {
+    const field = el.dataset.field;
+    const val = Number(el.value);
+    if (!Number.isFinite(val)) return;
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { [field]: val }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update threshold.');
+      render();
+    });
+  }
+});
+
+document.addEventListener('compositionend', (e) => {
+  if (e.target.id === SEARCH_ID) {
+    workerSearch = e.target.value;
+    render();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    focusWorkerSearch();
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target?.classList?.contains('hm-hive-bee-node')) {
+    e.preventDefault();
+    const bid = e.target.dataset.beeId;
+    if (bid) inspectBeeById(bid, false);
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (openDropdownId) { openDropdownId = null; render(); return; }
+    if (lightboxProof) { lightboxProof = null; render(); return; }
+    if (selectedBeeId) { closeInspector(); return; }
+    if (issuesDrawerOpen) { issuesDrawerOpen = false; render(); return; }
+    if (queenMenuOpen) { queenMenuOpen = false; render(); return; }
+    if (activeNav === 'project' && projectSubTab === 'graph' && graphMode !== 'pipeline' && pixiHiveGraph?.isZoomedIn?.()) {
+      pixiHiveGraph.zoomOutToAllGoals();
+      return;
+    }
+  }
+});
+
+document.addEventListener('click', (e) => {
+  // Click-outside closes open popovers cleanly
+  if (openDropdownId && !e.target.closest('.hm-dd-trigger') && !e.target.closest('.hm-dd-menu')) {
+    openDropdownId = null;
+    render();
+  }
+  if (queenMenuOpen && !e.target.closest('.hm-queen-wrap')) {
+    queenMenuOpen = false;
+    render();
+  }
+
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  activeTipTrigger = null;
+  hideFloatingTooltip();
+
+  if (action === 'toggle-dropdown') {
+    const id = el.dataset.ddId;
+    openDropdownId = openDropdownId === id ? null : id;
+    queenMenuOpen = false;
+    hideFloatingTooltip();
+    render();
+    return;
+  }
+  if (action === 'select-dropdown-option') {
+    const id = el.dataset.ddId;
+    const val = el.dataset.value;
+    const cfg = dropdownRegistry.get(id);
+    openDropdownId = null;
+    if (!cfg) { render(); return; }
+    if (cfg.onSelectAction === 'filter-run') {
+      runFilter = val || 'all';
+      render();
+    } else if (cfg.onSelectAction === 'cm-field') {
+      const field = cfg.extraData?.field;
+      if (field === 'vendor') {
+        customModelVendor = val;
+        if (val === 'claude') { customModelCli = 'claude'; customModelPool = 'claude'; }
+        else if (val === 'codex') { customModelCli = 'codex'; customModelPool = 'codex'; }
+        else if (val === 'gemini') { customModelCli = 'gemini'; customModelPool = 'switch-only'; }
+        else if (val === 'local') { customModelCli = 'local'; customModelPool = 'switch-only'; }
+        else { customModelCli = 'antigravity'; customModelPool = 'switch-only'; }
+      } else if (field === 'cli') {
+        customModelCli = val;
+      } else if (field === 'pool') {
+        customModelPool = val;
+      } else if (field === 'effort') {
+        customModelEffort = val;
+      }
+      render();
+    } else if (cfg.onSelectAction === 'change-role') {
+      const roleKey = cfg.extraData?.roleKey;
+      settingsStatus = 'Saving role…';
+      render();
+      void runTool('app_update_workflow_settings', { roles: { [roleKey]: val } }).then((res) => {
+        settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
+        render();
+      });
+    } else if (cfg.onSelectAction === 'set-palette-theme') {
+      if (VALID_PALETTES.has(val)) {
+        paletteTheme = val;
+        savePaletteTheme(val);
+        applyPaletteTheme();
+      }
+      render();
+    } else if (cfg.onSelectAction === 'set-seasonal-mode') {
+      if (VALID_SEASONS.has(val)) {
+        seasonalMode = val;
+        saveSeasonalMode(val);
+        scrimDiorama.refreshPrefs();
+      }
+      render();
+    } else {
+      render();
+    }
+    return;
+  }
+  if (action === 'close-lightbox-backdrop') {
+    if (e.target === el) { lightboxProof = null; render(); }
+    return;
+  }
+  if (action === 'close-lightbox') {
+    lightboxProof = null;
+    render();
+    return;
+  }
+  if (action === 'open-proof-lightbox') {
+    const p = el.dataset.proofPath;
+    const name = el.dataset.proofName || p;
+    const cached = proofImageCache.get(p);
+    if (cached?.status === 'ok' && cached.dataUrl) {
+      lightboxProof = { path: p, name, dataUrl: cached.dataUrl };
+      render();
+      playTopoDotWave({ targetSelector: '.hm-lightbox-img-wrap', duration: 400, zIndex: 95, step: 9.0 });
+    } else if (p) {
+      void loadProofThumbnails([{ path: p, name }]).then(() => {
+        const after = proofImageCache.get(p);
+        if (after?.status === 'ok' && after.dataUrl) {
+          lightboxProof = { path: p, name, dataUrl: after.dataUrl };
+          render();
+          playTopoDotWave({ targetSelector: '.hm-lightbox-img-wrap', duration: 400, zIndex: 95, step: 9.0 });
+        }
+      });
+    }
+    return;
+  }
+  if (action === 'close-inspect-backdrop') {
+    if (e.target === el && !scrimDiorama?.isArcadeCapturingPointer?.()) closeInspector();
+    return;
+  }
+  if (action === 'close-issues-backdrop') {
+    if (e.target === el) {
+      issuesDrawerOpen = false;
+      render();
+    }
+    return;
+  }
+
+  if (action === 'toggle-scrim-critters') {
+    scrimCrittersEnabled = !scrimCrittersEnabled;
+    saveSavedBool(CRITTERS_STORAGE_KEY, scrimCrittersEnabled, true);
+    scrimDiorama.refreshPrefs();
+    render();
+    return;
+  }
+  if (action === 'toggle-floating-queen') {
+    floatingQueenEnabled = !floatingQueenEnabled;
+    saveSavedBool(FLOATING_QUEEN_KEY, floatingQueenEnabled, false);
+    floatingQueen.setEnabled(floatingQueenEnabled);
+    render();
+    return;
+  }
+  if (action === 'graph-mode') {
+    const next = el.dataset.mode === 'pipeline' ? 'pipeline' : 'hive';
+    if (next !== graphMode) {
+      if (next === 'pipeline') pixiHiveGraph?.stop();
+      graphMode = next;
+      render();
+    }
+    return;
+  }
+  if (action === 'graph-scrub-live') {
+    pixiHiveGraph?.jumpLive();
+    return;
+  }
+  if (action === 'graph-scrub-step') {
+    const step = el.dataset.step;
+    const nextRatio = step === 'start'
+      ? 0.02
+      : Math.max(0.02, Math.min(1, graphReplayRatio + Number(step || 0) / 100));
+    pixiHiveGraph?.seek(nextRatio);
+    return;
+  }
+  if (action === 'graph-replay-toggle') {
+    pixiHiveGraph?.togglePlay();
+    return;
+  }
+  if (action === 'graph-replay-speed') {
+    pixiHiveGraph?.toggleSpeed();
+    return;
+  }
+  if (action === 'graph-set-speed') {
+    const sp = Number(el.dataset.speed);
+    if (Number.isFinite(sp)) pixiHiveGraph?.setSpeed(sp);
+    return;
+  }
+  if (action === 'graph-timeline-jump') {
+    const r = Number(el.dataset.ratio);
+    if (Number.isFinite(r)) pixiHiveGraph?.seek(Math.max(0.02, Math.min(1, r)));
+    return;
+  }
+  if (action === 'graph-zoom-out') {
+    pixiHiveGraph?.zoomOutToAllGoals();
+    return;
+  }
+  if (action === 'graph-reset-camera') {
+    pixiHiveGraph?.resetCamera();
+    return;
+  }
+  if (action === 'toggle-rail') {
+    runRailBloomTransition();
+    return;
+  }
+  if (action === 'project-subtab') {
+    const next = el.dataset.subtab || 'overview';
+    if (!['overview', 'board', 'members', 'graph'].includes(next)) return;
+    if (next === projectSubTab) return;
+    openDropdownId = null;
+    queenMenuOpen = false;
+    runStageWaveTransition({
+      instantHighlight: () => {
+        document.querySelectorAll('.hm-subtab').forEach((btn) => {
+          const isAct = btn.dataset.subtab === next;
+          btn.classList.toggle('active', isAct);
+          btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
+      },
+      commitState: () => {
+        projectSubTab = next;
+      },
+    });
+    return;
+  }
+  if (action === 'filter-board') {
+    boardFilter = el.dataset.filter || 'all';
+    render();
+    return;
+  }
+  if (action === 'filter-members') {
+    membersFilter = el.dataset.filter || 'all';
+    render();
+    return;
+  }
+  if (action === 'nav') {
+    const rawTarget = el.dataset.nav || 'project';
+    const goProjectOverview = rawTarget === 'project-overview' || rawTarget === 'overview';
+    const nextNav = goProjectOverview ? 'project' : (VALID_NAVS.has(rawTarget) ? rawTarget : 'project');
+    const nextSub = goProjectOverview ? 'overview' : projectSubTab;
+    const changed = nextNav !== activeNav || (nextNav === 'project' && nextSub !== projectSubTab);
+    queenMenuOpen = false;
+    openDropdownId = null;
+    settingsStatus = '';
+    hideFloatingTooltip();
+    if (!changed) {
+      render();
+      return;
+    }
+    runStageWaveTransition({
+      instantHighlight: () => {
+        document.querySelectorAll('.hm-sidebar .hm-nav-item').forEach((btn) => {
+          const isAct = btn.dataset.nav === nextNav;
+          btn.classList.toggle('active', isAct);
+          btn.setAttribute('aria-current', isAct ? 'page' : 'false');
+        });
+        document.querySelectorAll('.hm-sidebar .hm-proj-row').forEach((btn) => {
+          const isAct = nextNav === 'project' && btn.dataset.projectId === payload?.swarm?.activeProjectId;
+          btn.classList.toggle('active', isAct);
+          btn.setAttribute('aria-current', isAct ? 'page' : 'false');
+        });
+      },
+      commitState: () => {
+        activeNav = nextNav;
+        if (goProjectOverview) projectSubTab = 'overview';
+      },
+    });
+  } else if (action === 'focus-search') {
+    focusWorkerSearch();
+  } else if (action === 'set-theme') {
+    const next = el.dataset.themeMode;
+    if (VALID_THEMES.has(next)) {
+      themeMode = next;
+      saveThemeMode(next);
+      applyEffectiveTheme();
+      render();
+    }
+  } else if (action === 'switch-project') {
+    const pid = el.dataset.projectId;
+    if (!pid) return;
+    queenMenuOpen = false;
+    openDropdownId = null;
+    hideFloatingTooltip();
+    if (pid === payload?.swarm?.activeProjectId) {
+      if (activeNav === 'project') return;
+      runStageWaveTransition({
+        instantHighlight: () => {
+          document.querySelectorAll('.hm-sidebar .hm-nav-item').forEach((btn) => {
+            btn.classList.remove('active');
+            btn.setAttribute('aria-current', 'false');
+          });
+          document.querySelectorAll('.hm-sidebar .hm-proj-row').forEach((btn) => {
+            const isAct = btn.dataset.projectId === pid;
+            btn.classList.toggle('active', isAct);
+            btn.setAttribute('aria-current', isAct ? 'page' : 'false');
+          });
+        },
+        commitState: () => {
+          activeNav = 'project';
+        },
+      });
+      return;
+    }
+    scrimDiorama.stop();
+    runStageWaveTransition({
+      instantHighlight: () => {
+        document.querySelectorAll('.hm-sidebar .hm-nav-item').forEach((btn) => {
+          btn.classList.remove('active');
+          btn.setAttribute('aria-current', 'false');
+        });
+        document.querySelectorAll('.hm-sidebar .hm-proj-row').forEach((btn) => {
+          const isAct = btn.dataset.projectId === pid;
+          btn.classList.toggle('active', isAct);
+          btn.setAttribute('aria-current', isAct ? 'page' : 'false');
+        });
+      },
+      preSwapAsync: async () => {
+        mutationVersion += 1;
+        try {
+          const res = await app.callServerTool({ name: 'app_switch_project', arguments: { projectId: pid } });
+          if (!res?.isError && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+            return { ok: true, structured: res.structuredContent };
+          }
+          return { ok: false };
+        } catch {
+          return { ok: false };
+        }
+      },
+      commitState: (res) => {
+        if (res?.ok && res.structured) {
+          payload = res.structured;
+          activeNav = 'project';
+          selectedBeeId = null;
+          issuesDrawerOpen = false;
+          benchmarksProjectId = null;
+          workerFilter = 'all';
+          runFilter = 'all';
+        }
+      },
+    });
+  } else if (action === 'toggle-queen-menu') {
+    queenMenuOpen = !queenMenuOpen;
+    queenActionStatus = '';
+    render();
+  } else if (action === 'close-queen-menu') {
+    queenMenuOpen = false;
+    render();
+  } else if (action === 'select-queen-model') {
+    const pid = el.dataset.provider;
+    if (!pid) return;
+    queenActionStatus = 'Updating Queen Bee…';
+    render();
+    void runTool('app_set_queen_model', { provider: pid }).then((res) => {
+      if (res.ok) {
+        queenMenuOpen = false;
+        queenActionStatus = '';
+      } else {
+        queenActionStatus = res.error || 'Could not update Queen Bee model.';
+      }
+      render();
+    });
+  } else if (action === 'open-issues-drawer') {
+    issuesDrawerOpen = true;
+    issuesDrawerTab = 'issues';
+    selectedBeeId = null;
+    scrimDiorama.stop();
+    queenMenuOpen = false;
+    render();
+    document.getElementById('issues-drawer')?.focus({ preventScroll: true });
+  } else if (action === 'close-issues-drawer') {
+    issuesDrawerOpen = false;
+    render();
+  } else if (action === 'issues-tab') {
+    issuesDrawerTab = el.dataset.tab === 'review' ? 'review' : 'issues';
+    render();
+  } else if (action === 'inspect-from-issues') {
+    inspectBeeById(el.dataset.beeId, true);
+  } else if (action === 'back-to-issues') {
+    selectedBeeId = null;
+    selectedBeeLog = null;
+    openedInspectorFromIssues = false;
+    scrimDiorama.stop();
+    issuesDrawerOpen = true;
+    render();
+    document.getElementById('issues-drawer')?.focus({ preventScroll: true });
+  } else if (action === 'toggle-stage') {
+    const key = el.dataset.stageKey;
+    const cur = getWorkflow(payload?.usage).stages[key];
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { stages: { [key]: !cur } }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update stage.');
+      render();
+    });
+  } else if (action === 'step-workflow') {
+    const field = el.dataset.field;
+    const delta = Number(el.dataset.delta || 0);
+    const wf = getWorkflow(payload?.usage);
+    let next;
+    if (field === 'maxSelfLoopTries' || field === 'maxEscalationTries') {
+      next = Math.min(5, Math.max(1, Math.round(wf[field] + delta)));
+    } else if (field === 'maxQueenTries') {
+      next = Math.min(3, Math.max(1, Math.round(wf.maxQueenTries + delta)));
+    } else {
+      next = Math.min(10, Math.max(7, Math.round((wf.targetQualityScore + delta) * 2) / 2));
+    }
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { [field]: next }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update threshold.');
+      render();
+    });
+  } else if (action === 'set-queen-fallback') {
+    const fb = el.dataset.fallback;
+    if (!['orchestrate_only', 'take_over'].includes(fb)) return;
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { queenFallback: fb }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update Queen Bee fallback.');
+      render();
+    });
+  } else if (action === 'toggle-second-reviewer') {
+    const wf = getWorkflow(payload?.usage);
+    const nextPol = wf.secondReviewPolicy === 'off' ? 'mandatory' : 'off';
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { secondReviewPolicy: nextPol }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update 2nd-opinion reviewer.');
+      render();
+    });
+  } else if (action === 'set-second-policy') {
+    const pol = el.dataset.policy;
+    if (!['mandatory', 'optional', 'off'].includes(pol)) return;
+    settingsStatus = 'Saving…';
+    render();
+    void runTool('app_update_workflow_settings', { secondReviewPolicy: pol }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update 2nd-opinion policy.');
+      render();
+    });
+  } else if (action === 'save-benchmarks') {
+    settingsStatus = 'Saving benchmarks…';
+    render();
+    void runTool('app_set_project_benchmarks', {
+      projectId: payload?.swarm?.activeProjectId,
+      benchmarks: benchmarksDraft,
+    }).then((res) => {
+      settingsStatus = res.ok ? 'Project benchmarks saved' : (res.error || 'Could not save benchmarks.');
+      render();
+    });
+  } else if (action === 'toggle-available-models') {
+    showAvailableModels = !showAvailableModels;
+    render();
+  } else if (action === 'toggle-catalog-model') {
+    const existingId = el.dataset.existingId;
+    const isEnabled = el.dataset.isEnabled === '1';
+    const name = el.dataset.name;
+    if (existingId) {
+      modelsActionStatus = isEnabled ? `Hiding ${name}…` : `Enabling ${name}…`;
+      render();
+      void runTool('app_set_provider_hidden', { provider: existingId, hidden: isEnabled }).then((res) => {
+        modelsActionStatus = res.ok ? (isEnabled ? `Hidden ${name}` : `Enabled ${name}`) : (res.error || 'Could not toggle model.');
+        render();
+      });
+    } else {
+      const args = {
+        name,
+        modelId: el.dataset.modelId,
+        vendor: el.dataset.vendor,
+        cliDriver: el.dataset.cli,
+        quotaPool: el.dataset.pool,
+        effort: el.dataset.effort || 'high',
+      };
+      modelsActionStatus = `Enabling ${name}…`;
+      render();
+      void runTool('app_add_provider', args).then((res) => {
+        modelsActionStatus = res.ok ? `Enabled ${name}` : (res.error || 'Could not enable model.');
+        render();
+      });
+    }
+  } else if (action === 'toggle-add-model') {
+    addModelPanelOpen = !addModelPanelOpen;
+    modelsActionStatus = '';
+    if (!addModelPanelOpen) localProbeState = null;
+    render();
+  } else if (action === 'select-custom-preset') {
+    const pid = el.dataset.preset || 'ollama';
+    const preset = LOCAL_CONNECT_PRESETS.find((p) => p.id === pid) || LOCAL_CONNECT_PRESETS[0];
+    customPreset = preset.id;
+    localProbeState = null;
+    if (preset.isLocal) {
+      customModelVendor = 'local';
+      customModelCli = 'local';
+      customModelPool = 'switch-only';
+      customModelEndpoint = preset.endpoint;
+    } else {
+      customModelVendor = 'claude';
+      customModelCli = 'claude';
+      customModelPool = 'claude';
+      customModelEndpoint = '';
+    }
+    render();
+  } else if (action === 'scan-local-models') {
+    const preset = LOCAL_CONNECT_PRESETS.find((p) => p.id === customPreset) || LOCAL_CONNECT_PRESETS[0];
+    const url = (customModelEndpoint || preset.endpoint || '').trim();
+    if (!url) return;
+    localProbeState = { scanning: true, message: `Scanning ${preset.name}…` };
+    render();
+    void runTool('app_probe_local_endpoint', { endpointUrl: url, preset: preset.id }).then((res) => {
+      if (res.ok && res.structured) {
+        localProbeState = { scanning: false, ...res.structured };
+      } else {
+        localProbeState = {
+          scanning: false,
+          reachable: false,
+          models: [],
+          message: res.error || `Could not scan ${preset.name}.`,
+        };
+      }
+      render();
+    });
+  } else if (action === 'quick-add-local-model') {
+    const name = el.dataset.name;
+    const modelId = el.dataset.modelId;
+    const endpointUrl = el.dataset.endpoint || customModelEndpoint;
+    modelsActionStatus = `Adding ${name}…`;
+    render();
+    void runTool('app_add_provider', {
+      name,
+      modelId,
+      vendor: 'local',
+      cliDriver: 'local',
+      quotaPool: 'switch-only',
+      effort: 'high',
+      endpointUrl,
+    }).then((res) => {
+      modelsActionStatus = res.ok ? `Added ${name}` : (res.error || 'Could not add local model.');
+      if (res.ok && Array.isArray(localProbeState?.models)) {
+        localProbeState = {
+          ...localProbeState,
+          models: localProbeState.models.map((m) => (m.modelId === modelId ? { ...m, alreadyAdded: true } : m)),
+        };
+      }
+      render();
+    });
+  } else if (action === 'quick-add-model') {
+    const args = {
+      name: el.dataset.name,
+      modelId: el.dataset.modelId,
+      vendor: el.dataset.vendor,
+      cliDriver: el.dataset.cli,
+      quotaPool: el.dataset.pool,
+      effort: el.dataset.effort || 'high',
+    };
+    modelsActionStatus = `Adding ${args.name}…`;
+    render();
+    void runTool('app_add_provider', args).then((res) => {
+      modelsActionStatus = res.ok ? `Added ${args.name}` : (res.error || 'Could not add model.');
+      if (res.ok && Array.isArray(discoveredModels)) {
+        discoveredModels = discoveredModels.map((m) => (m.modelId === args.modelId ? { ...m, alreadyAdded: true } : m));
+      }
+      render();
+    });
+  } else if (action === 'submit-custom-model') {
+    const cleanName = customModelName.trim();
+    const cleanId = customModelId.trim() || cleanName;
+    if (!cleanName) {
+      modelsActionStatus = 'Enter a display name for the custom model.';
+      render();
+      return;
+    }
+    modelsActionStatus = `Adding ${cleanName}…`;
+    render();
+    void runTool('app_add_provider', {
+      name: cleanName,
+      modelId: cleanId,
+      vendor: customModelVendor,
+      cliDriver: customModelCli,
+      quotaPool: customModelPool,
+      effort: customModelEffort,
+      endpointUrl: customModelEndpoint.trim() || undefined,
+    }).then((res) => {
+      if (res.ok) {
+        modelsActionStatus = `Added ${cleanName}`;
+        customModelName = '';
+        customModelId = '';
+        customModelEndpoint = '';
+        addModelPanelOpen = false;
+      } else {
+        modelsActionStatus = res.error || 'Could not add custom model.';
+      }
+      render();
+    });
+  } else if (action === 'remove-provider') {
+    const pid = el.dataset.provider;
+    modelsActionStatus = 'Removing…';
+    render();
+    void runTool('app_remove_provider', { provider: pid }).then((res) => {
+      modelsActionStatus = res.ok ? 'Model removed' : (res.error || 'Could not remove model.');
+      render();
+    });
+  } else if (action === 'discover-models') {
+    modelsActionStatus = 'Scanning local CLI configs…';
+    render();
+    void runTool('app_discover_models', {}).then((res) => {
+      if (res.ok) {
+        discoveredModels = res.structured?.discoveredModels || [];
+        modelsActionStatus = `Found ${discoveredModels.length} CLI model reference${discoveredModels.length === 1 ? '' : 's'}`;
+      } else {
+        modelsActionStatus = res.error || 'CLI model scan failed.';
+      }
+      render();
+    });
+  } else if (action === 'close-discover') {
+    discoveredModels = null;
+    render();
+  } else if (action === 'refresh') {
+    void runTool('usage_swarm_snapshot');
+  } else if (action === 'filter-workers') {
+    workerFilter = el.dataset.filter || 'all';
+    render();
+  } else if (action === 'toggle-overview-all') {
+    overviewShowAll = !overviewShowAll;
+    render();
+  } else if (action === 'protocol') {
+    const proto = el.dataset.proto;
+    const activeCount = payload?.swarm?.counts?.working || 0;
+    if (proto === 'end_now' && activeCount > 0 && !endNowArmed) {
+      endNowArmed = true;
+      if (endNowArmTimer) clearTimeout(endNowArmTimer);
+      endNowArmTimer = setTimeout(() => {
+        endNowArmed = false;
+        endNowArmTimer = null;
+        render();
+      }, 5000);
+      render();
+      return;
+    }
+    disarmEndNow();
+    void runTool('app_set_swarm_protocol', { protocol: proto });
+  } else if (action === 'priority') {
+    void runTool('app_set_priority', { provider: el.dataset.provider, priority: el.dataset.priority });
+  } else if (action === 'prompt-reset-track') {
+    const pid = el.dataset.provider;
+    const pname = el.dataset.providerName || pid;
+    const currentlyUsed = el.dataset.resetUsed === '1';
+    if (!currentlyUsed) {
+      pendingResetConfirm = { providerId: pid, providerName: pname };
+      render();
+    } else {
+      pendingResetConfirm = null;
+      void runTool('app_toggle_reset', { provider: pid, resetUsed: false });
+    }
+  } else if (action === 'confirm-reset-used') {
+    const pid = el.dataset.provider;
+    pendingResetConfirm = null;
+    void runTool('app_toggle_reset', { provider: pid, resetUsed: true });
+  } else if (action === 'cancel-reset-confirm') {
+    pendingResetConfirm = null;
+    render();
+  } else if (action === 'toggle-reset') {
+    void runTool('app_toggle_reset', { provider: el.dataset.provider });
+  } else if (action === 'clear-fails') {
+    void runTool('app_clear_fails');
+  } else if (action === 'prune-stale') {
+    void runTool('app_prune_stale');
+  } else if (action === 'iterate-bee') {
+    e.stopPropagation();
+    const bid = el.dataset.beeId;
+    void runTool('app_iterate_bee', { beeId: bid, extraRounds: 3 }).then(async (res) => {
+      if (res.ok && app.getHostCapabilities()?.message) {
+        await app.sendMessage({
+          role: 'user',
+          content: [{ type: 'text', text: `Iterate on worker "${bid}" for another autonomous polish pass.` }],
+        });
+      }
+    }).catch(console.error);
+  } else if (action === 'retry-bee') {
+    e.stopPropagation();
+    const bid = el.dataset.beeId;
+    void runTool('app_retry_bee', { beeId: bid }).then(async (res) => {
+      if (res.ok && app.getHostCapabilities()?.message) {
+        await app.sendMessage({
+          role: 'user',
+          content: [{ type: 'text', text: `Retry failed/stopped worker "${bid}".` }],
+        });
+      }
+    }).catch(console.error);
+  } else if (action === 'stop-bee') {
+    e.stopPropagation();
+    const bid = el.dataset.beeId;
+    void runTool('app_stop_bee', { beeId: bid });
+  } else if (action === 'inspect-bee') {
+    inspectBeeById(el.dataset.beeId, false);
+  } else if (action === 'close-inspect') {
+    closeInspector();
+  } else if (action === 'refresh-log') {
+    if (selectedBeeId) void loadBeeLog(selectedBeeId);
+  } else if (action === 'open-log' || action === 'copy-log') {
+    void handleLogPath(action);
+  }
+});
+
+// --- MCP App Host Handshake ---
+app.ontoolresult = (result) => {
+  if (result?.structuredContent?.usage && result?.structuredContent?.swarm) {
+    payload = result.structuredContent;
+    render();
+  }
+};
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx?.theme) hostTheme = ctx.theme;
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  applyEffectiveTheme();
+};
+
+await app.connect();
+const hostCtx = app.getHostContext();
+if (hostCtx?.theme) hostTheme = hostCtx.theme;
+if (hostCtx?.styles?.variables) applyHostStyleVariables(hostCtx.styles.variables);
+applyEffectiveTheme();
+
+if (!payload) {
+  await pollSnapshot();
+}
+
+setInterval(pollSnapshot, 3000);

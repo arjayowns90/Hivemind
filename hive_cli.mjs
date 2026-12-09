@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+import {
+  buildSwarmSnapshot,
+  clearFailedBees,
+  readSwarmState,
+  recordCarbonReview,
+  recordNeonReview,
+  registerWorkspaceProject,
+  removeBee,
+  setSwarmHeader,
+  setSwarmProtocol,
+  updateSolLoopState,
+  upsertBee,
+} from './lib/swarm_core.mjs';
+
+const args = process.argv.slice(2);
+const cmd = (args[0] || 'status').toLowerCase();
+
+function parseFlags(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i];
+    if (tok.startsWith('--')) {
+      const eq = tok.indexOf('=');
+      if (eq > 0) {
+        out[tok.slice(2, eq)] = tok.slice(eq + 1);
+      } else {
+        const key = tok.slice(2);
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          out[key] = next;
+          i++;
+        } else {
+          out[key] = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+try {
+  const flags = parseFlags(args.slice(1));
+
+  // Automatically register the calling Antigravity workspace whenever hive_cli runs in a real project
+  const autoTrackCmds = new Set([
+    'set-protocol', 'set-header', 'upsert', 'sol-loop',
+    'carbon-review', 'neon-review', 'remove', 'clear-fails',
+  ]);
+  if (autoTrackCmds.has(cmd) || flags.cwd) {
+    try {
+      registerWorkspaceProject(flags.cwd || process.cwd(), { activate: true });
+    } catch { /* non-fatal */ }
+  }
+
+  if (cmd === 'protocol') {
+    const st = readSwarmState();
+    console.log(st.protocol);
+    process.exit(0);
+  }
+
+  if (cmd === 'set-protocol') {
+    const proto = String(args[1] || flags.protocol || '').toLowerCase();
+    const res = setSwarmProtocol(proto);
+    console.log(JSON.stringify({
+      protocol: res.protocol,
+      killedPids: res.killedPids,
+      stoppedIds: res.stoppedIds,
+    }));
+    process.exit(0);
+  }
+
+  if (cmd === 'set-header') {
+    const st = setSwarmHeader({
+      title: flags.title,
+      subtitle: flags.subtitle,
+      badge: flags.badge,
+    });
+    console.log(JSON.stringify(st.header));
+    process.exit(0);
+  }
+
+  if (cmd === 'upsert') {
+    const id = flags.id || args[1];
+    const pidVal = flags.pid !== undefined ? Number(flags.pid) : undefined;
+    const scoreVal = flags.score !== undefined ? Number(flags.score) : undefined;
+    const solScoreVal = flags['sol-score'] !== undefined ? Number(flags['sol-score']) : undefined;
+    const carbonScoreVal = flags['carbon-score'] !== undefined ? Number(flags['carbon-score']) : undefined;
+    const neonScoreVal = flags['neon-score'] !== undefined ? Number(flags['neon-score']) : undefined;
+    const solAttemptsVal = flags['sol-attempts'] !== undefined ? Number(flags['sol-attempts']) : undefined;
+    const maxSolAttemptsVal = flags['max-sol-attempts'] !== undefined ? Number(flags['max-sol-attempts']) : undefined;
+    const escAttemptsVal = flags['escalation-attempts'] !== undefined ? Number(flags['escalation-attempts']) : undefined;
+    const maxEscAttemptsVal = flags['max-escalation-attempts'] !== undefined ? Number(flags['max-escalation-attempts']) : undefined;
+    const proofImagesVal = typeof flags['proof-images'] === 'string'
+      ? flags['proof-images'].split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    upsertBee({
+      id,
+      title: flags.title,
+      model: flags.model,
+      provider: flags.provider,
+      role: flags.role,
+      status: flags.status,
+      pid: Number.isNaN(pidVal) ? undefined : pidVal,
+      log: flags.log,
+      summary: flags.summary,
+      score: Number.isNaN(scoreVal) ? undefined : scoreVal,
+      solScore: Number.isNaN(solScoreVal) ? undefined : solScoreVal,
+      carbonScore: Number.isNaN(carbonScoreVal) ? undefined : carbonScoreVal,
+      neonScore: Number.isNaN(neonScoreVal) ? undefined : neonScoreVal,
+      solAttempts: Number.isNaN(solAttemptsVal) ? undefined : solAttemptsVal,
+      maxSolAttempts: Number.isNaN(maxSolAttemptsVal) ? undefined : maxSolAttemptsVal,
+      escalationAttempts: Number.isNaN(escAttemptsVal) ? undefined : escAttemptsVal,
+      maxEscalationAttempts: Number.isNaN(maxEscAttemptsVal) ? undefined : maxEscAttemptsVal,
+      escalatedToAstra: flags['escalated-astra'] !== undefined ? String(flags['escalated-astra']) !== 'false' : undefined,
+      needsNeonReview: flags['needs-neon-review'] !== undefined ? String(flags['needs-neon-review']) !== 'false' : undefined,
+      proofImages: proofImagesVal,
+    });
+    console.log(`Upserted bee "${id}" (status=${flags.status || 'working'})`);
+    process.exit(0);
+  }
+
+  if (cmd === 'sol-loop') {
+    const patch = {};
+    if (flags.round !== undefined) patch.round = Number(flags.round);
+    if (flags.max !== undefined) patch.maxRounds = Number(flags.max);
+    if (flags.status !== undefined) patch.status = String(flags.status);
+    if (flags['active-runner'] !== undefined) patch.activeRunner = String(flags['active-runner']);
+    if (flags['sol-score'] !== undefined) patch.solScore = Number(flags['sol-score']);
+    if (flags['carbon-score'] !== undefined) patch.carbonScore = Number(flags['carbon-score']);
+    if (flags['neon-score'] !== undefined) patch.neonScore = Number(flags['neon-score']);
+    if (flags['neon-signoff'] !== undefined) patch.neonSignoff = String(flags['neon-signoff']);
+    if (flags['escalated-astra'] !== undefined) patch.escalatedToAstra = String(flags['escalated-astra']) !== 'false';
+    if (flags.summary !== undefined) patch.summary = String(flags.summary);
+    const st = updateSolLoopState(patch);
+    console.log(JSON.stringify(st.solLoop));
+    process.exit(0);
+  }
+
+  if (cmd === 'carbon-review') {
+    const id = flags.id || args[1];
+    const score = flags.score ?? args[2];
+    const res = recordCarbonReview({ id, score, summary: flags.summary });
+    console.log(`Carbon 2nd-opinion recorded for "${id}": ${res.bee.carbonScore}/10 (still awaiting independent Neon >=9/10 sign-off)`);
+    process.exit(0);
+  }
+
+  if (cmd === 'neon-review') {
+    const id = flags.id || args[1];
+    const score = flags.score ?? args[2];
+    const res = recordNeonReview({ id, score, verdict: flags.verdict, summary: flags.summary });
+    console.log(`Neon review for "${id}": ${res.bee.neonScore}/10 => ${res.approved ? 'APPROVED' : 'REWORK REQUIRED'}`);
+    process.exit(0);
+  }
+
+  if (cmd === 'remove') {
+    const id = flags.id || args[1];
+    if (!id) throw new Error('remove requires --id <id> or <id>');
+    const res = removeBee(id);
+    console.log(`Removed ${res.removed} bee(s) matching "${id}"`);
+    process.exit(0);
+  }
+
+  if (cmd === 'clear-fails') {
+    const res = clearFailedBees();
+    console.log(`Cleared ${res.cleared} failed bee(s) into FINISHED`);
+    process.exit(0);
+  }
+
+  if (cmd === 'json') {
+    console.log(JSON.stringify(buildSwarmSnapshot(), null, 2));
+    process.exit(0);
+  }
+
+  if (cmd === 'status') {
+    const snap = buildSwarmSnapshot();
+    const awaiting = snap.counts.awaitingNeonReview || 0;
+    console.log(`HiveMind [${snap.protocol.toUpperCase()}] | ${snap.header.title} (${snap.counts.finished}/${snap.counts.total} done, ${snap.counts.working} working, ${snap.counts.failed} failed, ${snap.counts.queued} queued, ${awaiting} awaiting Neon >=9/10)`);
+    console.log(`  Queen: ${snap.queen.active ? `ACTIVE ${snap.queen.bee.id} (${snap.queen.bee.elapsedSec}s)` : `Standby — ${snap.queen.lastSummary}`}`);
+    if (snap.solLoop) {
+      const sl = snap.solLoop;
+      console.log(`  Sol-Loop: ${sl.status} | Try ${sl.round || 0}/${sl.maxRounds || 5} (${sl.activeRunner || 'gpt-6.2-sol'}) | Sol=${sl.solScore ?? '-'} Carbon=${sl.carbonScore ?? '-'} Neon=${sl.neonScore ?? '-'} (${sl.neonSignoff || 'pending'})${sl.escalatedToAstra ? ' [ESCALATED->ASTRA]' : ''}`);
+    }
+    for (const b of snap.working) {
+      console.log(`  [WORKING] ${b.id} (${b.model}, pid=${b.pid ?? '-'}, ${b.elapsedSec}s${b.solAttempts ? `, try ${b.solAttempts}/${b.maxSolAttempts || 5}` : ''}) :: ${b.latestActivity}`);
+    }
+    for (const b of snap.finished.filter((x) => x.needsNeonReview)) {
+      console.log(`  [NEON REVIEW NEEDED] ${b.id} (${b.model}, Sol=${b.solScore ?? '-'}, Carbon=${b.carbonScore ?? '-'}${b.escalatedToAstra ? ', ESCALATED->ASTRA' : ''}) :: ${b.summary}`);
+    }
+    for (const b of snap.failedQueued) {
+      console.log(`  [${b.status.toUpperCase()}] ${b.id} (${b.model}) :: ${b.summary || b.latestActivity}`);
+    }
+    process.exit(0);
+  }
+
+  console.error([
+    'Usage: node hive_cli.mjs <command> [flags]',
+    '  protocol',
+    '  set-protocol <full_send|wind_down|end_now>',
+    '  set-header --title "..." --subtitle "..." --badge "..."',
+    '  upsert --id <id> [--title ...] [--model ...] [--provider ...] [--role worker|queen] [--status working|queued|done|failed|stopped] [--pid <n>] [--log <path>] [--summary "..."] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--sol-attempts <n>] [--escalated-astra true|false] [--needs-neon-review true|false]',
+    '  sol-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--neon-signoff pending|approved|rejected] [--escalated-astra true|false] [--summary "..."]',
+    '  carbon-review --id <id> --score <0-10> [--summary "..."]',
+    '  neon-review --id <id> --score <0-10> [--verdict approve|rework] [--summary "..."]',
+    '  remove <id>',
+    '  clear-fails',
+    '  status',
+    '  json',
+  ].join('\n'));
+  process.exit(1);
+} catch (err) {
+  console.error(`Error: ${err.message}`);
+  process.exit(1);
+}

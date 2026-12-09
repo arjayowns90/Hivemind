@@ -1,8 +1,11 @@
-{
+﻿{
   "mcpServers": {
     "hivemind": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server/server.mjs"]
+      "args": [
+        "${PLUGIN_ROOT}/server.mjs",
+        "--data_dir=${PLUGIN_DATA}"
+      ]
     }
   }
 }

@@ -1,50 +1,47 @@
----
+﻿---
 name: hivemind
-description: Check live multi-provider AI usage budgets, BURN/NORMAL/SAVE priority switches, active project hive.md/planned.md waves, and Swarm routing before dispatching workers or opening the Hivemind panel.
+description: >-
+  Control and monitor the HiveMind permanent Antigravity plugin: live Claude/Codex AI Usage
+  bars, BURN/NORMAL/SAVE provider routing (`usage_budget.mjs`), Live Hive Bee Board
+  (`hive_cli.mjs`), Claude stream-json rate-limit tapping (`claude_stream_tap.mjs`), and
+  FULL TILT / WIND DOWN / END NOW protocols.
 ---
 
-# Hivemind
+# HiveMind Control Plugin
 
-Hivemind manages live AI usage quotas, pace-line routing, Queen Bee reviews, project plans (`hive.md` / `planned.md`), and protocol switches (`FULL TILT` / `NORMAL` / `WIND DOWN` / `END NOW`).
+All HiveMind runtime files live in `~/.gemini/config/plugins/hivemind/`.
 
-Config directory: `~/.gemini/config/hivemind/` (overrideable with `HIVEMIND_CONFIG_DIR`). On first run, Hivemind reads legacy state from `~/.gemini/config/ai-usage-budget/` without modifying legacy files.
+## State Files
+- `~/.gemini/config/usage_state.json` — 5 provider rows (`codex`, `claude`, `fable`, `gemini`, `gclaude`), `BURN`/`NORMAL`/`SAVE` priorities, free-reset toggles, and weekly anchor.
+- `~/.gemini/config/claude_rate_limits.json` — live Claude Code Weekly & 5h limits captured from `--verbose --output-format stream-json` `rate_limit_event` lines by `claude_stream_tap.mjs`.
+- `~/.gemini/config/cli_swarm_state.json` — atomic Live Hive Bee Board state (`protocol`, header, pinned Queen Bee telemetry, working/failed/queued/finished bees, PIDs, and log paths).
 
-## Providers
+## CLI Reference
 
-| ID | Provider | Runner | Live Source |
-| --- | --- | --- | --- |
-| `gclaude` | Google Claude | Antigravity built-in subagent | Hidden headless Antigravity reader (`hivemind_browser_usage.json`) |
-| `codex` | ChatGPT Pro | `codex` CLI (GPT-6.2 Astra / Sol) | `~/.codex/sessions/**/rollout-*.jsonl` + `codex_rate_limits.json` |
-| `claude` | Claude Weekly | `claude` CLI (Opus / Sonnet) | `claude_rate_limits.json` via CLI stream-tap / statusline |
-| `fable` | Claude Fable | `claude` CLI (Fable 5.2) | `fable_rate_limits.json` + shared 5h window |
-| `gemini` | Google Gemini | Antigravity Swarm (`gemini-4-neon`) | Hidden headless Antigravity reader (`hivemind_browser_usage.json`) |
+```bash
+# 1. Check live protocol before EVERY worker / build / step / wakeup
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" protocol
 
-## MCP Tools
+# 2. Route best non-SAVE provider under 98% for worker | head | review
+node "~/.gemini/config/plugins/hivemind/usage_budget.mjs" route worker
+node "~/.gemini/config/plugins/hivemind/usage_budget.mjs" route review
 
-- `hivemind_panel` — Open the Hivemind UI panel (`aux_pane` and `global` entrypoints). Always call this when the user asks to open Hivemind.
-- `hivemind_status` — Read live quotas, pace, routing order, detected platform binaries, active project (`trustedCommands`), High Council / Quick Decision seats, pipeline settings, and pending worker `iterationNote`s.
-- `hivemind_reset_used` — Mark a free weekly reset used (`claude` or `codex`) so stale pre-reset readings are ignored.
+# 3. Update mission header, Sol-Loop (5x -> Astra) escalation, Carbon 2nd-opinion & Neon >=9/10 sign-off
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" set-header --title "Round 85" --subtitle "Sol 5x->Astra + Carbon + Neon >=9/10 Gate" --badge "Active"
+node "~/.gemini/config/plugins/hivemind/run_bee.mjs" --provider codex --model gpt-6.2-sol --max-sol-tries 5 --target-score 9 --id bee-1 --title "Feature Slice" --prompt-file prompt.txt --log bee-1.jsonl
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" carbon-review --id bee-1 --score 9 --summary "Carbon 4 (High) independent 2nd-opinion pass"
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" neon-review --id bee-1 --score 9.5 --verdict approve --summary "Neon 4 (XHigh) independent diff + visual sign-off"
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" sol-loop --round 2 --max 5 --status awaiting_neon --sol-score 9 --carbon-score 9 --summary "Awaiting Neon >=9/10 gate"
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" clear-fails
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" status
+node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" json
 
-## Routing & Caps
+# 4. Tap Claude Code stream-json output so live Claude 5h/weekly bars stay updated
+claude -p --verbose --output-format stream-json "..." | node "~/.gemini/config/plugins/hivemind/claude_stream_tap.mjs" --tee "C:/path/to/worker.jsonl"
+```
 
-- Pace baseline: `0.5952%/h` (`14.29%/day` across a 168-hour week).
-- Tiers (`server/core.mjs`): `0` = `BURN` + under-pace `NORMAL` → `1` = over-pace `NORMAL` → `2` = `SAVE` (locked off for autonomous work) → `3` = exhausted.
-- Dynamic caps from `roles_config.json`:
-  - `swarmRoles.claudeQueenReservePct` (default `85%`): reserves top 15% of Claude's 5h window for Queen Bee.
-  - `swarmRoles.hardQuotaCapPct` (default `98%`): hard weekly & 5h cap.
-
-## CLI Helpers
-
-Run from `~/.gemini/config/plugins/hivemind/server/`:
-- `node hive_cli.mjs protocol` — Print active protocol (`full_tilt` | `normal` | `wind_down` | `end_now`).
-- `node hive_cli.mjs upsert --id <id> --name "<name>" --provider claude --model "Opus 5.5" --status working --log <path>` — Update a worker on the live board.
-- `node hive_cli.mjs attempt --id <id> --stage fastBuilder|autoEscalation|secondOpinion|queenSignOff --stage-status passed --verdict-status approved --verdict-score 9.2 --verdict-summary "..."` — Record real pipeline stages, Queen verdicts, and 2nd-opinion audits in the Inspector trail.
-- `node hive_cli.mjs headless-sync` — Trigger a hidden background sync of Google quotas.
-- `node usage_budget.mjs pick worker` — Pick the highest-priority eligible installed provider for a worker.
-- `node usage_budget.mjs route head` — Print the ordered routing list for a role (`head`, `worker`, `code`, `review`, `verify`).
-
-## Project Files & Command Trust
-
-- Per-project metadata lives in `<projectPath>/hive.md`.
-- Existing `planned.md` files are auto-detected and read-only from Hivemind's perspective (never overwritten).
-- Custom build/test commands in a newly opened repo's `hive.md` remain untrusted (`trustedCommands: false`) until explicitly approved by the user.
+## MCP Tools (`hivemind_hivemind`)
+- **`usage_panel`**: Opens/updates the **HiveMind** side-pane & global MCP App dashboard.
+- **`usage_status`**: Returns live Codex/Claude bars, linear pace (`0.5952 %/h`), priorities, routing recommendations, and active Hive protocol.
+- **`usage_reset_used`**: Marks/unmarks a provider's free-reset toggle when explicitly requested by the user.
+- App-only tools (`visibility: ["app"]`): `usage_swarm_snapshot` (polled every 3s), `app_set_priority`, `app_toggle_reset`, `app_set_swarm_protocol`, `app_clear_fails`, `app_read_bee_log`.
