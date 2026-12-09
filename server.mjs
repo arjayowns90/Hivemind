@@ -78,6 +78,11 @@ const PANE_META = {
   },
 };
 
+const PANE_ALIAS_META = {
+  ui: { resourceUri: APP_URI },
+  'ui/resourceUri': APP_URI,
+};
+
 const APP_ONLY_META = {
   ui: { resourceUri: APP_URI, visibility: ['app'] },
   'ui/resourceUri': APP_URI,
@@ -218,7 +223,7 @@ server.registerTool(
     inputSchema: {
       workspaceDir: z.string().optional(),
     },
-    _meta: PANE_META,
+    _meta: PANE_ALIAS_META,
   },
   handleOpenPanel,
 );
