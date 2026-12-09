@@ -40,7 +40,7 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x060816,
-    bgAlpha: 0.93,
+    bgAlpha: 0.82,
     starCount: 110,
     nebulaTints: [0x0ea5e9, 0xec4899, 0x8b5cf6],
   });
@@ -63,7 +63,8 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
     text: 'STAGE 1 · 1x',
     style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, fontWeight: '700', fill: '#7dd3fc' },
   });
-  hudLeftTxt.position.set(20, 14);
+  hudLeftTxt.anchor.set(1, 0);
+  hudLeftTxt.position.set(600, 14);
   const hudPromptTxt = new Text({
     text: 'Click or Press SPACE to Launch',
     style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, fontWeight: '700', fill: '#fde68a' },
@@ -113,13 +114,13 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
   };
 
   function paddleY() {
-    return H - 72;
+    return H - 36;
   }
 
   function spawnStage(lvl) {
     brk.bricks.length = 0;
     const padX = 24;
-    const topY = 58;
+    const topY = 76;
     const usableW = Math.max(240, W - padX * 2);
     const cols = clamp(Math.floor(usableW / 64), 7, 15);
     const rows = clamp(5 + (lvl % 3), 5, 7);
@@ -453,6 +454,7 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
 
     const hudStr = `STAGE ${brk.level} · ${brk.combo}x${brk.fireTimer > 0 ? ' · FIRE' : ''}${brk.laserTimer > 0 ? ' · LASER' : ''}`;
     if (hudLeftTxt.text !== hudStr) hudLeftTxt.text = hudStr;
+    hudLeftTxt.position.set(W - 76, 13);
 
     dynGfx.clear();
 

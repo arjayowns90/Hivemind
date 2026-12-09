@@ -36,7 +36,7 @@ export function createPinballGame({ parent, textures, onHudDirty }) {
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x050814,
-    bgAlpha: 0.93,
+    bgAlpha: 0.82,
     starCount: 130,
     nebulaTints: [0x2563eb, 0x9333ea, 0xf5b942],
   });
@@ -140,11 +140,11 @@ export function createPinballGame({ parent, textures, onHudDirty }) {
   };
 
   function buildLayout(w, h) {
-    // Tall, generous Space Cadet playfield spanning ~90% of scrim height (NO cramped miniature box!)
-    const th = clamp(h - 76, 460, 780);
+    // Tall, generous Space Cadet playfield clearing top-left HUD pill cleanly while freeing bottom edge!
+    const th = clamp(h - 86, 460, 770);
     const tw = clamp(Math.min(w - 44, th * 0.66), 320, 488);
     const tx = Math.round((w - tw) * 0.5);
-    const ty = Math.round(Math.max(12, (h - 54 - th) * 0.5));
+    const ty = Math.round(Math.max(68, (h - 20 - th) * 0.5 + 22));
     const laneW = Math.round(clamp(tw * 0.088, 32, 42));
     const playLeft = tx + 10;
     const playRight = tx + tw - laneW;

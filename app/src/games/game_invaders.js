@@ -62,7 +62,7 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x050714,
-    bgAlpha: 0.94,
+    bgAlpha: 0.82,
     starCount: 135,
     nebulaTints: [0x3b82f6, 0xec4899, 0x10b981],
   });
@@ -90,7 +90,8 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
     text: 'WAVE 1 · TWIN LASER',
     style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, fontWeight: '700', fill: '#7dd3fc' },
   });
-  hudTxt.position.set(20, 14);
+  hudTxt.anchor.set(1, 0);
+  hudTxt.position.set(600, 13);
   textLayer.addChild(hudTxt);
 
   let W = 0;
@@ -121,7 +122,7 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
   };
 
   function shipY() {
-    return H - 78;
+    return H - 40;
   }
 
   function buildShields() {
@@ -158,9 +159,9 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
         inv.enemies.push({
           kind,
           homeX: startX + c * spacingX,
-          homeY: 74 + r * 42,
+          homeY: 94 + r * 42,
           x: startX + c * spacingX,
-          y: 74 + r * 42 - 90,
+          y: 94 + r * 42 - 90,
           hp: isBoss ? 3 : 1,
           pts: isBoss ? 250 : (kind === 'b' ? 100 : 60),
           state: 'enter', // 'enter' | 'form' | 'dive'
@@ -396,6 +397,7 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
   function render() {
     const hudStr = `WAVE ${inv.wave}${inv.twinTimer > 0 ? ' · TWIN LASERS' : ''}`;
     if (hudTxt.text !== hudStr) hudTxt.text = hudStr;
+    hudTxt.position.set(W - 76, 13);
 
     dynGfx.clear();
 
