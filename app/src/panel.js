@@ -454,6 +454,8 @@ let discoveredModels = null; // null | array from app_discover_models
 let pendingResetConfirm = null; // { providerId, providerName } | null
 let openDropdownId = null; // Bespoke floating popover dropdown ID
 let openDropdownAnchorKey = ''; // Disambiguates multiple triggers for the same popover (e.g. Pipeline Step 3 vs High Council card)
+let iterationDraft = { provider: '', note: '' };
+let iterationFeedback = null;
 let dropdownRegistry = new Map(); // id -> { options, onSelectAction, extraData, multi, menuTitle, menuFooter }
 let queuedCouncilIds = null; // Coalesces rapid multi-select checkbox clicks while a save is in flight
 
@@ -719,7 +721,7 @@ function renderQueenBeeSvg(size = 22, active = false) {
 
 // --- Render State Preservation (zero focus/scroll jitter on 3s polling) ---
 function captureRenderState(root) {
-  const selector = '[data-action], .hm-settings-grip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, select, input[type="range"], summary, [tabindex]';
+  const selector = '[data-action], .hm-settings-grip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, #iteration-note, select, input[type="range"], summary, [tabindex]';
   const controls = [...root.querySelectorAll(selector)];
   const controlKey = (el) => JSON.stringify([
     el.tagName,
@@ -731,7 +733,7 @@ function captureRenderState(root) {
   ]);
   const active = document.activeElement;
   const snapshot = controls.includes(active) ? controlKey(active) : null;
-  const textIds = new Set([SEARCH_ID, 'board-search', 'members-search', 'settings-benchmarks', 'cm-name', 'cm-id', 'cm-endpoint']);
+  const textIds = new Set([SEARCH_ID, 'board-search', 'members-search', 'settings-benchmarks', 'cm-name', 'cm-id', 'cm-endpoint', 'iteration-note']);
   const isTextInput = active && textIds.has(active.id);
   const belongsToSelection = (el) => !el.closest('#review-inspector') || el.closest('#review-inspector').dataset.worker === selectedBeeId;
   return {
@@ -870,6 +872,7 @@ function renderActiveDropdownPortal() {
   if (!openDropdownId) return '';
   const cfg = dropdownRegistry.get(openDropdownId);
   if (!cfg) return '';
+  if (cfg.iteration) return renderIterationPicker(cfg.iteration);
   if (cfg.provider) {
     const p = cfg.provider;
     return `
@@ -957,11 +960,12 @@ function renderActiveDropdownPortal() {
 
 function findDropdownTrigger() {
   if (!openDropdownId) return;
+  const triggerSelector = `:is([data-action="toggle-dropdown"], [data-action="iterate-bee"])[data-dd-id="${CSS.escape(openDropdownId)}"]`;
   const anchoredSelector = openDropdownAnchorKey
-    ? `[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"][data-dd-anchor="${CSS.escape(openDropdownAnchorKey)}"]`
+    ? `${triggerSelector}[data-dd-anchor="${CSS.escape(openDropdownAnchorKey)}"]`
     : '';
   return (anchoredSelector ? document.querySelector(anchoredSelector) : null)
-    || document.querySelector(`[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"]`);
+    || document.querySelector(triggerSelector);
 }
 
 function positionFloatingDropdown() {
@@ -3515,7 +3519,7 @@ function renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf) 
                   <button class="hm-btn" data-action="inspect-from-issues" data-bee-id="${esc(bee.id)}">Inspect</button>
                   ${bee.status === 'working' ? `<button class="hm-btn danger" data-action="stop-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
                   ${['failed', 'stopped'].includes(bee.status) ? `<button class="hm-btn primary" data-action="retry-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Retry</button>` : ''}
-                  ${bee.status === 'done' ? `<button class="hm-btn primary" data-action="iterate-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Iterate</button>` : ''}
+                  ${bee.status === 'done' ? renderIterationTrigger(bee, wf, true) : ''}
                 </div>
               </article>`;
           }).join('') : `
@@ -3524,6 +3528,73 @@ function renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf) 
             </div>`}
         </div>
       </section>`;
+}
+
+function renderIterationTrigger(bee, wf, fromIssues = false) {
+  const id = `iterate-${bee.id}`;
+  const open = openDropdownId === id;
+  if (open) {
+    const providers = (payload?.usage?.providers || []).filter((p) => !p.hidden);
+    const eligible = providers.filter((p) => p.installed !== false && p.priority !== 'SAVE');
+    const workerModel = bee.model && cleanModelName(bee.model, bee.provider).toLowerCase();
+    const matchesWorkerModel = (p) => workerModel && [p.name, p.modelId, p.modelLabel]
+      .some((name) => name?.toLowerCase() === workerModel);
+    const selected = eligible.find((p) => p.id === iterationDraft.provider)
+      || eligible.find((p) => p.id === bee.provider && (!workerModel || matchesWorkerModel(p)))
+      || eligible.find(matchesWorkerModel)
+      || eligible.find((p) => p.id === wf.roles.worker)
+      || eligible[0];
+    dropdownRegistry.set(id, { iteration: { beeId: bee.id, providers, selected, fromIssues } });
+  }
+  return `
+    <button type="button" class="hm-btn primary" data-action="iterate-bee" data-dd-id="${esc(id)}" data-bee-id="${esc(bee.id)}"
+            aria-haspopup="dialog" aria-expanded="${open}" ${open ? 'aria-controls="hm-floating-dropdown"' : ''}
+            ${busy ? 'disabled' : ''}>Iterate <span aria-hidden="true">▾</span></button>`;
+}
+
+function renderIterationPicker({ beeId, providers, selected }) {
+  return `
+    <form id="hm-floating-dropdown" class="hm-dd-menu is-multi-menu hm-iteration-picker" role="dialog" aria-labelledby="iteration-title">
+      <div class="hm-dd-multi-head">
+        <div class="hm-dd-multi-head-left">
+          <span class="hm-dd-multi-title" id="iteration-title">Iterate Worker</span>
+          <span class="hm-mini-chip amber hm-iteration-id" title="${esc(beeId)}">${esc(beeId)}</span>
+        </div>
+      </div>
+      <div class="hm-dd-multi-list" data-scroll="iteration-models" role="radiogroup" aria-label="Iteration model">
+        ${providers.map((p, index) => {
+          const locked = p.priority === 'SAVE';
+          const unavailable = p.installed === false;
+          const checked = p.id === selected?.id;
+          return `
+            <label class="hm-dd-option is-multi hm-iteration-option ${checked ? 'selected' : ''} ${locked ? 'is-save-locked' : ''}">
+              <span class="hm-dd-opt-left">
+                <input type="radio" id="iteration-model-${index}" name="iteration-model" data-action="iteration-model" value="${esc(p.id)}"
+                       ${checked ? 'checked' : ''} ${locked || unavailable ? 'disabled' : ''}>
+                <span class="hm-dot" style="width:7px;height:7px;background:${modelDotColor(p.name, p.vendor || p.id)}"></span>
+                <span class="hm-dd-opt-copy">
+                  <span class="hm-dd-opt-name">${esc(p.name)}</span>
+                  <span class="hm-dd-opt-sub">${esc(locked ? 'Save-locked · unlock in Models & quota' : p.modelLabel)}</span>
+                </span>
+              </span>
+              <span class="hm-dd-opt-right">
+                ${locked ? `<span class="hm-lock-tag">${ICONS.lock}Save</span>` : `<span class="hm-mini-chip ${unavailable ? '' : p.priority === 'BURN' ? 'amber' : 'teal'}">${unavailable ? 'Unavailable' : priorityDisplayLabel(p.priority)}</span>`}
+              </span>
+            </label>`;
+        }).join('')}
+        ${selected ? '' : '<div class="hm-dd-multi-foot">No eligible models. Check Models &amp; quota.</div>'}
+      </div>
+      <div class="hm-dd-multi-foot hm-iteration-footer">
+        <label for="iteration-note">Focus note <span>· optional</span></label>
+        <input type="text" id="iteration-note" value="${esc(iterationDraft.note)}"
+               placeholder="Optional note (e.g. polish hover states or fix edge case)…">
+        <div class="hm-iteration-actions">
+          <button type="button" class="hm-btn" data-action="close-dropdown">Cancel</button>
+          <button type="submit" class="hm-btn primary hm-iteration-run" aria-label="Run Iteration${selected ? ` with ${esc(selected.name)}` : ''}"
+                  ${selected && !busy ? '' : 'disabled'}>${selected ? `Iterate with ${esc(selected.name)}` : 'Run Iteration'}</button>
+        </div>
+      </div>
+    </form>`;
 }
 
 // --- Slide-Over Worker & Review Inspector Drawer ---
@@ -3555,6 +3626,21 @@ function renderInspectorDrawer(bee, wf) {
     : (escReports.length > 0 ? escReports.length : (bee.escalatedToAstra ? 1 : 0));
   const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
   const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
+  const firstTry = bee.status === 'done' && !(bee.solAttempts > 1);
+  const skippedOnFirstTry = firstTry && !(bee.solAttempts > 0);
+  const initialIteratorStates = {
+    done: `1/${builderMax} · First try`,
+    working: `Try 1/${builderMax} · Running`,
+    failed: `1/${builderMax} · Failed`,
+    stopped: `1/${builderMax} · Stopped`,
+    queued: `Queued · 0/${builderMax}`,
+  };
+  const iteratorState = bee.solAttempts > 0
+    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : ' tries'}`
+    : initialIteratorStates[bee.status];
+  const escalatorState = bee.escalatedToAstra
+    ? `Auto-Escalator tries ${escCount}/${escMax}`
+    : skippedOnFirstTry ? 'Skipped · First try' : (solScore >= wf.targetQualityScore ? 'Skipped · Passed' : 'Standby');
 
   // Stage 03 status follows the Review Council policy.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
@@ -3577,8 +3663,8 @@ function renderInspectorDrawer(bee, wf) {
   const councilIds = wf.roles?.councilReviewers || [wf.roles?.secondReviewer || 'gemini_carbon'];
   const councilStageLabel = councilIds.length > 1 ? `Review Council (${councilIds.length})` : 'Review Council';
   const stages = [
-    ['01', 'Iterator', bee.solAttempts > 0 ? `Iterator tries ${bee.solAttempts}/${builderMax}` : 'No iterator tries', scoreLabel(solScore), 'neutral'],
-    ['02', 'Auto-Escalator', bee.escalatedToAstra ? `Auto-Escalator tries ${escCount}/${escMax}` : (solScore >= wf.targetQualityScore ? 'Skipped · Passed' : 'Standby'), scoreLabel(astraScore), bee.escalatedToAstra ? 'escalated' : 'neutral'],
+    ['01', 'Iterator', iteratorState, scoreLabel(solScore), firstTry ? 'approved' : 'neutral'],
+    ['02', 'Auto-Escalator', escalatorState, scoreLabel(astraScore), bee.escalatedToAstra ? 'escalated' : (skippedOnFirstTry ? 'approved' : 'neutral')],
     ['03', councilStageLabel, secondStageState, scoreLabel(bee.carbonScore), secondStageCls],
     ['04', 'Queen Bee Sign-Off', verdict, scoreLabel(bee.neonScore), gate],
   ];
@@ -3603,7 +3689,7 @@ function renderInspectorDrawer(bee, wf) {
             <div class="hm-actions-group">
               ${bee.status === 'working' ? `<button class="hm-btn danger" data-action="stop-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
               ${['failed', 'stopped'].includes(bee.status) ? `<button class="hm-btn primary" data-action="retry-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''}>Retry</button>` : ''}
-              ${bee.status === 'done' ? `<button class="hm-btn primary" data-action="iterate-bee" data-bee-id="${esc(bee.id)}" ${busy ? 'disabled' : ''} title="Ask the Queen Bee to run another autonomous polish pass">Iterate</button>` : ''}
+              ${bee.status === 'done' ? renderIterationTrigger(bee, wf) : ''}
               <button class="hm-icon-btn" data-action="close-inspect" aria-label="Close inspector" title="Close (Esc)">${ICONS.close}</button>
             </div>
           </div>
@@ -3624,6 +3710,11 @@ function renderInspectorDrawer(bee, wf) {
             <span>·</span>
             <span class="mono">${esc(bee.status)} · ${esc(fmtElapsed(bee.elapsedSec))} · PID ${esc(bee.pid ?? '—')}</span>
           </div>
+          ${iterationFeedback?.beeId === bee.id ? `
+            <div class="hm-iteration-status ${iterationFeedback.tone}" role="${iterationFeedback.tone === 'error' ? 'alert' : 'status'}">
+              ${iterationFeedback.tone === 'success' ? ICONS.check : ''}
+              <span>${esc(iterationFeedback.message)}</span>
+            </div>` : ''}
         </header>
 
         <div class="hm-drawer-body" data-scroll="inspector">
@@ -3683,7 +3774,11 @@ function renderInspectorDrawer(bee, wf) {
           <article class="hm-note-card">
             <div class="hm-note-head">
               <h4>Attempt trail</h4>
-              <span class="mono" style="font-size:11px;color:var(--muted)">Iterator tries ${bee.solAttempts || 0}/${builderMax}${bee.escalatedToAstra ? ` · Auto-Escalator tries ${escCount}/${escMax}` : ''}</span>
+              ${bee.solAttempts > 0 || bee.escalatedToAstra ? `
+                <span class="mono" style="font-size:11px;color:var(--muted)">${[
+                  bee.solAttempts > 0 ? `Iterator tries ${bee.solAttempts}/${builderMax}` : '',
+                  bee.escalatedToAstra ? `Auto-Escalator tries ${escCount}/${escMax}` : '',
+                ].filter(Boolean).join(' · ')}</span>` : ''}
             </div>
             ${reports.filter((r) => r.attempt !== null).map((r, i) => {
               const passLabel = r.escalated
@@ -3774,16 +3869,15 @@ function render() {
     subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
     mainStageBodyHtml = renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries);
   }
-  if (openDropdownId && !dropdownRegistry.has(openDropdownId)) {
-    openDropdownId = null;
-    openDropdownAnchorKey = '';
-  }
-
   let drawerHtml = '';
   if (selectedBee) {
     drawerHtml = renderInspectorDrawer(selectedBee, wf);
   } else if (issuesDrawerOpen) {
     drawerHtml = renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf);
+  }
+  if (openDropdownId && !dropdownRegistry.has(openDropdownId)) {
+    openDropdownId = null;
+    openDropdownAnchorKey = '';
   }
 
   const lightboxHtml = lightboxProof ? `
@@ -3948,6 +4042,36 @@ async function runTool(name, args = {}) {
   } finally {
     busy = false;
     render();
+  }
+}
+
+async function submitIteration({ beeId, selected, fromIssues }, note) {
+  if (busy || !selected) return;
+  openDropdownId = null;
+  openDropdownAnchorKey = '';
+  iterationFeedback = { beeId, message: `Queuing iteration with ${selected.name}…`, tone: 'pending' };
+  if (fromIssues) inspectBeeById(beeId, true);
+  const result = await runTool('app_iterate_bee', {
+    beeId, extraRounds: 3, provider: selected.id, model: selected.name, note,
+  });
+  iterationFeedback = result.ok
+    ? { beeId, message: `Queued iteration with ${selected.name} · ready for Coordinator`, tone: 'success' }
+    : { beeId, message: `Could not queue iteration. ${result.error}`, tone: 'error' };
+  render();
+  if (result.ok && app.getHostCapabilities()?.message) {
+    const feedback = iterationFeedback;
+    const focus = note ? `\nFocus note: ${JSON.stringify(note)}` : '';
+    try {
+      await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: `Run the queued iteration for worker "${beeId}" with ${selected.name} (${selected.id}).${focus}` }],
+      });
+    } catch {
+      if (iterationFeedback === feedback) {
+        iterationFeedback = { ...feedback, message: `${feedback.message}. The host chat message could not be sent.` };
+        render();
+      }
+    }
   }
 }
 
@@ -5362,6 +5486,8 @@ document.addEventListener('input', (e) => {
     render();
   } else if (e.target.id === 'settings-benchmarks') {
     benchmarksDraft = e.target.value;
+  } else if (e.target.id === 'iteration-note') {
+    iterationDraft.note = e.target.value;
   } else if (e.target.id === 'cm-name') {
     customModelName = e.target.value;
   } else if (e.target.id === 'cm-id') {
@@ -5381,6 +5507,11 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
+  if (el.dataset.action === 'iteration-model') {
+    iterationDraft.provider = el.value;
+    render();
+    return;
+  }
   const action = el.dataset.action;
   activeTipTrigger = null;
   hideFloatingTooltip();
@@ -5532,7 +5663,8 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (openDropdownId) {
-      if (dropdownRegistry.get(openDropdownId)?.provider) findDropdownTrigger()?.focus({ preventScroll: true });
+      const dropdown = dropdownRegistry.get(openDropdownId);
+      if (dropdown?.provider || dropdown?.iteration) findDropdownTrigger()?.focus({ preventScroll: true });
       openDropdownId = null;
       openDropdownAnchorKey = '';
       render();
@@ -5549,9 +5681,16 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+document.addEventListener('submit', (e) => {
+  if (!e.target.matches('.hm-iteration-picker')) return;
+  e.preventDefault();
+  const picker = dropdownRegistry.get(openDropdownId)?.iteration;
+  if (picker) void submitIteration(picker, iterationDraft.note.trim());
+});
+
 document.addEventListener('click', (e) => {
   // Click-outside closes open popovers cleanly
-  if (openDropdownId && !e.target.closest('[data-action="toggle-dropdown"]') && !e.target.closest('.hm-dd-trigger') && !e.target.closest('.hm-dd-menu')) {
+  if (openDropdownId && !e.target.closest('[data-action="toggle-dropdown"], [data-action="iterate-bee"], .hm-dd-trigger, .hm-dd-menu')) {
     openDropdownId = null;
     openDropdownAnchorKey = '';
     render();
@@ -5580,7 +5719,7 @@ document.addEventListener('click', (e) => {
     void saveSettingsSectionOrder(DEFAULT_SETTINGS_SECTION_ORDER, DEFAULT_SETTINGS_SECTION_ORDER[0]);
     return;
   }
-  if (action === 'toggle-dropdown') {
+  if (action === 'toggle-dropdown' || action === 'iterate-bee') {
     const id = el.dataset.ddId;
     const anchorKey = el.dataset.ddAnchor || '';
     const isActions = Boolean(dropdownRegistry.get(id)?.provider);
@@ -5590,16 +5729,21 @@ document.addEventListener('click', (e) => {
     } else {
       openDropdownId = id;
       openDropdownAnchorKey = anchorKey;
+      if (action === 'iterate-bee') iterationDraft = { provider: '', note: '' };
     }
     queenMenuOpen = false;
     hideFloatingTooltip();
     render();
     if (isActions && openDropdownId === id) {
       document.querySelector('.hm-model-actions-menu button')?.focus({ preventScroll: true });
+    } else if (openDropdownId === id && action === 'iterate-bee') {
+      document.querySelector('.hm-iteration-picker input:checked, .hm-iteration-picker button[data-action="close-dropdown"]')
+        ?.focus({ preventScroll: true });
     }
     return;
   }
   if (action === 'close-dropdown') {
+    if (dropdownRegistry.get(openDropdownId)?.iteration) findDropdownTrigger()?.focus({ preventScroll: true });
     openDropdownId = null;
     openDropdownAnchorKey = '';
     render();
@@ -6459,17 +6603,6 @@ document.addEventListener('click', (e) => {
     void runTool('app_clear_fails');
   } else if (action === 'prune-stale') {
     void runTool('app_prune_stale');
-  } else if (action === 'iterate-bee') {
-    e.stopPropagation();
-    const bid = el.dataset.beeId;
-    void runTool('app_iterate_bee', { beeId: bid, extraRounds: 3 }).then(async (res) => {
-      if (res.ok && app.getHostCapabilities()?.message) {
-        await app.sendMessage({
-          role: 'user',
-          content: [{ type: 'text', text: `Iterate on worker "${bid}" for another autonomous polish pass.` }],
-        });
-      }
-    }).catch(console.error);
   } else if (action === 'retry-bee') {
     e.stopPropagation();
     const bid = el.dataset.beeId;

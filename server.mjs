@@ -120,6 +120,12 @@ function summarizeCombined(payload) {
   if (activeDiskProj) {
     lines.push(`Project: ${activeDiskProj.name} (${activeDiskProj.path}) | plan=${activeDiskProj.planFile} | trustedCommands=${Boolean(activeDiskProj.trustedCommands)}`);
   }
+  for (const bee of swarm.global?.failedQueued || swarm.failedQueued) {
+    if (bee.status !== 'queued' || !bee.iterateRequested) continue;
+    const model = bee.iterationModel ? ` · ${bee.iterationModel} (${bee.iterationProvider})` : '';
+    const note = bee.iterationNote ? ` · Focus note: ${JSON.stringify(bee.iterationNote)}` : '';
+    lines.push(`Queued iteration for ${bee.id}${model}${note}`);
+  }
   const councilIds = Array.isArray(usage.workflow?.roles?.councilReviewers) ? usage.workflow.roles.councilReviewers : [];
   if (councilIds.length > 0) {
     const councilNames = councilIds.map((id) => usage.providers.find((p) => p.id === id)?.name || id);
@@ -508,12 +514,15 @@ server.registerTool(
     inputSchema: {
       beeId: z.string(),
       extraRounds: z.number().optional(),
+      provider: z.string().trim().min(1).optional(),
+      model: z.string().trim().min(1).optional(),
+      note: z.string().optional(),
     },
     _meta: APP_ONLY_META,
   },
-  async ({ beeId, extraRounds }) => {
+  async ({ beeId, extraRounds, provider, model, note }) => {
     try {
-      const res = requestBeeIterate(beeId, extraRounds || 3);
+      const res = requestBeeIterate(beeId, extraRounds || 3, { provider, model, note });
       const payload = buildCombinedPayload({ iteratedBee: res.bee.id });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
