@@ -6573,8 +6573,8 @@ code {
 
 .hm-scrim-hud {
   position: fixed;
+  top: 14px;
   left: 14px;
-  bottom: 14px;
   z-index: 62;
   display: none;
   align-items: center;
@@ -6589,6 +6589,13 @@ code {
   font-size: 11.5px;
   font-weight: 560;
   pointer-events: auto;
+  transform: translate3d(0, var(--hud-dock-y, 0px), 0);
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.hm-scrim-hud.is-top-dock {
+  transform: translate3d(0, 0, 0);
 }
 
 [data-theme="light"] .hm-scrim-hud {
@@ -6638,6 +6645,7 @@ code {
   position: absolute;
   left: 0;
   bottom: calc(100% + 10px);
+  top: auto;
   z-index: 65;
   width: 268px;
   padding: 6px;
@@ -6650,6 +6658,11 @@ code {
   flex-direction: column;
   gap: 3px;
   pointer-events: auto;
+}
+
+.hm-scrim-hud.is-top-dock .hm-scrim-dd-menu {
+  top: calc(100% + 10px);
+  bottom: auto;
 }
 
 .hm-scrim-dd-menu.open {

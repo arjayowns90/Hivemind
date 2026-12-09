@@ -104,7 +104,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   }
 
   function rebuildSky() {
-    const floorY = H - 64;
+    const floorY = H - 40;
     // Sleek 80% translucent twilight sunset sky (matches Neon Brick Breaker's subtle transparency!)
     skySprite.position.set(0, 0);
     skySprite.width = W;
@@ -196,8 +196,8 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   function step(dt) {
     flp.wingT += dt;
     flp.beeX = clamp(W * 0.28, 108, 220);
-    const floorY = H - 64;
-    const ceilY = 18;
+    const floorY = H - 40;
+    const ceilY = 66;
 
     for (const c of flp.clouds) {
       c.x -= c.spd * dt;
@@ -324,7 +324,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
       rebuildSky();
     }
 
-    const floorY = H - 64;
+    const floorY = H - 40;
 
     // Zero-rebuild GPU scrolling UV offsets for twilight skyline & golden chevron floor strip
     skylineTiling.tilePosition.x = -(flp.scrollX * 0.22);
@@ -387,10 +387,10 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     beeSprite.rotation = clamp(flp.vy / 480, -0.52, 0.78);
     beeSprite.scale.set(0.76);
 
-    // Big arcade score counter at top-center
+    // Big arcade score counter clearing the top-left HUD pill at any scrim width
     const scoreStr = String(flp.score);
     if (scoreBigTxt.text !== scoreStr) scoreBigTxt.text = scoreStr;
-    scoreBigTxt.position.set(W * 0.5, 48);
+    scoreBigTxt.position.set(W < 760 ? (W - 48) : Math.max(W * 0.5, 430), 40);
     scoreBigTxt.visible = flp.started;
 
     if (!flp.started) {

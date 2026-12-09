@@ -3395,20 +3395,41 @@ async function loadBeeLog(beeId) {
   render();
 }
 
-// --- Gemini Nano Banana 3 Silky Prismatic Micro-Dot Caustic Wave + Organic Cloud-Bloom Engine (0% idle CPU at rest) ---
-const DOT_WAVE_BANDS = 3; // 0 = pearl-cyan shoulder, 1 = champagne-gold / pearl ridge, 2 = pale-lavender shoulder
+// --- HiveMind v3.7.2 — Frosted-Pearl Halftone Micro-Dot Silk S-Ribbon Transition Engine (0% idle CPU at rest) ---
+// 1:1 Nano Banana 3 frosted-pearl aesthetic:
+//   - Quiet frosted pearl veil (#F3F2F6 light / #12151D dark, ~0.92 alpha) flush beneath subtabs (0px gap!)
+//   - Ultra-fine circular halftone micro-dot grid (5.5px pitch, 0.7–1.55px circles — ZERO chunky squares!)
+//   - Broad organically undulating diagonal S-curve silk light ribbon (~42° diagonal, varied gently per click)
+//   - Micro-dots stay invisible outside the moving crest and catch pure luminous pearl-white / champagne specular
+//     bloom ONLY along the sweeping S-curve (whisper-subtle 5–7% opalescent edge — ZERO loud rainbow fog!)
+const DOT_WAVE_BANDS = 3; // 0 = cool-pearl leading edge, 1 = pure luminous pearl core, 2 = warm champagne trailing edge
 const DOT_WAVE_LEVELS = 8;
 const DOT_WAVE_BUCKETS = DOT_WAVE_BANDS * DOT_WAVE_LEVELS;
 const TWO_PI = Math.PI * 2;
+let pearlWaveVariantIdx = 0;
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
-function createDotGrid(w, h, targetStep = 8.4, pad = 52) {
-  // Silky dense micro-dot halftone weave (capped cleanly for effortless 60fps across all viewports)
-  const adaptiveStep = Math.max(targetStep, Math.sqrt(((w + pad * 2) * (h + pad * 2)) / 5600));
+function nextPearlWaveSeed() {
+  pearlWaveVariantIdx = (pearlWaveVariantIdx + 1) % 6;
+  // Gently vary angle (~34°..52°), diagonal direction, and S-curve phase per click so every switch feels fresh!
+  const presets = [
+    { angle: 0.74,  sPhase: 0.35, sAmp: 0.135, dir: 1  }, // ~42° classic TL->BR
+    { angle: 0.62,  sPhase: 1.85, sAmp: 0.145, dir: 1  }, // ~36° sweeping silk
+    { angle: 0.84,  sPhase: 3.10, sAmp: 0.125, dir: -1 }, // ~48° reverse glide
+    { angle: 0.70,  sPhase: 4.55, sAmp: 0.150, dir: 1  }, // ~40° graceful S
+    { angle: 0.56,  sPhase: 2.40, sAmp: 0.130, dir: -1 }, // ~32° wide ribbon
+    { angle: 0.80,  sPhase: 0.95, sAmp: 0.140, dir: 1  }, // ~46° deep diagonal
+  ];
+  return presets[pearlWaveVariantIdx];
+}
+
+function createDotGrid(w, h, targetStep = 5.5, pad = 28) {
+  // Razor-fine circular halftone micro-dot pitch (5.5px target, adaptively bounded for effortless 60fps on 4K)
+  const adaptiveStep = Math.max(targetStep, Math.sqrt(((w + pad * 2) * (h + pad * 2)) / 24000));
   const step = Number(adaptiveStep.toFixed(2));
   const cols = Math.ceil((w + pad * 2) / step) + 1;
   const rows = Math.ceil((h + pad * 2) / step) + 1;
@@ -3417,7 +3438,6 @@ function createDotGrid(w, h, targetStep = 8.4, pad = 52) {
   const baseY = new Float32Array(count);
   const normX = new Float32Array(count);
   const normY = new Float32Array(count);
-  const diagU = new Float32Array(count);
   const invW = 1 / Math.max(1, w);
   const invH = 1 / Math.max(1, h);
 
@@ -3425,161 +3445,205 @@ function createDotGrid(w, h, targetStep = 8.4, pad = 52) {
   for (let r = 0; r < rows; r++) {
     const gy = -pad + r * step;
     const ny = gy * invH;
+    // Slight subtle half-pitch hex/stagger offset every odd row gives silky organic halftone texture
+    const rowShift = (r & 1) ? step * 0.5 : 0;
     for (let c = 0; c < cols; c++) {
-      const gx = -pad + c * step;
-      const nx = gx * invW;
+      const gx = -pad + c * step + rowShift;
       baseX[idx] = gx;
       baseY[idx] = gy;
-      normX[idx] = nx;
+      normX[idx] = gx * invW;
       normY[idx] = ny;
-      diagU[idx] = nx * 0.64 + ny * 0.36;
       idx++;
     }
   }
-  return { count, baseX, baseY, normX, normY, diagU };
+  return { count, baseX, baseY, normX, normY, step };
 }
 
-function topoBucketColor(b, env, isDark, strength = 1.0) {
-  const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1); // 0 = recessed slate/pearl trough, 1 = crisp honey-amber / ivory crest
-  let r, g, bl;
+function pearlDotBucketColor(b, env, isDark) {
+  const band = Math.floor(b / DOT_WAVE_LEVELS); // 0 = cool-pearl leading, 1 = pearl specular core, 2 = warm-champagne trailing
+  const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1);
 
   if (isDark) {
-    // Sleek architectural Dark Mode: cool graphite-pearl valleys -> warm honey-amber ridges -> crisp ivory crests (ZERO pastel rainbow fog!)
-    if (k < 0.56) {
-      const u = k / 0.56;
-      r = Math.round(118 + (186 - 118) * u);
-      g = Math.round(126 + (192 - 126) * u);
-      bl = Math.round(142 + (202 - 142) * u);
+    // Velvety obsidian-pearl Dark Mode: luminous pearl-white core + whisper-subtle cool/champagne shoulder
+    let r, g, bl;
+    if (band === 0) {
+      r = Math.round(168 + (226 - 168) * k);
+      g = Math.round(178 + (234 - 178) * k);
+      bl = Math.round(204 + (250 - 204) * k);
+    } else if (band === 2) {
+      r = Math.round(202 + (248 - 202) * k);
+      g = Math.round(190 + (236 - 190) * k);
+      bl = Math.round(172 + (214 - 172) * k);
     } else {
-      const u = (k - 0.56) / 0.44;
-      r = Math.round(186 + (245 - 186) * u);
-      g = Math.round(192 + (195 - 192) * u);
-      bl = Math.round(202 + (94 - 202) * u);
+      r = Math.round(212 + (255 - 212) * k);
+      g = Math.round(216 + (254 - 216) * k);
+      bl = Math.round(228 + (252 - 228) * k);
     }
-    const alpha = Math.min(0.86, (0.14 + Math.pow(k, 1.25) * 0.70) * env * strength);
+    const alpha = Math.min(0.76, (0.06 + Math.pow(k, 1.35) * 0.68) * env);
     return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
   }
 
-  // Sleek architectural Light Mode: crisp slate-charcoal valleys -> rich burnished honey-amber crests (ZERO pastel rainbow wash!)
-  if (k < 0.58) {
-    const u = k / 0.58;
-    r = Math.round(71 + (120 - 71) * u);
-    g = Math.round(85 + (113 - 85) * u);
-    bl = Math.round(105 + (92 - 105) * u);
-  } else {
-    const u = (k - 0.58) / 0.42;
-    r = Math.round(120 + (214 - 120) * u);
-    g = Math.round(113 + (145 - 113) * u);
-    bl = Math.round(92 + (28 - 92) * u);
+  // Frosted-Pearl Light Mode (#F3F2F6 veil):
+  //   Outer flanking dots show crisp pearl-silver halftone shading with a 5–7% opalescent pearl tint,
+  //   while the inner ribbon ridge catches pure luminous pearl-white specular highlights!
+  if (band === 1 && k > 0.74) {
+    const a = Math.min(0.96, (0.60 + (k - 0.74) * 1.4) * env);
+    return `rgba(255,255,255,${a.toFixed(3)})`;
   }
-  const alpha = Math.min(0.82, (0.16 + Math.pow(k, 1.18) * 0.64) * env * strength);
+  let r, g, bl;
+  if (band === 0) {
+    // Whisper-subtle cool opalescent silver-pearl (5% cool mist — ZERO loud cyan/blue!)
+    r = Math.round(168 + (214 - 168) * k);
+    g = Math.round(172 + (218 - 172) * k);
+    bl = Math.round(188 + (232 - 188) * k);
+  } else if (band === 2) {
+    // Whisper-subtle warm champagne-pearl (6% warm opalescent mist — ZERO loud pink/orange!)
+    r = Math.round(192 + (232 - 192) * k);
+    g = Math.round(180 + (222 - 180) * k);
+    bl = Math.round(176 + (214 - 176) * k);
+  } else {
+    // Pure silver-pearl halftone dot body
+    r = Math.round(172 + (222 - 172) * k);
+    g = Math.round(172 + (222 - 172) * k);
+    bl = Math.round(182 + (230 - 182) * k);
+  }
+  const alpha = Math.min(0.68, (0.12 + Math.pow(k, 1.15) * 0.54) * env);
   return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
 }
 
-function paintTopoDotField(ctx, w, h, grid, bucketPts, { phase, env, isDark, sweepCenter = null, scrimMode = false, clearCenter = 0 }) {
-  // ZERO rainbow/pastel gradient fog wash — pure transparent backdrop so incoming content breathes cleanly
-  // right through our crisp architectural 3D topographic micro-dot wave grid!
+function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
+  phase,
+  veilAlpha,
+  ribbonEnv,
+  ribbonPos,
+  isDark,
+  seed,
+}) {
+  // 1. Frosted Pearl Veil Base (soft museum-glass surface — zero harsh white flash, zero loud rainbow fog!)
+  if (veilAlpha > 0.004) {
+    ctx.fillStyle = isDark
+      ? `rgba(18, 21, 29, ${Math.min(0.94, veilAlpha).toFixed(3)})`
+      : `rgba(243, 242, 246, ${Math.min(0.94, veilAlpha).toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle soft studio edge sheen so the frosted veil feels luminous and dimensional
+    const edgeGrad = ctx.createRadialGradient(
+      w * 0.5, h * 0.48, Math.min(w, h) * 0.15,
+      w * 0.5, h * 0.48, Math.max(w, h) * 0.78,
+    );
+    if (isDark) {
+      edgeGrad.addColorStop(0, `rgba(34, 39, 54, ${(0.12 * veilAlpha).toFixed(3)})`);
+      edgeGrad.addColorStop(1, `rgba(10, 12, 18, ${(0.22 * veilAlpha).toFixed(3)})`);
+    } else {
+      edgeGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.18 * veilAlpha).toFixed(3)})`);
+      edgeGrad.addColorStop(1, `rgba(232, 231, 238, ${(0.24 * veilAlpha).toFixed(3)})`);
+    }
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  if (ribbonEnv <= 0.004) return;
+
+  const angle = seed?.angle ?? 0.74;
+  const sPhase = seed?.sPhase ?? 0.35;
+  const sAmp = seed?.sAmp ?? 0.135;
+  const dir = seed?.dir ?? 1;
+  const ux = Math.cos(angle) * dir;
+  const uy = Math.sin(angle);
+  const tx = -uy;
+  const ty = ux;
+
+  // 2. Bandless, Infinitely Feathered Gaussian Silk S-Ribbon Glow (ZERO stepped concentric stroke stripes!)
+  ctx.save();
+  const diagSpan = Math.hypot(w, h) * 0.72;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const puffCount = 18;
+  const puffR = Math.max(120, Math.min(w, h) * 0.28);
+  for (let i = 0; i <= puffCount; i++) {
+    const across = -0.86 + (i / puffCount) * 1.72;
+    const curve = sAmp * Math.sin(across * 3.7 + sPhase + phase * 1.15)
+                + (sAmp * 0.38) * Math.cos(across * 6.2 - phase * 0.85);
+    const along = ribbonPos + curve;
+    const sx = cx + (along * ux + across * tx) * diagSpan;
+    const sy = cy + (along * uy + across * ty) * diagSpan;
+    if (sx < -puffR || sx > w + puffR || sy < -puffR || sy > h + puffR) continue;
+    const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, puffR);
+    if (isDark) {
+      rg.addColorStop(0.00, `rgba(244, 246, 254, ${(0.072 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(0.38, `rgba(220, 226, 246, ${(0.036 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(0.74, `rgba(202, 208, 228, ${(0.012 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(1.00, 'rgba(202, 208, 228, 0)');
+    } else {
+      rg.addColorStop(0.00, `rgba(255, 255, 255, ${(0.44 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(0.36, `rgba(255, 255, 255, ${(0.22 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(0.72, `rgba(255, 253, 250, ${(0.07 * ribbonEnv).toFixed(3)})`);
+      rg.addColorStop(1.00, 'rgba(255, 255, 255, 0)');
+    }
+    ctx.fillStyle = rg;
+    ctx.fillRect(sx - puffR, sy - puffR, puffR * 2, puffR * 2);
+  }
+  ctx.restore();
+
+  // 3. Ultra-Fine Circular Halftone Micro-Dots — INVISIBLE outside the moving crest, catching luminous pearl bloom ONLY along the S-ribbon!
   for (let b = 0; b < DOT_WAVE_BUCKETS; b++) bucketPts[b].length = 0;
 
-  const aspect = Math.max(0.6, Math.min(2.1, w / Math.max(1, h)));
-  const fx = 3.0 * aspect;
-  const fy = 3.2;
-  const p1 = phase * 1.12;
-  const p2 = phase * 0.86;
-  const p3 = phase * 1.38;
-
-  const { count, baseX, baseY, normX, normY, diagU } = grid;
-  const hasSweep = sweepCenter !== null;
-  const hasClear = clearCenter > 0.01;
+  const { count, baseX, baseY, normX, normY } = grid;
+  const invDiag = 1 / Math.max(1, diagSpan);
 
   for (let i = 0; i < count; i++) {
-    const nx = normX[i];
-    const ny = normY[i];
+    const dx = baseX[i] - cx;
+    const dy = baseY[i] - cy;
+    const along = (dx * ux + dy * uy) * invDiag;
+    // Fast band-reject before evaluating trig — keeps JS < 1.5ms even with 5.5px halftone density!
+    if (Math.abs(along - ribbonPos) > 0.44) continue;
 
-    // Part silk wave mist organically outward from center during cloud-bloom reveal!
-    let radialMask = 1;
-    if (hasClear) {
-      const dxC = (nx - 0.5) * 1.06;
-      const dyC = (ny - 0.48) * 1.08;
-      const ang = Math.atan2(dyC, dxC);
-      const lobeWobble = 0.085 * Math.sin(ang * 3.0 + 0.6) + 0.055 * Math.cos(ang * 5.0 - 0.4);
-      const rNorm = Math.hypot(dxC, dyC) * 1.48 + lobeWobble;
-      radialMask = smoothstep(clearCenter - 0.28, clearCenter + 0.16, rNorm);
-      if (radialMask < 0.04) continue;
-    }
+    const across = (dx * tx + dy * ty) * invDiag;
+    const curve = sAmp * Math.sin(across * 3.7 + sPhase + phase * 1.15)
+                + (sAmp * 0.38) * Math.cos(across * 6.2 - phase * 0.85);
+    const d = along - (ribbonPos + curve);
+    const absD = Math.abs(d);
+    if (absD > 0.27) continue;
 
-    let localMask = radialMask;
-    if (hasSweep) {
-      const du = diagU[i] - sweepCenter;
-      localMask *= Math.exp(-(du * du) / 0.34);
-      if (localMask < 0.04) continue;
-    }
+    // Smooth Gaussian crest envelope: 0 outside ribbon, glowing halftone shoulder hugging the luminous spine!
+    const crest = Math.exp(-(d * d) / (0.125 * 0.125));
+    // Subtle secondary ripple shimmer right along the halftone flank (matches video 00:03-00:13!)
+    const shimmer = 0.84 + 0.16 * Math.sin(normX[i] * 14 + normY[i] * 11 - phase * 2.2);
+    const elev = Math.max(0, Math.min(1, crest * shimmer));
+    if (elev < 0.055) continue;
 
-    const sx = nx * aspect;
-    const a1 = nx * fx + ny * 2.15 + p1;
-    const a2 = nx * (2.25 * aspect) - ny * fy - p2;
-    const a3 = nx * (4.1 * aspect) + ny * 3.6 + p3;
-    const rx = sx - 0.34 * aspect;
-    const ry = ny - 0.54;
-    const rDist = Math.hypot(rx, ry);
-    const a4 = rDist * 5.2 - p2 * 1.2;
-
-    const z = 0.44 * Math.sin(a1)
-            + 0.32 * Math.cos(a2)
-            + 0.13 * Math.sin(a3)
-            + 0.20 * Math.cos(a4);
-
-    const invR = rDist > 0.001 ? (1 / rDist) : 0;
-    const dzdx = 0.44 * 3.0 * Math.cos(a1)
-               - 0.32 * 2.25 * Math.sin(a2)
-               + 0.13 * 4.1 * Math.cos(a3)
-               - 0.20 * 5.2 * Math.sin(a4) * rx * invR;
-    const dzdy = 0.44 * 2.15 * Math.cos(a1)
-               + 0.32 * 3.2 * Math.sin(a2)
-               + 0.13 * 3.6 * Math.cos(a3)
-               - 0.20 * 5.2 * Math.sin(a4) * ry * invR;
-
-    // Fluid rolling silk-sheet displacement
-    const px = baseX[i] + dzdx * 6.4 + z * 8.8;
-    const py = baseY[i] + dzdy * 6.4 - z * 19.5;
+    // Gentle liquid-silk displacement along the wave normal
+    const lift = crest * 3.4;
+    const px = baseX[i] + ux * lift;
+    const py = baseY[i] + uy * lift;
     if (px < -3 || px > w + 3 || py < -3 || py > h + 3) continue;
 
-    // Diagonal rolling liquid-light caustic ribbon + subtle slope prism fringe
-    const caustic = Math.pow(0.5 + 0.5 * Math.sin(nx * (4.0 * aspect) + ny * 3.4 - phase * 1.18 + z * 1.4), 2.3);
-    const prism = (dzdx - dzdy) * 0.24;
-    const rim = (-dzdx * 0.44 - dzdy * 0.64) * 0.12;
-    const elev = Math.max(0, Math.min(1, (0.42 + 0.42 * z + rim + caustic * 0.26) * (hasSweep || hasClear ? (0.30 + 0.70 * localMask) : 1)));
+    // Razor-crisp circular micro-dots: 0.68px..1.52px radius (NEVER chunky squares!)
+    const radius = 0.68 + Math.pow(elev, 1.15) * 0.84;
 
-    // Fine silky micro-dot radii (refined halftone light sheet!)
-    const radius = 0.48 + Math.pow(elev, 1.32) * 0.88 + caustic * 0.22;
-    const band = caustic > 0.48 ? 1 : (prism < -0.20 ? 0 : (prism > 0.20 ? 2 : 1));
+    // Leading flank = subtle cool-pearl (band 0), crest core = luminous pearl-white (band 1), trailing flank = subtle warm-champagne (band 2)
+    let band = 1;
+    if (d < -0.048) band = 0;
+    else if (d > 0.048) band = 2;
+
     const lvl = Math.min(DOT_WAVE_LEVELS - 1, Math.max(0, (elev * DOT_WAVE_LEVELS) | 0));
     bucketPts[band * DOT_WAVE_LEVELS + lvl].push(px, py, radius);
   }
 
-  const strength = scrimMode ? 1.0 : 0.94;
+  // Draw ALL micro-dots as pure smooth circles (`ctx.arc`, ZERO `fillRect` squares!)
   for (let b = 0; b < DOT_WAVE_BUCKETS; b++) {
     const pts = bucketPts[b];
     if (!pts.length) continue;
-    ctx.fillStyle = topoBucketColor(b, env, isDark, strength);
-    const lvl = b % DOT_WAVE_LEVELS;
-    if (lvl < 3) {
-      for (let j = 0; j < pts.length; j += 3) {
-        const r = pts[j + 2];
-        const d = r * 2;
-        ctx.fillRect(pts[j] - r, pts[j + 1] - r, d, d);
-      }
-    } else {
-      ctx.beginPath();
-      for (let j = 0; j < pts.length; j += 3) {
-        const x = pts[j];
-        const y = pts[j + 1];
-        const r = pts[j + 2];
-        ctx.moveTo(x + r, y);
-        ctx.arc(x, y, r, 0, TWO_PI);
-      }
-      ctx.fill();
+    ctx.fillStyle = pearlDotBucketColor(b, ribbonEnv, isDark);
+    ctx.beginPath();
+    for (let j = 0; j < pts.length; j += 3) {
+      const x = pts[j];
+      const y = pts[j + 1];
+      const r = pts[j + 2];
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, TWO_PI);
     }
+    ctx.fill();
   }
 }
 
@@ -3704,29 +3768,26 @@ function playTopoDotWave({
 
   const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
   const phase0 = (Date.now() % 6283) / 1000;
+  const seed = nextPearlWaveSeed();
   let startTime = null;
 
   const drawAt = (t) => {
-    // Smooth bell envelope: glides in cleanly, peaks mid-transition, dissolves to 0% before RAF cancels
-    const env = reverse
-      ? smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.56, 1.0, t))
-      : smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.62, 1.0, t));
-    const ease = reverse
-      ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
-      : (1 - Math.pow(1 - t, 2.35));
-    const phase = phase0 + (reverse ? -ease * 1.45 : ease * 1.75);
-    const sweepCenter = -0.18 + 1.38 * ease;
+    const env = smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.62, 1.0, t));
+    const ease = reverse ? (1 - Math.pow(1 - t, 2.0)) : (1 - Math.pow(1 - t, 2.1));
+    const phase = phase0 + (reverse ? -ease * 1.4 : ease * 1.6);
+    const ribbonPos = reverse ? (0.76 - 1.56 * ease) : (-0.76 + 1.56 * ease);
     const isDark = document.documentElement.dataset.theme !== 'light';
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     if (env > 0.002) {
-      paintTopoDotField(ctx, w, h, grid, bucketPts, {
+      paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
         phase,
-        env,
+        veilAlpha: (scrimAccent ? 0.55 : 0.88) * env,
+        ribbonEnv: env,
+        ribbonPos,
         isDark,
-        sweepCenter: scrimAccent ? null : sweepCenter,
-        scrimMode: scrimAccent,
+        seed,
       });
     }
   };
@@ -3861,11 +3922,11 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
     }
 
     stageTransitionActive = true;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     let w = 0;
     let h = 0;
     let grid = null;
-    const step = 8.4;
+    const step = 5.5;
     const syncRect = (m) => {
       if (canvas.parentElement !== m.wrap) m.wrap.appendChild(canvas);
       const nw = Math.max(1, Math.round(m.width));
@@ -3879,7 +3940,7 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
         h = nh;
         canvas.width = Math.max(1, Math.round(w * dpr));
         canvas.height = Math.max(1, Math.round(h * dpr));
-        grid = createDotGrid(w, h, step, 52);
+        grid = createDotGrid(w, h, step, 24);
       }
     };
 
@@ -3888,22 +3949,23 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 
     const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
     const phase0 = (Date.now() % 6283) / 1000;
-    const REVEAL_MS = 620;
+    const seed = nextPearlWaveSeed();
+    const REVEAL_MS = 720;
     let startTime = null;
 
-    const paintWave = (phase, env, sweepCenter, clearCenter) => {
+    const paintWave = (phase, veilAlpha, ribbonEnv, ribbonPos) => {
       if (!grid) return;
       const isDark = document.documentElement.dataset.theme !== 'light';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      if (env > 0.004) {
-        paintTopoDotField(ctx, w, h, grid, bucketPts, {
+      if (veilAlpha > 0.004 || ribbonEnv > 0.004) {
+        paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
           phase,
-          env,
+          veilAlpha,
+          ribbonEnv,
+          ribbonPos,
           isDark,
-          sweepCenter,
-          scrimMode: false,
-          clearCenter,
+          seed,
         });
       }
     };
@@ -3911,28 +3973,25 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
     const applyStageReveal = (p) => {
       const vp = document.getElementById('hm-stage-viewport');
       if (!vp) return;
-      const ease = 1 - Math.pow(1 - p, 2.6);
-      // Starts already softly visible (0.30 -> 1.0) with open center cloud-bloom (0.28 -> 1.0) so NEVER blank white!
-      const maskProg = 0.28 + 0.72 * ease;
-      const mask = p >= 0.92 ? 'none' : buildCloudBloomMask(maskProg);
-      vp.style.willChange = 'opacity, filter, transform';
-      vp.style.opacity = (0.30 + 0.70 * smoothstep(0.0, 0.82, p)).toFixed(3);
-      vp.style.filter = p >= 0.94 ? 'none' : `blur(${((1 - ease) * 3.4).toFixed(2)}px)`;
-      vp.style.transform = p >= 0.95 ? 'none' : `scale(${(0.993 + 0.007 * ease).toFixed(4)})`;
-      vp.style.webkitMaskImage = mask;
-      vp.style.maskImage = mask;
+      // Content waits serenely behind the frosted pearl veil, then cross-dissolves crisply as the veil parts!
+      const revealP = smoothstep(0.56, 0.96, p);
+      vp.style.willChange = 'opacity, transform';
+      vp.style.opacity = (0.86 + 0.14 * revealP).toFixed(3);
+      vp.style.filter = 'none';
+      vp.style.transform = p >= 0.96 ? 'none' : `scale(${(0.996 + 0.004 * revealP).toFixed(4)})`;
+      vp.style.webkitMaskImage = 'none';
+      vp.style.maskImage = 'none';
     };
 
-    // Frame 0 painted immediately on the very same click tick -> zero blank flash!
-    applyStageReveal(0.02);
-    paintWave(phase0 + 0.08, 0.94, 0.14, 0.04);
+    // Frame 0 painted immediately on the very same click tick -> soft frosted pearl entry, zero blank flash!
+    applyStageReveal(0.0);
+    paintWave(phase0, 0.46, 0.72, -0.58);
 
     const frame = (now) => {
       if (token !== stageTransitionToken) return;
       if (startTime === null) startTime = now;
       const elapsed = Math.max(0, now - startTime);
       const p = Math.min(1, elapsed / REVEAL_MS);
-      const ease = 1 - Math.pow(1 - p, 2.5);
 
       const liveM = readStageWrapMetrics();
       if (liveM && liveM.width >= 24 && liveM.height >= 24) {
@@ -3941,12 +4000,18 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 
       applyStageReveal(p);
 
-      // Crisp architectural monochrome/amber 3D dot-wave sweeps diagonally & parts smoothly over 620ms!
-      const phase = phase0 + 0.08 + p * 2.45;
-      const env = (1 - smoothstep(0.36, 1.0, p)) * 0.96;
-      const sweep = 0.12 + 1.12 * ease;
-      const clearR = smoothstep(0.18, 1.0, p) * 1.44;
-      paintWave(phase, env, sweep, clearR);
+      // 3-phase Nano Banana 3 frosted-pearl breath (720ms):
+      //   0..95ms  (0.00..0.13): soft frosted pearl rise (0.46 -> 0.92)
+      //   95..470ms(0.13..0.65): luminous S-ribbon + ultra-fine circular micro-dots glide diagonally across veil
+      //   470..720ms(0.65..1.0): silky cross-dissolve (0.92 -> 0.0) directly into crisp new tab!
+      const rise = 0.46 + 0.46 * smoothstep(0.0, 0.13, p);
+      const dissolve = 1 - smoothstep(0.64, 1.0, p);
+      const veilAlpha = rise * dissolve;
+      const ribbonEnv = smoothstep(0.0, 0.12, p) * (1 - smoothstep(0.68, 1.0, p));
+      const glideEase = 1 - Math.pow(1 - Math.min(1, p / 0.88), 1.65);
+      const ribbonPos = -0.62 + 1.38 * glideEase;
+      const phase = phase0 + p * 1.85;
+      paintWave(phase, veilAlpha, ribbonEnv, ribbonPos);
 
       if (p >= 1) {
         clearStageViewportFx();
@@ -4057,9 +4122,10 @@ function runRailBloomTransition() {
     canvas.height = Math.round(h * dpr);
     canvas.style.display = 'block';
 
-    const grid = createDotGrid(w, h, 7.6, 36);
+    const grid = createDotGrid(w, h, 5.5, 20);
     const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
     const phase0 = (Date.now() % 6283) / 1000;
+    const seed = nextPearlWaveSeed();
     let startT = null;
     let committedClose = false;
 
@@ -4069,56 +4135,59 @@ function runRailBloomTransition() {
       const elapsed = Math.max(0, now - startT);
       const t = Math.min(1, elapsed / durationMs);
       const isDark = document.documentElement.dataset.theme !== 'light';
-      const phase = phase0 + t * 2.1;
+      const phase = phase0 + t * 1.85;
 
       if (isOpening) {
-        const ease = 1 - Math.pow(1 - t, 2.3);
+        const ease = 1 - Math.pow(1 - t, 2.2);
         const railEl = document.querySelector('.hm-rail');
         if (railEl) {
-          const mask = buildCloudBloomMask(ease);
-          railEl.style.willChange = 'opacity, filter, transform';
-          railEl.style.opacity = smoothstep(0.0, 0.58, t).toFixed(3);
-          railEl.style.filter = t >= 0.92 ? 'none' : `blur(${((1 - ease) * 3.0).toFixed(2)}px)`;
-          railEl.style.transform = t >= 0.95 ? 'none' : `translate3d(${((1 - ease) * 14).toFixed(2)}px, 0, 0)`;
-          railEl.style.webkitMaskImage = mask;
-          railEl.style.maskImage = mask;
+          railEl.style.willChange = 'opacity, transform';
+          railEl.style.opacity = smoothstep(0.28, 0.88, t).toFixed(3);
+          railEl.style.filter = 'none';
+          railEl.style.transform = t >= 0.95 ? 'none' : `translate3d(${((1 - ease) * 10).toFixed(2)}px, 0, 0)`;
+          railEl.style.webkitMaskImage = 'none';
+          railEl.style.maskImage = 'none';
         }
-        const env = smoothstep(0.0, 0.22, t) * (1 - smoothstep(0.42, 1.0, t)) * 0.95;
+        const veilAlpha = (0.48 + 0.44 * smoothstep(0.0, 0.14, t)) * (1 - smoothstep(0.56, 1.0, t));
+        const ribbonEnv = smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.62, 1.0, t));
+        const ribbonPos = -0.64 + 1.38 * ease;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, w, h);
-        if (env > 0.004) {
-          paintTopoDotField(ctx, w, h, grid, bucketPts, {
+        if (veilAlpha > 0.004 || ribbonEnv > 0.004) {
+          paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
             phase,
-            env,
+            veilAlpha,
+            ribbonEnv,
+            ribbonPos,
             isDark,
-            sweepCenter: null,
-            clearCenter: ease * 1.32,
+            seed,
           });
         }
       } else {
-        // Closing right rail: 0..48% dissolve rail into prismatic silk mist -> commit collapse -> 48..100% mist fades cleanly
-        if (t < 0.48) {
-          const p1 = t / 0.48;
+        // Closing right rail: frosted pearl silk shimmer sweeps cleanly across rail -> commits collapse -> dissolves smoothly!
+        if (t < 0.50) {
+          const p1 = t / 0.50;
           const ease1 = p1 * p1 * (3 - 2 * p1);
           const railEl = document.querySelector('.hm-rail');
           if (railEl) {
-            const mask = buildCloudBloomMask(Math.max(0.02, 1 - ease1 * 0.95));
-            railEl.style.willChange = 'opacity, filter, transform';
-            railEl.style.opacity = Math.max(0, 1 - ease1).toFixed(3);
-            railEl.style.filter = `blur(${(ease1 * 3.0).toFixed(2)}px)`;
-            railEl.style.transform = `translate3d(${(ease1 * 12).toFixed(2)}px, 0, 0)`;
-            railEl.style.webkitMaskImage = mask;
-            railEl.style.maskImage = mask;
+            railEl.style.willChange = 'opacity, transform';
+            railEl.style.opacity = Math.max(0, 1 - ease1 * 0.9).toFixed(3);
+            railEl.style.filter = 'none';
+            railEl.style.transform = `translate3d(${(ease1 * 8).toFixed(2)}px, 0, 0)`;
+            railEl.style.webkitMaskImage = 'none';
+            railEl.style.maskImage = 'none';
           }
-          const env = 0.28 + 0.70 * ease1;
+          const veilAlpha = (0.35 + 0.57 * ease1);
+          const ribbonEnv = 0.55 + 0.45 * ease1;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
-          paintTopoDotField(ctx, w, h, grid, bucketPts, {
+          paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
             phase,
-            env,
+            veilAlpha,
+            ribbonEnv,
+            ribbonPos: -0.52 + 0.68 * ease1,
             isDark,
-            sweepCenter: -0.1 + ease1 * 1.05,
-            clearCenter: 0,
+            seed,
           });
         } else {
           if (!committedClose) {
@@ -4127,17 +4196,18 @@ function runRailBloomTransition() {
             saveRailCollapsed(true);
             render();
           }
-          const p2 = (t - 0.48) / 0.52;
-          const env = (1 - smoothstep(0.0, 1.0, p2)) * 0.88;
+          const p2 = (t - 0.50) / 0.50;
+          const fade = 1 - smoothstep(0.0, 1.0, p2);
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
-          if (env > 0.004) {
-            paintTopoDotField(ctx, w, h, grid, bucketPts, {
+          if (fade > 0.004) {
+            paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
               phase,
-              env,
+              veilAlpha: 0.90 * fade,
+              ribbonEnv: fade,
+              ribbonPos: 0.16 + 0.62 * p2,
               isDark,
-              sweepCenter: null,
-              clearCenter: p2 * 1.4,
+              seed,
             });
           }
         }
@@ -4160,15 +4230,12 @@ function runRailBloomTransition() {
     const railEl = document.querySelector('.hm-rail');
     if (railEl) {
       railEl.style.opacity = '0';
-      railEl.style.filter = 'blur(3.0px)';
-      railEl.style.webkitMaskImage = buildCloudBloomMask(0.01);
-      railEl.style.maskImage = buildCloudBloomMask(0.01);
-      paintRailOverlay(railEl.getBoundingClientRect(), 460, true);
+      paintRailOverlay(railEl.getBoundingClientRect(), 560, true);
     }
   } else {
     const railEl = document.querySelector('.hm-rail');
     if (railEl) {
-      paintRailOverlay(railEl.getBoundingClientRect(), 460, false);
+      paintRailOverlay(railEl.getBoundingClientRect(), 560, false);
     } else {
       railCollapsed = true;
       saveRailCollapsed(true);

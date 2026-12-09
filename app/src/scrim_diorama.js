@@ -612,6 +612,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
     hudEl.style.display = 'flex';
     hudEl.style.maxWidth = `${Math.max(220, W - 28)}px`;
+    const isGameActive = arcadeModeId !== 'diorama';
+    const hudH = hudEl.offsetHeight || 48;
+    hudEl.style.setProperty('--hud-dock-y', `${Math.max(0, Math.round(H - hudH - 28))}px`);
+    hudEl.classList.toggle('is-top-dock', isGameActive);
 
     const curMode = ARCADE_MODES.find((m) => m.id === arcadeModeId) || ARCADE_MODES[0];
     if (hudRefs.triggerIco) hudRefs.triggerIco.textContent = curMode.icon;
@@ -1466,6 +1470,9 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       plowCarveTotal: Number(plowCarveTotal.toFixed(2)),
       scrimW: W,
       scrimH: H,
+      hudTopDock: arcadeModeId !== 'diorama',
+      runnerActive: runner.active,
+      runnerX: Math.round(runner.x),
       pinballStats: arcade.getPinballStats(),
       flappyStats: arcade.getFlappyStats?.() || null,
     });

@@ -33,7 +33,8 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
     text: 'LENGTH 4 · SPEED 1.0x',
     style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, fontWeight: '700', fill: '#6ee7b7' },
   });
-  hudTxt.position.set(20, 14);
+  hudTxt.anchor.set(1, 0);
+  hudTxt.position.set(600, 18);
   textLayer.addChild(hudTxt);
 
   let W = 0;
@@ -64,8 +65,8 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
 
   function computeGrid() {
     const padX = 20;
-    const topY = 42;
-    const botY = 62;
+    const topY = 72;
+    const botY = 20;
     const availW = Math.max(240, W - padX * 2);
     const availH = Math.max(200, H - topY - botY);
     const cell = clamp(Math.floor(Math.min(availW / 24, availH / 18)), 20, 32);
@@ -74,6 +75,7 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
     snk.rows = Math.max(10, Math.floor(availH / cell));
     snk.ox = Math.round((W - snk.cols * cell) * 0.5);
     snk.oy = Math.round(topY + (availH - snk.rows * cell) * 0.5);
+    hudTxt.position.set(W - 20, 18);
   }
 
   function rebuildGridBg() {

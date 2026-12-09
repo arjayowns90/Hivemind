@@ -139,11 +139,11 @@ export function createTetrisGame({ parent, textures, onHudDirty }) {
   }
 
   function computeWell() {
-    const cell = clamp(Math.floor((H - 102) / ROWS), 18, 31);
+    const cell = clamp(Math.floor((H - 100) / ROWS), 18, 31);
     const wellW = COLS * cell;
     const wellH = ROWS * cell;
     const ox = Math.round((W - wellW) * 0.5);
-    const oy = Math.round(Math.max(22, (H - 54 - wellH) * 0.5));
+    const oy = Math.round(Math.max(76, (H - 20 - wellH) * 0.5 + 22));
     return { cell, wellW, wellH, ox, oy };
   }
 
