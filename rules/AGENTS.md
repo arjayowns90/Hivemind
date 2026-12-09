@@ -33,10 +33,10 @@ Only the user changes provider priorities (`BURN` / `NORMAL` / `SAVE`) or drag-a
 Configured in `usage_state.json` (`workflow`) and `roles_config.json`:
 - **Step 1 — Fast Builder (Iterator):** Runs fast coding + self-audit loops up to `maxSelfLoopTries` targeting `targetQualityScore` (default `>= 9/10`), updating HiveMind live on every attempt.
 - **Step 2 — Auto-Escalator:** If the fast builder exhausts its tries without reaching the target score, HiveMind escalates automatically with the attempt log to the configured escalation model (up to `maxEscalationTries`).
-- **Step 3 — Independent 2nd-Opinion Review:** Optional or mandatory cross-model audit (`secondReviewPolicy`: `mandatory | optional | off`) checking every deliverable against active project benchmarks in `hive.md`.
+- **Step 3 — Multi-Model Review Council:** Configurable 1..N cross-model read-only audit & parallel scoring council (`workflow.roles.councilReviewers`, synced 1:1 with `highCouncil` and backward-compatible `secondReviewer = councilReviewers[0]`) checking every deliverable against active project benchmarks in `hive.md`.
 - **Step 4 — Queen Bee Sign-Off:** The Queen Bee reviews final deliverables, verifies build/test/visual proof, and approves or bounces for rework. When `queenFallback` is `orchestrate_only`, the Queen stays read-only and flags the user after max tries; when set to `take_over`, she may take over directly.
 - **15% Queen Reserve:** By default (`claudeQueenReservePct: 85`), Claude CLI implementation workers stop routing to `claude` at `5h >= 85%`, reserving the top 15% of the shared 5h window for Queen Bee reviews.
-- **High Council (3 rounds, strictly read-only):** Uses `highCouncil.lead` (R1 plan) → `highCouncil.pushbackA` + `highCouncil.pushbackB` (R2 parallel critique) → `highCouncil.lead` (R3 final verdict).
+- **High Council (3 rounds, strictly read-only, synced with Step 3 Review Council):** Uses Seat #1 (`highCouncil.lead`) for R1 plan → Seats #2..N (`highCouncil.members` / `pushbackA`, `pushbackB`) for R2 parallel critique & scoring → Seat #1 for R3 final verdict.
 - **Quick Decision (1 parallel round, strictly read-only):** Uses `quickDecision.claudeSeat`, `quickDecision.codexSeat`, and `quickDecision.geminiSeat` concurrently for fast architectural tie-breaks.
 - **Pending Iteration Notes:** Check `usage_status` / `hive_cli.mjs status` for user-queued `iterationNote`s submitted from the Worker Inspector and address them on the next pass.
 

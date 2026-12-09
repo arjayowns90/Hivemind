@@ -404,6 +404,7 @@ try {
     assert.ok(htmlText.length > 5000 && htmlText.includes('HiveMind'), 'Bundled HTML resource must be non-empty');
     assert.ok(htmlText.includes('[data-theme="dark"]') && htmlText.includes('[data-theme="light"]'), 'Bundled HTML must ship both Light and Dark themes');
     assert.ok(!htmlText.includes('<select'), 'Bundled HTML must have ZERO native <select> elements');
+    assert.ok(htmlText.includes('Review Council') && htmlText.includes('role-councilReviewers'), 'Bundled HTML must include multi-model Review Council pipeline editor');
     assert.ok(htmlText.includes('hm-queen-holo-card') && htmlText.includes('hm-hive-pixi-canvas') && htmlText.includes('hm-scrim-diorama-canvas'), 'Bundled HTML must include 3D Queen Holo-Card, PixiJS Hive Graph, and WebGL2 Scrim Diorama');
     assert.ok(Buffer.byteLength(htmlText, 'utf8') <= 4500 * 1024, 'Bundled panel.html must stay lean (<= 4.5 MiB)');
     console.log(`[PASS] ui://hivemind/panel.html verified (${Math.round(htmlText.length / 1024)} KB)`);
@@ -443,6 +444,7 @@ try {
   const hmPanel = await client.callTool({ name: 'hivemind_panel', arguments: {} });
   assert.equal(hmPanel.structuredContent.usage.providers.length, 7);
   const hmStatus = await client.callTool({ name: 'hivemind_status', arguments: {} });
+  assert.match(hmStatus.content[0].text, /Review Council \(\d+\):/);
   assert.match(hmStatus.content[0].text, /High Council:/);
   assert.match(hmStatus.content[0].text, /Quick Decision:/);
   console.log('[PASS] Live Codex/Claude bars, 5h auto-clear, 7 providers, clean Fable entry & unified combined payload verified');
@@ -607,6 +609,48 @@ try {
   assert.equal(wfMand.structuredContent.usage.workflow.secondReviewPolicy, 'mandatory');
   assert.equal(wfMand.structuredContent.usage.workflow.queenFallback, 'orchestrate_only');
 
+  // Multi-model Review Council (3, 4, 5 models) + secondReviewer backward-compat + High Council sync + SAVE lock guard
+  assert.deepEqual(wfMand.structuredContent.usage.workflow.roles.councilReviewers, ['gemini_carbon', 'claude', 'codex']);
+  assert.equal(wfMand.structuredContent.usage.workflow.roles.secondReviewer, 'gemini_carbon');
+
+  // Unlock gemini & gemini_carbon from SAVE (set earlier in B7) so we can test a 5-model council cleanly
+  await client.callTool({ name: 'app_set_priority', arguments: { provider: 'gemini', priority: 'BURN' } });
+  await client.callTool({ name: 'app_set_priority', arguments: { provider: 'gemini_carbon', priority: 'NORMAL' } });
+
+  const council5 = await client.callTool({
+    name: 'app_update_workflow_settings',
+    arguments: { roles: { councilReviewers: ['claude', 'codex', 'gemini_carbon', 'codex_sol', 'gemini'] } },
+  });
+  assert.deepEqual(
+    council5.structuredContent.usage.workflow.roles.councilReviewers,
+    ['claude', 'codex', 'gemini_carbon', 'codex_sol', 'gemini'],
+  );
+  assert.equal(council5.structuredContent.usage.workflow.roles.secondReviewer, 'claude', 'secondReviewer must stay synced to councilReviewers[0]');
+  assert.equal(council5.structuredContent.rolesConfig.highCouncil.lead, 'claude-opus-5.5-high', 'High Council lead must stay synced with Step 3 Seat #1');
+  assert.equal(council5.structuredContent.rolesConfig.highCouncil.members.length, 5, 'High Council members must store all 5 selected seats');
+
+  // Strict SAVE lock: adding SAVE-locked fable to councilReviewers must be rejected
+  const badCouncilSave = await client.callTool({
+    name: 'app_update_workflow_settings',
+    arguments: { roles: { councilReviewers: ['claude', 'fable'] } },
+  });
+  assert.equal(badCouncilSave.isError, true, 'Review Council MUST refuse adding a SAVE-locked provider');
+
+  // Empty councilReviewers must be rejected
+  const badCouncilEmpty = await client.callTool({
+    name: 'app_update_workflow_settings',
+    arguments: { roles: { councilReviewers: [] } },
+  });
+  assert.equal(badCouncilEmpty.isError, true, 'Review Council MUST require at least 1 model');
+
+  // Restore clean 3-model default council
+  const council3 = await client.callTool({
+    name: 'app_update_workflow_settings',
+    arguments: { roles: { councilReviewers: ['gemini_carbon', 'claude', 'codex'] } },
+  });
+  assert.deepEqual(council3.structuredContent.usage.workflow.roles.councilReviewers, ['gemini_carbon', 'claude', 'codex']);
+  assert.equal(council3.structuredContent.usage.workflow.roles.secondReviewer, 'gemini_carbon');
+
   // Custom Provider Add / Local Endpoint / Hide / Remove / CLI Discovery / Mythos guard / Localhost Scanner
   const addProvRes = await client.callTool({
     name: 'app_add_provider',
@@ -637,9 +681,10 @@ try {
   await client.callTool({ name: 'app_remove_provider', arguments: { provider: localId } });
   const assignCustom = await client.callTool({
     name: 'app_update_workflow_settings',
-    arguments: { roles: { worker: addedId } },
+    arguments: { roles: { worker: addedId, councilReviewers: ['gemini_carbon', 'claude', addedId] } },
   });
   assert.equal(assignCustom.structuredContent.usage.workflow.roles.worker, addedId);
+  assert.ok(assignCustom.structuredContent.usage.workflow.roles.councilReviewers.includes(addedId));
 
   const hideRes = await client.callTool({ name: 'app_set_provider_hidden', arguments: { provider: 'fable', hidden: true } });
   assert.equal(hideRes.structuredContent.usage.providers.find((p) => p.id === 'fable').hidden, true);
@@ -649,6 +694,7 @@ try {
   const remOk = await client.callTool({ name: 'app_remove_provider', arguments: { provider: addedId } });
   assert.ok(!remOk.structuredContent.usage.providers.some((p) => p.id === addedId));
   assert.notEqual(remOk.structuredContent.usage.workflow.roles.worker, addedId);
+  assert.ok(!remOk.structuredContent.usage.workflow.roles.councilReviewers.includes(addedId), 'Removing custom provider must prune it from councilReviewers');
 
   const discRes = await client.callTool({ name: 'app_discover_models', arguments: {} });
   assert.ok(discRes.structuredContent.discoveredModels.some((m) => m.modelId === 'gpt-6.1-terra'));

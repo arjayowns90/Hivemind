@@ -10,7 +10,9 @@ import {
   VALID_PRIORITIES,
   addCustomProvider,
   buildUsageSnapshot,
+  councilSlugToProviderId,
   discoverCliModels,
+  providerIdToCouncilSlug,
   readUsageState,
   removeCustomProvider,
   setProviderHidden,
@@ -118,8 +120,19 @@ function summarizeCombined(payload) {
   if (activeDiskProj) {
     lines.push(`Project: ${activeDiskProj.name} (${activeDiskProj.path}) | plan=${activeDiskProj.planFile} | trustedCommands=${Boolean(activeDiskProj.trustedCommands)}`);
   }
+  const councilIds = Array.isArray(usage.workflow?.roles?.councilReviewers) ? usage.workflow.roles.councilReviewers : [];
+  if (councilIds.length > 0) {
+    const councilNames = councilIds.map((id) => usage.providers.find((p) => p.id === id)?.name || id);
+    lines.push(`Review Council (${councilNames.length}): ${councilNames.join(', ')}`);
+  }
   if (rolesConfig) {
-    lines.push(`High Council: lead=${rolesConfig.highCouncil.lead} | pushback=${rolesConfig.highCouncil.pushbackA}, ${rolesConfig.highCouncil.pushbackB}`);
+    const hcMembers = Array.isArray(rolesConfig.highCouncil?.members) && rolesConfig.highCouncil.members.length > 0
+      ? rolesConfig.highCouncil.members
+      : null;
+    const hcPushback = hcMembers && hcMembers.length > 1
+      ? hcMembers.slice(1).join(', ')
+      : `${rolesConfig.highCouncil.pushbackA}, ${rolesConfig.highCouncil.pushbackB}`;
+    lines.push(`High Council: lead=${rolesConfig.highCouncil.lead} | pushback=${hcPushback}`);
     lines.push(`Quick Decision: ${rolesConfig.quickDecision.claudeSeat} / ${rolesConfig.quickDecision.codexSeat} / ${rolesConfig.quickDecision.geminiSeat}`);
     lines.push(`Pipeline: target>=${rolesConfig.pipeline.targetQualityScore}/10 | maxTries=${rolesConfig.pipeline.maxSelfLoopTries} | queenReserve=${rolesConfig.swarmRoles.claudeQueenReservePct}% | hardCap=${rolesConfig.swarmRoles.hardQuotaCapPct}%`);
   }
@@ -837,7 +850,7 @@ server.registerTool(
   'app_update_workflow_settings',
   {
     title: 'App Update HiveMind Workflow Settings',
-    description: 'App-only action updating active pipeline stages, model role assignments, max self-loop tries, and target quality score.',
+    description: 'App-only action updating active pipeline stages, model role assignments (including multi-model Review Council synced with High Council), max self-loop tries, and target quality score.',
     inputSchema: {
       maxSelfLoopTries: z.number().min(1).max(5).optional(),
       maxEscalationTries: z.number().min(1).max(5).optional(),
@@ -856,6 +869,7 @@ server.registerTool(
         worker: z.string().optional(),
         escalation: z.string().optional(),
         secondReviewer: z.string().optional(),
+        councilReviewers: z.array(z.string()).optional(),
         finalReviewer: z.string().optional(),
         queen: z.string().optional(),
       }).optional(),
@@ -864,7 +878,23 @@ server.registerTool(
   },
   async (patch) => {
     try {
-      updateWorkflowSettings(patch);
+      const nextState = updateWorkflowSettings(patch);
+      if (patch?.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
+        const ids = nextState.workflow?.roles?.councilReviewers || [];
+        if (ids.length > 0) {
+          const slugs = ids.map((id) => providerIdToCouncilSlug(nextState.providers?.[id], id));
+          try {
+            patchRolesConfig({
+              highCouncil: {
+                lead: slugs[0],
+                pushbackA: slugs[1] || slugs[0],
+                pushbackB: slugs[2] || slugs[1] || slugs[0],
+                members: slugs,
+              },
+            });
+          } catch { /* non-fatal mirror to roles_config.json */ }
+        }
+      }
       const payload = buildCombinedPayload({ workflowUpdated: true });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
@@ -927,7 +957,27 @@ server.registerTool(
   },
   async ({ patch }) => {
     try {
-      patchRolesConfig(patch);
+      const nextRoles = patchRolesConfig(patch);
+      if (patch?.highCouncil && typeof patch.highCouncil === 'object') {
+        try {
+          const curState = readUsageState();
+          const rawSlugs = Array.isArray(nextRoles.highCouncil?.members) && nextRoles.highCouncil.members.length > 0
+            ? nextRoles.highCouncil.members
+            : [nextRoles.highCouncil?.lead, nextRoles.highCouncil?.pushbackA, nextRoles.highCouncil?.pushbackB];
+          const mapped = [];
+          const seen = new Set();
+          for (const s of rawSlugs) {
+            const pid = councilSlugToProviderId(s, curState.providers || {});
+            if (pid && !seen.has(pid) && curState.providers?.[pid]?.priority !== 'SAVE') {
+              seen.add(pid);
+              mapped.push(pid);
+            }
+          }
+          if (mapped.length > 0) {
+            updateWorkflowSettings({ roles: { councilReviewers: mapped } });
+          }
+        } catch { /* non-fatal mirror to usage_state.json */ }
+      }
       const payload = buildCombinedPayload({ ok: true });
       return { content: [{ type: 'text', text: 'Roles configuration saved.' }], structuredContent: payload };
     } catch (err) {
@@ -1041,6 +1091,20 @@ server.registerTool(
   async ({ provider }) => {
     try {
       const res = removeCustomProvider(provider);
+      const ids = res.state?.workflow?.roles?.councilReviewers || [];
+      if (ids.length > 0) {
+        try {
+          const slugs = ids.map((id) => providerIdToCouncilSlug(res.state.providers?.[id], id));
+          patchRolesConfig({
+            highCouncil: {
+              lead: slugs[0],
+              pushbackA: slugs[1] || slugs[0],
+              pushbackB: slugs[2] || slugs[1] || slugs[0],
+              members: slugs,
+            },
+          });
+        } catch { /* non-fatal mirror */ }
+      }
       const payload = buildCombinedPayload({ removedProvider: res.removedId });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {

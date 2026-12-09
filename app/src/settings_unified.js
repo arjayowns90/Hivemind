@@ -90,9 +90,14 @@ export function normalizeUiPrefs(raw) {
 
 export function normalizeRolesConfig(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const hcRaw = src.highCouncil && typeof src.highCouncil === 'object' ? src.highCouncil : {};
   return {
     ...src,
-    highCouncil: { ...ROLES_DEFAULTS.highCouncil, ...(src.highCouncil || {}) },
+    highCouncil: {
+      ...ROLES_DEFAULTS.highCouncil,
+      ...hcRaw,
+      ...(Array.isArray(hcRaw.members) ? { members: hcRaw.members.filter((m) => typeof m === 'string' && m.trim()) } : {}),
+    },
     quickDecision: { ...ROLES_DEFAULTS.quickDecision, ...(src.quickDecision || {}) },
     swarmRoles: { ...ROLES_DEFAULTS.swarmRoles, ...(src.swarmRoles || {}) },
   };
@@ -396,17 +401,35 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
 
 export function renderCouncilAndGuardrailsCard({
   rolesConfig,
+  workflow,
   providers,
   busy,
   renderCustomDropdown,
   renderInfoTip,
   modelDotColor,
+  priorityDisplayLabel,
   esc,
 }) {
   const rc = normalizeRolesConfig(rolesConfig);
-  const hc = rc.highCouncil;
   const qd = rc.quickDecision;
   const sr = rc.swarmRoles;
+  const provList = Array.isArray(providers) ? providers : [];
+  const rawCouncil = Array.isArray(workflow?.roles?.councilReviewers) && workflow.roles.councilReviewers.length > 0
+    ? workflow.roles.councilReviewers
+    : [workflow?.roles?.secondReviewer || 'gemini_carbon'];
+  const councilSeats = rawCouncil.map((id, idx) => {
+    const prov = provList.find((p) => p.id === id);
+    return {
+      id,
+      idx,
+      name: prov?.name || id,
+      modelLabel: prov?.modelLabel || prov?.cliLabel || id,
+      dotColor: modelDotColor(prov?.name || id, prov?.vendor || id),
+      priority: prov?.priority || 'NORMAL',
+      isSave: prov?.priority === 'SAVE',
+    };
+  });
+  const prioText = (mode) => (typeof priorityDisplayLabel === 'function' ? priorityDisplayLabel(mode) : (mode === 'BURN' ? 'Priority' : (mode === 'SAVE' ? 'Save' : 'Auto')));
 
   const ddSeat = (id, path, val, ariaLabel) => {
     const options = buildCouncilOptions(val, providers, modelDotColor);
@@ -432,37 +455,55 @@ export function renderCouncilAndGuardrailsCard({
   return `
     <div class="hm-grid-2">
       <section class="hm-card" aria-label="High Council and Quick Decision Seats">
-        <div>
-          <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
-            <span>High Council &amp; Quick Decision</span>
-            ${renderInfoTip('Read-Only Council Seats', 'Configure the exact models for 3-Round High Council debates (Lead Planner + 2 Pushback seats) and 1-Round parallel Quick Decision consensus.')}
-          </h2>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:2px">3-Round High Council &amp; 1-Round Quick Decision seat assignments</div>
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div>
+            <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+              <span>High Council &amp; Quick Decision</span>
+              ${renderInfoTip('Unified Multi-Model Council', 'High Council seats stay 100% synced with Pipeline Workflow Step 3 (Review Council) — Seat #1 leads R1 & R3 synthesis while all remaining seats critique & score in parallel during R2. Quick Decision keeps its own fast 1-round parallel consensus seats.')}
+            </h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Unified Review Council seats &amp; 1-Round Quick Decision consensus</div>
+          </div>
+          <span class="hm-mini-chip teal">Synced · Step 3</span>
         </div>
 
-        <div class="hm-council-group-title">High Council (3-Round Read-Only Debate)</div>
+        <div class="hm-council-sync-head">
+          <div class="hm-council-group-title" style="margin:0">High Council (${councilSeats.length} ${councilSeats.length === 1 ? 'Model' : 'Models'} · 3-Round Debate)</div>
+          <button type="button" class="hm-btn hm-council-sync-edit-btn"
+                  data-action="toggle-dropdown"
+                  data-dd-id="role-councilReviewers"
+                  data-dd-anchor="high-council-card"
+                  aria-label="Edit High Council models"
+                  ${busy ? 'disabled' : ''}>
+            <span>Edit Council</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+        </div>
         <div class="hm-council-list">
-          <div class="hm-council-row">
-            <div class="hm-ctrl-copy">
-              <div class="hm-field-label">Lead Planner / Decider (R1 &amp; R3)</div>
-              <div class="hm-ctrl-sub">Drafts R1 plan, resolves R2 pushback &amp; decides in R3</div>
+          ${councilSeats.map((seat) => `
+            <div class="hm-council-row is-synced">
+              <div class="hm-council-sync-left">
+                <span class="hm-council-seat-tag ${seat.idx === 0 ? 'is-lead' : ''}">${seat.idx === 0 ? 'Lead · R1 & R3' : `Seat #${seat.idx + 1} · R2`}</span>
+                <span class="hm-dot" style="width:7px;height:7px;background:${seat.dotColor}"></span>
+                <div class="hm-ctrl-copy">
+                  <div class="hm-field-label">${esc(seat.name)}</div>
+                  <div class="hm-ctrl-sub">${esc(seat.modelLabel)}</div>
+                </div>
+              </div>
+              <div class="hm-council-sync-right">
+                <span class="hm-mini-chip ${seat.isSave ? 'red' : (seat.priority === 'BURN' ? 'amber' : 'teal')}">${esc(prioText(seat.priority))}</span>
+                ${councilSeats.length > 1 ? `
+                  <button type="button" class="hm-council-seat-remove"
+                          data-action="remove-council-seat"
+                          data-provider="${esc(seat.id)}"
+                          title="Remove ${esc(seat.name)} from Review Council"
+                          aria-label="Remove ${esc(seat.name)} from council">×</button>
+                ` : ''}
+              </div>
             </div>
-            ${ddSeat('hc-lead', 'highCouncil.lead', hc.lead, 'High Council Lead Planner')}
-          </div>
-          <div class="hm-council-row">
-            <div class="hm-ctrl-copy">
-              <div class="hm-field-label">Pushback Seat A (R2)</div>
-              <div class="hm-ctrl-sub">Cross-examines assumptions &amp; flags edge cases</div>
-            </div>
-            ${ddSeat('hc-pushA', 'highCouncil.pushbackA', hc.pushbackA, 'High Council Pushback Seat A')}
-          </div>
-          <div class="hm-council-row">
-            <div class="hm-ctrl-copy">
-              <div class="hm-field-label">Pushback Seat B (R2)</div>
-              <div class="hm-ctrl-sub">Independent counter-proposals via Swarm</div>
-            </div>
-            ${ddSeat('hc-pushB', 'highCouncil.pushbackB', hc.pushbackB, 'High Council Pushback Seat B')}
-          </div>
+          `).join('')}
+        </div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.4">
+          Single source of truth with <strong>Pipeline Workflow → Step 3 (Review Council)</strong>. Toggle 1–${Math.max(5, provList.length)}+ models anytime.
         </div>
 
         <div class="hm-council-group-title" style="margin-top:6px">Quick Decision (1-Round Parallel)</div>
