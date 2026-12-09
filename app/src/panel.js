@@ -54,7 +54,7 @@ const PRIORITY_META = [
 
 const PIPELINE_STAGES = [
   ['build', 'Fast build & self-loop'],
-  ['council', '2nd-opinion audit'],
+  ['council', 'Review Council'],
   ['sol_loop', 'Final sign-off review'],
   ['verify', 'Build & visual verification'],
   ['ship', 'Package & next wave'],
@@ -1135,6 +1135,18 @@ function getWorkflow(usage) {
   };
 }
 
+function getModelRoleTags(usage, providerId) {
+  const roles = usage.workflow?.roles || {};
+  const council = Array.isArray(roles.councilReviewers) ? roles.councilReviewers : [roles.secondReviewer];
+  const councilIndex = council.indexOf(providerId);
+  return [
+    (roles.queen || usage.queen?.providerId) === providerId && { label: 'Queen Bee', tone: 'amber' },
+    roles.worker === providerId && { label: 'Iterator', tone: '' },
+    roles.escalation === providerId && { label: 'Auto-Escalator', tone: '' },
+    councilIndex >= 0 && { label: councilIndex === 0 ? 'Review Council Lead' : 'Review Council', tone: 'teal' },
+  ].filter(Boolean);
+}
+
 function deriveHeaderMeta(swarm, nonQueenWorkers, pipe, loop, wf) {
   const rawTitle = String(swarm.header?.title || 'Active Workspace').trim();
   const titleRoundMatch = rawTitle.match(/^(?:round\s+|r)(\d+)\s*(?:[—–:\-]\s*)?(.*)$/i);
@@ -1959,15 +1971,14 @@ function renderBoardSubView(boardEntries) {
     ['workers', 'Workers', boardEntries.filter((e) => e.category === 'workers').length],
   ];
   const q = boardSearch.trim().toLowerCase();
-  const visible = boardEntries.filter((e) => {
-    if (boardFilter !== 'all' && e.category !== boardFilter) return false;
-    if (!q) return true;
-    return [e.agent, e.title, e.model, e.tag, e.text].join(' ').toLowerCase().includes(q);
-  });
+  const scoped = boardFilter === 'all' ? boardEntries : boardEntries.filter((e) => e.category === boardFilter);
+  const visible = q ? scoped.filter((e) =>
+    [e.agent, e.title, e.model, e.tag, e.text].join(' ').toLowerCase().includes(q)
+  ) : scoped;
 
   return `
     <div class="hm-stage">
-      <div class="hm-stream-toolbar" style="margin-top:0">
+      <div class="hm-board-controls">
         <div class="hm-tabs" role="tablist" aria-label="Board filters">
           ${filters.map(([id, label, count]) => `
             <button class="hm-tab ${boardFilter === id ? 'active' : ''}" role="tab" aria-selected="${boardFilter === id}"
@@ -1977,15 +1988,19 @@ function renderBoardSubView(boardEntries) {
             </button>
           `).join('')}
         </div>
-        <div class="hm-search-wrap" style="margin-bottom:0">
-          ${ICONS.search}
-          <input type="search" id="board-search" class="hm-search-input" value="${esc(boardSearch)}" placeholder="Search board posts…" autocomplete="off" aria-label="Search board posts">
+        <div class="hm-board-search" role="search" aria-label="Board posts">
+          <div class="hm-board-search-field">
+            ${ICONS.search}
+            <input type="search" id="board-search" value="${esc(boardSearch)}" placeholder="Search board posts…" autocomplete="off" aria-label="Search board posts">
+            ${boardSearch ? `<button type="button" class="hm-board-search-clear" data-action="clear-board-search" aria-label="Clear board search">${ICONS.close}</button>` : ''}
+          </div>
+          <span class="hm-board-match-count" role="status">${q ? `${visible.length} of ${scoped.length}` : ''}</span>
         </div>
       </div>
 
       <section class="hm-board-feed" aria-label="Swarm Message Board">
         ${visible.length ? visible.slice(0, 60).map((e) => `
-          <article class="hm-board-card">
+          <article class="hm-board-card"${e.beeId ? ` data-action="inspect-bee" data-bee-id="${esc(e.beeId)}" role="button" tabindex="0"` : ''}>
             <div class="hm-board-card-head">
               <div class="hm-board-card-left">
                 <span class="hm-id-badge">#${e.seq}</span>
@@ -1998,7 +2013,7 @@ function renderBoardSubView(boardEntries) {
               </div>
               <div class="hm-board-card-right">
                 <span class="mono" style="font-size:11px;color:var(--muted)">${esc(fmtShortClock(e.timeIso))}</span>
-                ${e.beeId ? `<button class="hm-board-inspect" data-action="inspect-bee" data-bee-id="${esc(e.beeId)}">Inspect ›</button>` : ''}
+                ${e.beeId ? `<span class="hm-board-chevron" aria-hidden="true">›</span>` : ''}
               </div>
             </div>
             ${e.title && e.title !== e.agent ? `<div class="hm-board-title">${esc(e.title)}</div>` : ''}
@@ -2408,7 +2423,7 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
 }
 
 // --- Overview Right Rail (Clean 3-Provider Summary Chips + Lean Active Roster + Review Queue — ZERO Week Pace Clutter!) ---
-function renderRightRail(usage, reviewQueue, wf) {
+function renderRightRail(usage, reviewQueue) {
   const allProviders = usage.providers || [];
   // Keep right rail clean: hide hidden or uninstalled providers while leaving all SAVE locks untouched & editable in Models & quota!
   const providers = allProviders.filter((p) =>
@@ -2465,14 +2480,7 @@ function renderRightRail(usage, reviewQueue, wf) {
             const quotaText = hasLivePct
               ? `${Math.round(p.weeklyPct)}%`
               : (isUnavailable ? 'Offline' : 'Built-in');
-            const roleHints = [];
-            if (wf.roles.queen === p.id && wf.stages.queenSignoff) roleHints.push('Queen Bee');
-            if (wf.roles.worker === p.id && wf.stages.fastBuilder) roleHints.push('Iterator');
-            if (wf.roles.escalation === p.id && wf.stages.escalation) roleHints.push('Auto-Escalator');
-            const councilIdx = (wf.roles.councilReviewers || []).indexOf(p.id);
-            if (councilIdx >= 0 && wf.stages.secondReviewer) {
-              roleHints.push(councilIdx === 0 ? 'Review Council (Lead)' : 'Review Council');
-            }
+            const roleHints = getModelRoleTags(usage, p.id).map(({ label }) => label);
             const tooltip = [
               p.modelLabel,
               roleHints.length ? `Roles: ${roleHints.join(', ')}` : '',
@@ -2559,11 +2567,11 @@ function renderModelsView(usage, wf) {
 
   const providerSubtitle = (p) => {
     if (p.id === 'gemini') return 'Built-in · Reasoning';
-    if (p.id === 'gemini_carbon') return 'Built-in · 2nd Opinion';
+    if (p.id === 'gemini_carbon') return 'Built-in';
     if (p.id === 'codex' || p.id === 'codex_sol') return 'Codex / GPT Pro';
     if (p.id === 'claude') return 'Claude Code';
     if (p.id === 'gclaude') return p.priority === 'SAVE' ? 'Restricted' : 'Built-in · Switch only';
-    if (p.id === 'fable') return p.installed === false ? 'CLI not detected' : 'Claude Code · Queen';
+    if (p.id === 'fable') return p.installed === false ? 'CLI not detected' : 'Claude Code';
     return p.modelLabel || p.cliLabel || '';
   };
 
@@ -2588,10 +2596,8 @@ function renderModelsView(usage, wf) {
     .filter((p) => p.id === 'gemini' || p.id === 'gemini_carbon' || p.vendor === 'gemini')
     .map((p) => p.name);
   const resetSchedule = pace.weekLabel || 'Mon 10:00';
-  const geminiRoles = [];
-  if (usage.routes?.head?.provider === 'gemini' || usage.routes?.head?.provider === 'gemini_carbon') geminiRoles.push('Queen Bee');
-  if (usage.routes?.review?.provider === 'gemini' || usage.routes?.review?.provider === 'gemini_carbon') geminiRoles.push('Reviewer');
-  if (usage.routes?.worker?.provider === 'gemini' || usage.routes?.worker?.provider === 'gemini_carbon') geminiRoles.push('Worker');
+  const geminiRoles = [...new Set([gemini, geminiCarbon].filter(Boolean)
+    .flatMap((provider) => getModelRoleTags(usage, provider.id).map(({ label }) => label)))];
 
   return `
     <div class="hm-stage">
@@ -2628,7 +2634,7 @@ function renderModelsView(usage, wf) {
             <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-gemini)"></span>Gemini</span>
             <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Built-in</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px"><span class="hm-dot" style="background:${geminiReady ? 'var(--dot-gemini)' : 'var(--muted-2)'}"></span><span class="hm-mq-sub">${geminiReady ? `Built-in · Ready${geminiRoles.length ? ` · Routing: ${geminiRoles.join(', ')}` : ''}` : 'Locked (Save)'}</span></div>
+          <div style="display:flex;align-items:center;gap:6px"><span class="hm-dot" style="background:${geminiReady ? 'var(--dot-gemini)' : 'var(--muted-2)'}"></span><span class="hm-mq-sub">${geminiReady ? `Built-in · Ready${geminiRoles.length ? ` · Roles: ${geminiRoles.join(', ')}` : ''}` : 'Locked (Save)'}</span></div>
           <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(geminiPoolNames.join(', '))}">Active: ${esc(geminiPoolNames.join(', ') || 'None enabled')}</div>
         </div>
       </section>
@@ -2930,13 +2936,9 @@ function renderModelsView(usage, wf) {
                         <div class="hm-pt-model-name" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
                           <span>${esc(displayName)}</span>
                           ${p.isCustom ? '<span class="hm-mini-chip" style="font-size:9.5px;padding:0 5px">Custom</span>' : ''}
-                          ${wf?.roles?.queen === p.id ? '<span class="hm-mini-chip amber" style="font-size:9.5px;padding:0 5px">Queen</span>' : ''}
-                          ${(() => {
-                            const cIdx = councilIds.indexOf(p.id);
-                            if (cIdx === 0) return '<span class="hm-mini-chip teal" style="font-size:9.5px;padding:0 5px">Council Lead</span>';
-                            if (cIdx > 0) return '<span class="hm-mini-chip teal" style="font-size:9.5px;padding:0 5px">Council</span>';
-                            return '';
-                          })()}
+                          ${getModelRoleTags(usage, p.id).map(({ label, tone }) =>
+                            `<span class="hm-mini-chip ${tone}" style="font-size:9.5px;padding:0 5px">${esc(label)}</span>`
+                          ).join('')}
                         </div>
                         <div class="hm-pt-model-sub">${esc(providerSubtitle(p))}</div>
                       </div>
@@ -3554,7 +3556,7 @@ function renderInspectorDrawer(bee, wf) {
   const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
   const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
 
-  // Stage 03 2nd-opinion policy-aware status (matches Settings Required | Optional | Off!)
+  // Stage 03 status follows the Review Council policy.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
   let secondStageState = 'Required · Pending';
   let secondStageCls = 'waiting';
@@ -3851,7 +3853,7 @@ function render() {
           </div>
         </div>
       </main>
-      ${showRail ? renderRightRail(usage, reviewQueue, wf) : ''}
+      ${showRail ? renderRightRail(usage, reviewQueue) : ''}
     </div>
     ${drawerHtml}
     ${lightboxHtml}
@@ -5522,10 +5524,10 @@ document.addEventListener('keydown', (e) => {
     focusWorkerSearch();
     return;
   }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target?.classList?.contains('hm-hive-bee-node')) {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.hm-hive-bee-node, .hm-board-card[role="button"]')) {
     e.preventDefault();
     const bid = e.target.dataset.beeId;
-    if (bid) inspectBeeById(bid, false);
+    if (bid && !e.repeat) inspectBeeById(bid, false);
     return;
   }
   if (e.key === 'Escape') {
@@ -5979,6 +5981,12 @@ document.addEventListener('click', (e) => {
     });
     return;
   }
+  if (action === 'clear-board-search') {
+    boardSearch = '';
+    render();
+    document.getElementById('board-search')?.focus({ preventScroll: true });
+    return;
+  }
   if (action === 'filter-board') {
     boardFilter = el.dataset.filter || 'all';
     render();
@@ -6211,7 +6219,7 @@ document.addEventListener('click', (e) => {
     settingsStatus = 'Saving…';
     render();
     void runTool('app_update_workflow_settings', { secondReviewPolicy: nextPol }).then((res) => {
-      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update 2nd-opinion reviewer.');
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update the Review Council policy.');
       render();
     });
   } else if (action === 'set-second-policy') {
@@ -6220,7 +6228,7 @@ document.addEventListener('click', (e) => {
     settingsStatus = 'Saving…';
     render();
     void runTool('app_update_workflow_settings', { secondReviewPolicy: pol }).then((res) => {
-      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update 2nd-opinion policy.');
+      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update the Review Council policy.');
       render();
     });
   } else if (action === 'save-benchmarks') {
@@ -6478,6 +6486,10 @@ document.addEventListener('click', (e) => {
     const bid = el.dataset.beeId;
     void runTool('app_stop_bee', { beeId: bid });
   } else if (action === 'inspect-bee') {
+    if (el.matches('.hm-board-card')) {
+      const nestedControl = e.target.closest('a[href], button, input, textarea, select, label, summary, [role="button"], [role="link"], [contenteditable]:not([contenteditable="false"]), [tabindex]');
+      if ((nestedControl && nestedControl !== el) || window.getSelection()?.toString()) return;
+    }
     inspectBeeById(el.dataset.beeId, false);
   } else if (action === 'close-inspect') {
     closeInspector();

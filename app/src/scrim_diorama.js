@@ -8,7 +8,7 @@
 //     (Visible ONLY in `Seasonal Diorama` and `Critter Hop` — hidden cleanly in all 6 dedicated full-area games!)
 //   - Layer 3 (`arcadeLayer`): 6 full-area themed WebGL2 games (`Space Cadet Pinball`, `Neon Brick Breaker`,
 //     `Flappy Bee`, `Neon Snake`, `Galaga Swarm`, `Neon Blocks`)
-//   - Clean, roomy permanent-DOM bottom-left dropdown trigger (`min-height: 36px`) opening upward (`z-index: 65`) + `Wave ↻` + `SCORE / HI`!
+//   - Clean, roomy permanent-DOM bottom-left dropdown trigger (`min-height: 36px`) opening upward (`z-index: 65`) + `SCORE / HI`!
 
 import { Graphics, Sprite, Text } from 'pixi.js';
 import { createScrimCritters } from './scrim_critters.js';
@@ -344,25 +344,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
   }
 
-  function cycleWavePreset() {
-    wavePresetIdx = (Math.max(0, wavePresetIdx) + 1) % WAVE_PRESETS.length;
-    wavePreset = WAVE_PRESETS[wavePresetIdx];
-    waveSeed = {
-      offA: Math.random() * TWO_PI,
-      offB: Math.random() * TWO_PI,
-      spin: Math.random() < 0.5 ? 1 : -1,
-      fxA: 2.7 + Math.random() * 0.9,
-      fyA: 1.9 + Math.random() * 0.7,
-      fxB: 1.9 + Math.random() * 0.8,
-      fyB: 2.9 + Math.random() * 0.9,
-      c1x: 0.22 + Math.random() * 0.24,
-      c1y: 0.36 + Math.random() * 0.30,
-      c2x: 0.58 + Math.random() * 0.26,
-      c2y: 0.24 + Math.random() * 0.34,
-    };
-    updateHud();
-  }
-
   function capFor(season) {
     if (season === 'summer' || season === 'halloween' || season === 'off') return 0;
     if (season === 'spring') return Math.max(22, H * 0.14);
@@ -575,7 +556,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   function ensureElements() {
     if (typeof document === 'undefined') return false;
     if (!hudEl) {
-      // PERMANENT DOM created ONCE — roomy upward-opening bottom-left dropdown menu + Wave ↻ + SCORE / HI!
+      // PERMANENT DOM created ONCE — roomy upward-opening bottom-left dropdown menu + SCORE / HI!
       hudEl = document.createElement('div');
       hudEl.id = 'hm-scrim-hud';
       hudEl.className = 'hm-scrim-hud';
@@ -600,7 +581,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
             <span class="hm-scrim-dd-chev" aria-hidden="true">▾</span>
           </button>
         </div>
-        <button type="button" class="hm-scrim-wave-btn" id="hm-scrim-wave-btn" data-scrim-action="cycle-wave" title="Cycle 3D Wave">Wave ↻</button>
         <span class="hm-scrim-hud-score mono" id="hm-scrim-hud-score" style="display:none"></span>
         <span class="hm-scrim-hud-hint" id="hm-scrim-hud-hint">Space · Critter Hop</span>`;
 
@@ -616,8 +596,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
           setDropdownOpen(!dropdownOpen);
         } else if (act === 'pick-mode') {
           selectArcadeMode(btn.dataset.modeId);
-        } else if (act === 'cycle-wave') {
-          cycleWavePreset();
         }
       });
 
@@ -628,7 +606,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         triggerLbl: hudEl.querySelector('#hm-scrim-dd-label'),
         menuEl: hudEl.querySelector('#hm-scrim-dd-menu'),
         menuItems: [...hudEl.querySelectorAll('[data-scrim-action="pick-mode"]')],
-        waveBtn: hudEl.querySelector('#hm-scrim-wave-btn'),
         scoreEl: hudEl.querySelector('#hm-scrim-hud-score'),
         hintEl: hudEl.querySelector('#hm-scrim-hud-hint'),
       };
@@ -660,11 +637,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
     }
 
-    if (hudRefs.waveBtn) {
-      hudRefs.waveBtn.style.display = curMode.hideSnow ? 'none' : 'inline-flex';
-      hudRefs.waveBtn.title = `Cycle 3D Wave · Current: ${wavePreset.name}`;
-    }
-
     if (arcadeModeId === 'hop') {
       const scoreStr = String(Math.floor(runner.score)).padStart(4, '0');
       const hiStr = String(Math.floor(runner.hiScore)).padStart(4, '0');
@@ -681,7 +653,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       hudRefs.hintEl.textContent = sm.gameOver ? 'Space · Play Again' : curMode.hint;
     } else {
       hudRefs.scoreEl.style.display = 'none';
-      hudRefs.hintEl.textContent = `${wavePreset.name} · Space Critter Hop`;
+      hudRefs.hintEl.textContent = curMode.hint;
     }
   }
 
@@ -1644,7 +1616,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     startRunner,
     stopRunner,
     selectArcadeMode,
-    cycleWavePreset,
     getArcadeMode: () => arcadeModeId,
     isArcadePlaying: () => mode === 'open' && arcadeModeId !== 'diorama',
     isArcadeCapturingPointer: () => arcadeModeId !== 'diorama' || dropdownOpen,

@@ -6558,6 +6558,104 @@ code {
 }
 
 /* Board Sub-Tab Timeline */
+.hm-board-controls {
+  display: grid;
+  gap: 10px;
+}
+
+.hm-board-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hm-board-search-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding-inline-start: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-soft);
+}
+
+.hm-board-search-field:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.hm-board-search-field > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+#board-search {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px 0 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+#board-search::placeholder {
+  color: var(--text-soft);
+}
+
+#board-search::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.hm-board-search-clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.hm-board-search-clear:hover,
+.hm-board-search-clear:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.hm-board-search-clear svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hm-board-match-count {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hm-board-match-count:empty {
+  position: absolute;
+  padding: 0;
+  border: 0;
+}
 .hm-board-feed {
   display: flex;
   flex-direction: column;
@@ -6573,11 +6671,21 @@ code {
   flex-direction: column;
   gap: 6px;
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.12s ease;
 }
 
-.hm-board-card:hover {
-  border-color: var(--border-strong);
+.hm-board-card[role="button"] {
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.hm-board-card[role="button"]:is(:hover, :focus-visible) {
+  border-color: var(--accent-border);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.hm-board-card[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .hm-board-card-head {
@@ -6611,20 +6719,13 @@ code {
   color: var(--muted);
 }
 
-.hm-board-inspect {
-  border: 1px solid var(--border);
-  background: var(--subtle);
-  color: var(--text-soft);
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
+.hm-board-chevron {
+  color: var(--muted);
+  font-size: 19px;
+  line-height: 1;
 }
 
-.hm-board-inspect:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
+.hm-board-card:is(:hover, :focus-visible) .hm-board-chevron {
   color: var(--accent-text);
 }
 
@@ -7271,30 +7372,6 @@ code {
 
 .hm-scrim-dd-item.active .hm-scrim-dd-check {
   opacity: 1;
-}
-
-.hm-scrim-wave-btn {
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  font-size: 11.5px;
-  font-weight: 620;
-  cursor: pointer;
-  pointer-events: auto;
-  white-space: nowrap;
-}
-
-.hm-scrim-wave-btn:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-
-[data-theme="light"] .hm-scrim-wave-btn {
-  border-color: rgba(15, 23, 42, 0.15);
-  background: rgba(15, 23, 42, 0.05);
 }
 
 .hm-scrim-hud-score {
