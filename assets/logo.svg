@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Hivemind logo">
+  <defs>
+    <linearGradient id="hexFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="52%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="hexInner" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#27272a"/>
+      <stop offset="100%" stop-color="#111318"/>
+    </linearGradient>
+    <linearGradient id="beeBody" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="wingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.88"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer dark halo stroke for clean contrast on light & dark surfaces -->
+  <polygon
+    points="128,14 226,71 226,185 128,242 30,185 30,71"
+    fill="url(#hexFill)"
+    stroke="#18181b"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner dark honeycomb core -->
+  <polygon
+    points="128,36 207,82 207,174 128,220 49,174 49,82"
+    fill="url(#hexInner)"
+    stroke="#fef08a"
+    stroke-opacity="0.45"
+    stroke-width="3"
+    stroke-linejoin="round"
+  />
+
+  <!-- Subtle inner geometric hive lines -->
+  <path
+    d="M128,36 L128,62 M207,82 L184,95 M49,82 L72,95 M207,174 L184,161 M49,174 L72,161 M128,220 L128,194"
+    stroke="#f59e0b"
+    stroke-opacity="0.32"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+
+  <!-- Bee Wings -->
+  <ellipse cx="90" cy="112" rx="34" ry="18" transform="rotate(-28 90 112)" fill="url(#wingGrad)" stroke="#18181b" stroke-width="5"/>
+  <ellipse cx="166" cy="112" rx="34" ry="18" transform="rotate(28 166 112)" fill="url(#wingGrad)" stroke="#18181b" stroke-width="5"/>
+  <ellipse cx="96" cy="144" rx="22" ry="11" transform="rotate(-14 96 144)" fill="url(#wingGrad)" fill-opacity="0.85" stroke="#18181b" stroke-width="4.5"/>
+  <ellipse cx="160" cy="144" rx="22" ry="11" transform="rotate(14 160 144)" fill="url(#wingGrad)" fill-opacity="0.85" stroke="#18181b" stroke-width="4.5"/>
+
+  <!-- Antennae -->
+  <path d="M118,86 C113,70 104,64 96,65" fill="none" stroke="#fde047" stroke-width="5" stroke-linecap="round"/>
+  <path d="M138,86 C143,70 152,64 160,65" fill="none" stroke="#fde047" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="95" cy="65" r="4.5" fill="#fde047"/>
+  <circle cx="161" cy="65" r="4.5" fill="#fde047"/>
+
+  <!-- Bee Head -->
+  <circle cx="128" cy="94" r="18" fill="#18181b" stroke="#fde047" stroke-width="4"/>
+  <circle cx="121" cy="91" r="3" fill="#fef08a"/>
+  <circle cx="135" cy="91" r="3" fill="#fef08a"/>
+
+  <!-- Bee Abdomen -->
+  <ellipse cx="128" cy="148" rx="27" ry="42" fill="url(#beeBody)" stroke="#18181b" stroke-width="6"/>
+
+  <!-- Bold Bee Stripes -->
+  <path d="M104,132 Q128,140 152,132" fill="none" stroke="#18181b" stroke-width="9" stroke-linecap="round"/>
+  <path d="M102,152 Q128,160 154,152" fill="none" stroke="#18181b" stroke-width="9" stroke-linecap="round"/>
+  <path d="M109,171 Q128,178 147,171" fill="none" stroke="#18181b" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Stinger Tip -->
+  <polygon points="122,188 134,188 128,200" fill="#f59e0b" stroke="#18181b" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

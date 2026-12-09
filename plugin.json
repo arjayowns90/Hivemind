@@ -1,0 +1,14 @@
+{
+  "name": "hivemind",
+  "displayName": "Hivemind",
+  "description": "Multi-model AI swarm orchestrator with live usage budgets, pace-line routing, Queen Bee review pipelines, and customizable workspace controls.",
+  "version": "1.0.0",
+  "author": "arjayowns90",
+  "repository": "https://github.com/arjayowns90/Hivemind",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Hivemind",
+    "Check Hivemind usage status and worker routing",
+    "Activate Hive for this chat"
+  ]
+}
