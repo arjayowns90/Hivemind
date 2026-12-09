@@ -74,14 +74,14 @@ export const ROLES_DEFAULTS = {
 };
 
 const BASE_COUNCIL_MODELS = [
-  { value: 'fable-5.2-high', label: 'Fable 5.2 High', sub: 'Claude CLI · High Council Lead', dotColor: 'var(--dot-claude)' },
-  { value: 'gpt-6.2-astra-high', label: 'GPT-6.2-Astra High', sub: 'Codex CLI · Heavy Pushback', dotColor: 'var(--dot-codex)' },
-  { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', sub: 'Gemini Swarm · Cross-Provider', dotColor: 'var(--dot-gemini)' },
-  { value: 'claude-opus-5.5-high', label: 'Opus 5.5 High', sub: 'Claude CLI · Deep Review', dotColor: 'var(--dot-claude)' },
-  { value: 'claude-sonnet-5.5-medium', label: 'Claude Sonnet 5.5', sub: 'Claude CLI · Fast Consensus', dotColor: 'var(--dot-claude)' },
-  { value: 'gpt-6.2-sol-medium', label: 'GPT-6.2-Sol Medium', sub: 'Codex CLI · Fast Consensus', dotColor: 'var(--dot-codex)' },
-  { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen', sub: 'Gemini Swarm · Fast Consensus', dotColor: 'var(--dot-gemini)' },
-  { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', sub: 'Gemini Swarm · 2nd Opinion', dotColor: 'var(--dot-gemini)' },
+  { value: 'fable-5.2-high', label: 'Fable 5.2 High', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
+  { value: 'gpt-6.2-astra-high', label: 'GPT-6.2-Astra High', sub: 'Codex CLI', dotColor: 'var(--dot-codex)' },
+  { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
+  { value: 'claude-opus-5.5-high', label: 'Opus 5.5 High', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
+  { value: 'claude-sonnet-5.5-medium', label: 'Claude Sonnet 5.5', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
+  { value: 'gpt-6.2-sol-medium', label: 'GPT-6.2-Sol Medium', sub: 'Codex CLI', dotColor: 'var(--dot-codex)' },
+  { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
+  { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
 ];
 
 export function normalizeUiPrefs(raw) {
