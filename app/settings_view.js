@@ -8,7 +8,7 @@ import { ACCENT_SWATCHES, modelOptions, modelLabel } from "./hive_logic.js";
 import { esc } from "./inspector_view.js";
 
 export const SETTINGS_TABS = [
-  { key: "ui", label: "UI & Look", sub: "16 independent controls — customize every look, style, and layout (no presets)" },
+  { key: "ui", label: "UI & Look", sub: "Customize colors, surfaces, layout, and panel density" },
   { key: "roles", label: "Roles & High Council", sub: "High Council seats, Quick Decision seats, Swarm roles & quota guardrails" },
   { key: "pipeline", label: "Pipeline & Benchmarks", sub: "Pipeline stages, quality gates & per-project hive.md benchmarks" },
 ];
@@ -56,7 +56,7 @@ function slider(title, path, value, { min, max, step = 1, kind = "pct" }) {
   </div>`;
 }
 
-/* ---------- tab 1: UI & Look (16 independent controls, zero presets) ---------- */
+/* ---------- tab 1: UI & Look ---------- */
 
 function uiTab(p) {
   const accentIsCustom = !ACCENT_SWATCHES.includes(String(p.accent).toLowerCase());
@@ -67,7 +67,7 @@ function uiTab(p) {
 
   const look = `<div class="pcard sf">
     <div class="set-section-title">Visual Look &amp; Style</div>
-    <div class="set-section-sub">Transform colors, surfaces, fonts, labels, and animations independently (no presets)</div>
+    <div class="set-section-sub">Adjust colors, surfaces, fonts, labels, and animations</div>
     ${row(1, "Color Theme / Surface", "Base canvas &amp; panel background", seg("theme", p.theme, [["default", "Default"], ["dark", "Dark"], ["light", "Light"], ["warm", "Warm"], ["ide", "IDE"]]))}
     ${row(2, "Accent Color", "Highlights, active states &amp; progress bars", swatches)}
     ${row(3, "Card &amp; Border Style", "Hairline studio vs soft elevated vs framed", seg("cardStyle", p.cardStyle, [["flat", "Flat"], ["soft", "Soft"], ["framed", "Framed"]]))}
@@ -82,7 +82,7 @@ function uiTab(p) {
 
   const layout = `<div class="pcard sf">
     <div class="set-section-title">Layout &amp; Structure</div>
-    <div class="set-section-sub">Mix any sidebar, usage-bar layout, worker table, and inspector — narrow panes auto-collapse with nothing hidden</div>
+    <div class="set-section-sub">Choose sidebar, usage-bar layout, worker list, and inspector placement</div>
     ${row(9, "Layout Width", "Side pane vs full-width IDE pane", seg("layoutWidth", p.layoutWidth, [["side", "Side Pane"], ["full", "Full-Width"]]))}
     ${row(10, "Navigation Style", "Single-screen top bar vs left sidebar", seg("navStyle", p.navStyle, [["single", "Single Screen"], ["sidebar", "Left Sidebar"]]))}
     ${row(11, "Project Switcher", "Right of Hive Enabled vs sidebar dropdown", seg("projectSwitcher", p.projectSwitcher, [["top", "Top-Right"], ["sidebar", "Sidebar"]]))}
@@ -90,7 +90,7 @@ function uiTab(p) {
     ${row(13, "Wave Header &amp; KPIs", "Standard wave box vs progress + 4 KPIs", seg("waveHeader", p.waveHeader, [["box", "Wave Box"], ["kpi", "KPI Cards"]]))}
     ${row(14, "Worker Board Style", "Buzzing/Finished cards vs filterable table", seg("workerBoard", p.workerBoard, [["cards", "Bee Cards"], ["table", "Table"]]))}
     ${row(15, "Worker Inspector", "Expand inline vs slide-over right drawer", seg("inspectorMode", p.inspectorMode, [["inline", "Inline"], ["drawer", "Slide-Over"]]))}
-    <div class="note-box"><b>Zero-Loss Narrow Collapse:</b> When the panel is dragged narrower, nothing is hidden — every button, shortcut, usage bar, and card stays with the exact same look and stacks cleanly.</div>
+    <div class="note-box"><b>Responsive layout:</b> Resizing the panel narrower automatically stacks controls cleanly to fit.</div>
   </div>`;
 
   return `<div class="set-grid-2">${look}${layout}</div>`;
@@ -193,7 +193,7 @@ function pipelineTab(rc, project, draft, busy) {
     : "";
   const bench = `<div class="pcard sf">
     <div class="set-section-title">Quality Gate Thresholds &amp; Project Benchmarks (hive.md)</div>
-    <div class="set-section-sub">Saved per project in <code>hive.md</code> (never overwrites <code>${esc(project?.planFile || "planned.md")}</code>)</div>
+    <div class="set-section-sub">Saved per project in <code>hive.md</code></div>
     ${slider("Max Self-Loop Tries Before Escalation", "pipeline.maxSelfLoopTries", pl.maxSelfLoopTries ?? 3, { min: 1, max: 10, kind: "tries" })}
     ${slider("Target Quality Score", "pipeline.targetQualityScore", Number(pl.targetQualityScore ?? 9).toFixed(1), { min: 5, max: 10, step: 0.1, kind: "score" })}
     <div class="bench-box">

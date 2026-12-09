@@ -813,7 +813,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       ${d?`<pre class="out">${w(d)}</pre>`:'<div class="muted" style="font-size:11.5px;margin-top:5px">No completion output yet.</div>'}
     </div>`,j=s.error?`<div class="err">${w(s.error)}</div>`:"";return`<div class="insp ${f?"":"inline"}" data-insp="${w(e.id)}">
     ${g}${b}${j}${x}${y}${I}${kT(s,o)}${U}
-  </div>`}function Lw(e){return e?`<aside class="insp-drawer" role="dialog" aria-label="Worker &amp; Review Inspector">${e}</aside>`:""}var Zv=[{key:"ui",label:"UI & Look",sub:"16 independent controls \u2014 customize every look, style, and layout (no presets)"},{key:"roles",label:"Roles & High Council",sub:"High Council seats, Quick Decision seats, Swarm roles & quota guardrails"},{key:"pipeline",label:"Pipeline & Benchmarks",sub:"Pipeline stages, quality gates & per-project hive.md benchmarks"}];function dt(e,t,r,i="ui"){return`<div class="seg" role="group">${r.map(([n,o])=>`<button type="button" class="${String(n)===String(t)?"on":""}" data-act="${i}" data-key="${w(e)}" data-val="${w(n)}" aria-pressed="${String(n)===String(t)}">${w(o)}</button>`).join("")}</div>`}function _d(e,t,r=""){return`<button type="button" class="toggle${e?" on":""}" ${t} role="switch" aria-checked="${!!e}" aria-label="${w(r)}"></button>`}function xe(e,t,r,i){return`<div class="ctrl-row">
+  </div>`}function Lw(e){return e?`<aside class="insp-drawer" role="dialog" aria-label="Worker &amp; Review Inspector">${e}</aside>`:""}var Zv=[{key:"ui",label:"UI & Look",sub:"Customize colors, surfaces, layout, and panel density"},{key:"roles",label:"Roles & High Council",sub:"High Council seats, Quick Decision seats, Swarm roles & quota guardrails"},{key:"pipeline",label:"Pipeline & Benchmarks",sub:"Pipeline stages, quality gates & per-project hive.md benchmarks"}];function dt(e,t,r,i="ui"){return`<div class="seg" role="group">${r.map(([n,o])=>`<button type="button" class="${String(n)===String(t)?"on":""}" data-act="${i}" data-key="${w(e)}" data-val="${w(n)}" aria-pressed="${String(n)===String(t)}">${w(o)}</button>`).join("")}</div>`}function _d(e,t,r=""){return`<button type="button" class="toggle${e?" on":""}" ${t} role="switch" aria-checked="${!!e}" aria-label="${w(r)}"></button>`}function xe(e,t,r,i){return`<div class="ctrl-row">
     <div class="cl"><div class="ctrl-lbl">${e?`${e}. `:""}${t}</div>${r?`<div class="ctrl-desc">${r}</div>`:""}</div>
     <div class="cc">${i}</div>
   </div>`}function ir(e,t,r){let i=xw(t,r).map(n=>`<option value="${w(n.value)}"${n.value===t?" selected":""}>${w(n.label)}</option>`).join("");return`<select class="select-box" data-roles="${w(e)}" aria-label="${w(e)}">${i}</select>`}function Vv(e,t){let r=Number(t);return e==="reserve"?`${r}% (reserves ${100-r}%)`:e==="tries"?`${r} ${r===1?"try":"tries"}`:e==="score"?`${r.toFixed(1)} / 10`:`${r}%`}function wd(e,t,r,{min:i,max:n,step:o=1,kind:a="pct"}){return`<div class="slider-block">
@@ -822,7 +822,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   </div>`}function xT(e){let t=!Mv.includes(String(e.accent).toLowerCase()),r=`<div class="swatches">${Mv.map(o=>`<button type="button" class="swatch${String(e.accent).toLowerCase()===o?" on":""}" style="background:${o}" data-act="ui" data-key="accent" data-val="${o}" title="${o}" aria-label="Accent ${o}"></button>`).join("")}<input type="color" class="swatch-custom${t?" on":""}" value="${w(e.accent)}" data-ui-color="accent" title="Custom accent" aria-label="Custom accent color" />
     <span class="tpill mono">${w(e.accent)}</span></div>`,i=`<div class="pcard sf">
     <div class="set-section-title">Visual Look &amp; Style</div>
-    <div class="set-section-sub">Transform colors, surfaces, fonts, labels, and animations independently (no presets)</div>
+    <div class="set-section-sub">Adjust colors, surfaces, fonts, labels, and animations</div>
     ${xe(1,"Color Theme / Surface","Base canvas &amp; panel background",dt("theme",e.theme,[["default","Default"],["dark","Dark"],["light","Light"],["warm","Warm"],["ide","IDE"]]))}
     ${xe(2,"Accent Color","Highlights, active states &amp; progress bars",r)}
     ${xe(3,"Card &amp; Border Style","Hairline studio vs soft elevated vs framed",dt("cardStyle",e.cardStyle,[["flat","Flat"],["soft","Soft"],["framed","Framed"]]))}
@@ -834,7 +834,7 @@ container holding the app. Specify either width or maxWidth, and either height o
        <span class="tgl-lbl">\u{1F41D} Bees ${_d(e.animatedBees,'data-act="ui-toggle" data-key="animatedBees"',"Animated bees")}</span>`)}
   </div>`,n=`<div class="pcard sf">
     <div class="set-section-title">Layout &amp; Structure</div>
-    <div class="set-section-sub">Mix any sidebar, usage-bar layout, worker table, and inspector \u2014 narrow panes auto-collapse with nothing hidden</div>
+    <div class="set-section-sub">Choose sidebar, usage-bar layout, worker list, and inspector placement</div>
     ${xe(9,"Layout Width","Side pane vs full-width IDE pane",dt("layoutWidth",e.layoutWidth,[["side","Side Pane"],["full","Full-Width"]]))}
     ${xe(10,"Navigation Style","Single-screen top bar vs left sidebar",dt("navStyle",e.navStyle,[["single","Single Screen"],["sidebar","Left Sidebar"]]))}
     ${xe(11,"Project Switcher","Right of Hive Enabled vs sidebar dropdown",dt("projectSwitcher",e.projectSwitcher,[["top","Top-Right"],["sidebar","Sidebar"]]))}
@@ -842,7 +842,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     ${xe(13,"Wave Header &amp; KPIs","Standard wave box vs progress + 4 KPIs",dt("waveHeader",e.waveHeader,[["box","Wave Box"],["kpi","KPI Cards"]]))}
     ${xe(14,"Worker Board Style","Buzzing/Finished cards vs filterable table",dt("workerBoard",e.workerBoard,[["cards","Bee Cards"],["table","Table"]]))}
     ${xe(15,"Worker Inspector","Expand inline vs slide-over right drawer",dt("inspectorMode",e.inspectorMode,[["inline","Inline"],["drawer","Slide-Over"]]))}
-    <div class="note-box"><b>Zero-Loss Narrow Collapse:</b> When the panel is dragged narrower, nothing is hidden \u2014 every button, shortcut, usage bar, and card stays with the exact same look and stacks cleanly.</div>
+    <div class="note-box"><b>Responsive layout:</b> Resizing the panel narrower automatically stacks controls cleanly to fit.</div>
   </div>`;return`<div class="set-grid-2">${i}${n}</div>`}function zT(e,t){let r=e.highCouncil||{},i=e.quickDecision||{},n=e.swarmRoles||{},o=`<div class="pcard sf">
     <div class="set-section-title">High Council Settings (3-Round Read-Only Debate)</div>
     <div class="set-section-sub">Choose the exact model &amp; effort for every High Council seat</div>
@@ -887,7 +887,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       </div>
       ${b.length?Bv(b):'<div class="muted" style="font-size:11.5px">No custom commands defined in <code>hive.md</code>.</div>'}`:"",y=`<div class="pcard sf">
     <div class="set-section-title">Quality Gate Thresholds &amp; Project Benchmarks (hive.md)</div>
-    <div class="set-section-sub">Saved per project in <code>hive.md</code> (never overwrites <code>${w(t?.planFile||"planned.md")}</code>)</div>
+    <div class="set-section-sub">Saved per project in <code>hive.md</code></div>
     ${wd("Max Self-Loop Tries Before Escalation","pipeline.maxSelfLoopTries",n.maxSelfLoopTries??3,{min:1,max:10,kind:"tries"})}
     ${wd("Target Quality Score","pipeline.targetQualityScore",Number(n.targetQualityScore??9).toFixed(1),{min:5,max:10,step:.1,kind:"score"})}
     <div class="bench-box">

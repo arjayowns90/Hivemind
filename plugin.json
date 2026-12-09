@@ -1,7 +1,7 @@
 {
   "name": "hivemind",
   "displayName": "Hivemind",
-  "description": "Multi-model AI swarm orchestrator with live usage budgets, pace-line routing, Queen Bee review pipelines, and customizable workspace controls.",
+  "description": "Run Claude, Codex, Google Claude, and Gemini together from one customizable Antigravity panel — with live usage tracking, smart routing, built-in review & 3-AI debate modes, and instant pause/stop controls.",
   "version": "1.0.0",
   "author": "arjayowns90",
   "repository": "https://github.com/arjayowns90/Hivemind",
