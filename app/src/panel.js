@@ -3989,7 +3989,7 @@ async function loadBeeLog(beeId) {
 }
 
 // --- HiveMind v3.8.1 — Frosted-Pearl Halftone Micro-Dot Silk S-Ribbon Transition Engine (0% idle CPU at rest) ---
-const DOT_WAVE_BANDS = 3; // 0 = cool-pearl leading edge, 1 = pure luminous pearl core, 2 = warm champagne trailing edge
+const DOT_WAVE_BANDS = 3; // 0 = leading edge, 1 = luminous core, 2 = accent-warmed trailing edge (all theme-derived)
 const DOT_WAVE_LEVELS = 8;
 const DOT_WAVE_BUCKETS = DOT_WAVE_BANDS * DOT_WAVE_LEVELS;
 const TWO_PI = Math.PI * 2;
@@ -4043,49 +4043,125 @@ function createDotGrid(w, h, targetStep = 5.5, pad = 28) {
   return { count, baseX, baseY, normX, normY, step };
 }
 
-function pearlDotBucketColor(b, env, isDark) {
-  const band = Math.floor(b / DOT_WAVE_LEVELS);
-  const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1);
+// Theme-adaptive silk-wave palette: veil, vignette, ribbon sheen and halftone dots are all derived
+// from the live theme tokens (--bg / --surface / --accent / --text) so the transition blends into
+// every palette (amber, cyan, emerald, amethyst, sakura, sandstone) in both light and dark mode.
+const WAVE_FALLBACK = {
+  dark: { bg: [12, 13, 16], surface: [20, 22, 27], accent: [221, 162, 54], text: [243, 244, 246] },
+  light: { bg: [248, 249, 251], surface: [255, 255, 255], accent: [221, 162, 54], text: [17, 24, 39] },
+};
+let wavePaletteCache = null;
+let wavePaletteKey = '';
 
+function parseCssColor(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (!v) return null;
+  if (v[0] === '#') {
+    let hex = v.slice(1);
+    if (hex.length === 3 || hex.length === 4) hex = hex.slice(0, 3).split('').map((c) => c + c).join('');
+    if (hex.length !== 6 && hex.length !== 8) return null;
+    const n = parseInt(hex.slice(0, 6), 16);
+    return Number.isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = v.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/);
+  if (!m) return null;
+  const rgb = [m[1], m[2], m[3]].map((x) => Math.max(0, Math.min(255, Math.round(Number(x)))));
+  return rgb.some((x) => Number.isNaN(x)) ? null : rgb;
+}
+
+function mixRgb(a, b, t) {
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+}
+
+function rgbaStr(c, a) {
+  return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + Math.max(0, a).toFixed(3) + ')';
+}
+
+function readThemeWavePalette() {
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
+  const isDark = root?.dataset?.theme !== 'light';
+  const key = (isDark ? 'd' : 'l') + '|' + (root?.dataset?.palette || '') + '|' + (root?.getAttribute('style') || '');
+  if (wavePaletteCache && key === wavePaletteKey) return wavePaletteCache;
+
+  const fb = isDark ? WAVE_FALLBACK.dark : WAVE_FALLBACK.light;
+  let cs = null;
+  try { cs = root ? getComputedStyle(root) : null; } catch { cs = null; }
+  const tok = (name) => (cs ? parseCssColor(cs.getPropertyValue(name)) : null);
+  const bg = tok('--bg') || fb.bg;
+  const surface = tok('--surface') || tok('--panel') || fb.surface;
+  const accent = tok('--accent') || fb.accent;
+  const text = tok('--text') || fb.text;
+
+  let pal;
   if (isDark) {
-    let r, g, bl;
-    if (band === 0) {
-      r = Math.round(168 + (226 - 168) * k);
-      g = Math.round(178 + (234 - 178) * k);
-      bl = Math.round(204 + (250 - 204) * k);
-    } else if (band === 2) {
-      r = Math.round(202 + (248 - 202) * k);
-      g = Math.round(190 + (236 - 190) * k);
-      bl = Math.round(172 + (214 - 172) * k);
-    } else {
-      r = Math.round(212 + (255 - 212) * k);
-      g = Math.round(216 + (254 - 216) * k);
-      bl = Math.round(228 + (252 - 228) * k);
-    }
-    const alpha = Math.min(0.76, (0.06 + Math.pow(k, 1.35) * 0.68) * env);
-    return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
+    // Deep veil from the theme's own surfaces + ~6% accent warmth (zero cold slate cast).
+    const veil = mixRgb(mixRgb(bg, surface, 0.35), accent, 0.06);
+    const pearl = mixRgb(text, [255, 255, 255], 0.35);
+    const lead = mixRgb(pearl, accent, 0.06);
+    const core = mixRgb(pearl, accent, 0.10);
+    const trail = mixRgb(pearl, accent, 0.24);
+    pal = {
+      isDark,
+      veil,
+      vignetteIn: mixRgb(veil, mixRgb(text, accent, 0.5), 0.07),
+      vignetteOut: mixRgb(veil, [0, 0, 0], 0.45),
+      sheen: [mixRgb(pearl, accent, 0.12), mixRgb(pearl, accent, 0.20), mixRgb(pearl, accent, 0.26)],
+      bands: [
+        [mixRgb(veil, lead, 0.72), lead],
+        [mixRgb(veil, core, 0.80), core],
+        [mixRgb(veil, trail, 0.76), trail],
+      ],
+      coreHighlight: null,
+    };
+  } else {
+    // Soft frosted veil from --bg/--surface + ~3.5% accent (ivory on amber/sandstone, mint on emerald...).
+    const veil = mixRgb(mixRgb(bg, surface, 0.5), accent, 0.035);
+    const ink = (t, acc) => mixRgb(mixRgb(text, veil, t), accent, acc);
+    pal = {
+      isDark,
+      veil,
+      vignetteIn: mixRgb(surface, [255, 255, 255], 0.6),
+      vignetteOut: mixRgb(mixRgb(veil, text, 0.05), accent, 0.04),
+      sheen: [mixRgb(surface, accent, 0.03), mixRgb(surface, accent, 0.05), mixRgb(surface, accent, 0.09)],
+      bands: [
+        [ink(0.66, 0.06), ink(0.84, 0.08)],
+        [ink(0.68, 0.08), ink(0.86, 0.10)],
+        [ink(0.68, 0.20), ink(0.84, 0.26)],
+      ],
+      coreHighlight: mixRgb(surface, accent, 0.04),
+    };
   }
 
-  if (band === 1 && k > 0.74) {
-    const a = Math.min(0.96, (0.60 + (k - 0.74) * 1.4) * env);
-    return `rgba(255,255,255,${a.toFixed(3)})`;
+  const buckets = new Array(DOT_WAVE_BUCKETS);
+  for (let b = 0; b < DOT_WAVE_BUCKETS; b++) {
+    const band = Math.floor(b / DOT_WAVE_LEVELS);
+    const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1);
+    const [lo, hi] = pal.bands[band];
+    buckets[b] = mixRgb(lo, hi, k);
   }
-  let r, g, bl;
-  if (band === 0) {
-    r = Math.round(168 + (214 - 168) * k);
-    g = Math.round(172 + (218 - 172) * k);
-    bl = Math.round(188 + (232 - 188) * k);
-  } else if (band === 2) {
-    r = Math.round(192 + (232 - 192) * k);
-    g = Math.round(180 + (222 - 180) * k);
-    bl = Math.round(176 + (214 - 176) * k);
-  } else {
-    r = Math.round(172 + (222 - 172) * k);
-    g = Math.round(172 + (222 - 172) * k);
-    bl = Math.round(182 + (230 - 182) * k);
+  pal.buckets = buckets;
+
+  wavePaletteCache = pal;
+  wavePaletteKey = key;
+  return pal;
+}
+
+function pearlDotBucketColor(b, env, pal) {
+  const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1);
+  if (pal.isDark) {
+    const alpha = Math.min(0.76, (0.06 + Math.pow(k, 1.35) * 0.68) * env);
+    return rgbaStr(pal.buckets[b], alpha);
+  }
+  const band = Math.floor(b / DOT_WAVE_LEVELS);
+  if (band === 1 && k > 0.74 && pal.coreHighlight) {
+    return rgbaStr(pal.coreHighlight, Math.min(0.96, (0.60 + (k - 0.74) * 1.4) * env));
   }
   const alpha = Math.min(0.68, (0.12 + Math.pow(k, 1.15) * 0.54) * env);
-  return `rgba(${r},${g},${bl},${alpha.toFixed(3)})`;
+  return rgbaStr(pal.buckets[b], alpha);
 }
 
 function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
@@ -4093,26 +4169,21 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
   veilAlpha,
   ribbonEnv,
   ribbonPos,
-  isDark,
   seed,
+  palette = null,
 }) {
+  const pal = palette || readThemeWavePalette();
+  const isDark = pal.isDark;
   if (veilAlpha > 0.004) {
-    ctx.fillStyle = isDark
-      ? `rgba(18, 21, 29, ${Math.min(0.94, veilAlpha).toFixed(3)})`
-      : `rgba(243, 242, 246, ${Math.min(0.94, veilAlpha).toFixed(3)})`;
+    ctx.fillStyle = rgbaStr(pal.veil, Math.min(0.94, veilAlpha));
     ctx.fillRect(0, 0, w, h);
 
     const edgeGrad = ctx.createRadialGradient(
       w * 0.5, h * 0.48, Math.min(w, h) * 0.15,
       w * 0.5, h * 0.48, Math.max(w, h) * 0.78,
     );
-    if (isDark) {
-      edgeGrad.addColorStop(0, `rgba(34, 39, 54, ${(0.12 * veilAlpha).toFixed(3)})`);
-      edgeGrad.addColorStop(1, `rgba(10, 12, 18, ${(0.22 * veilAlpha).toFixed(3)})`);
-    } else {
-      edgeGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.18 * veilAlpha).toFixed(3)})`);
-      edgeGrad.addColorStop(1, `rgba(232, 231, 238, ${(0.24 * veilAlpha).toFixed(3)})`);
-    }
+    edgeGrad.addColorStop(0, rgbaStr(pal.vignetteIn, (isDark ? 0.12 : 0.18) * veilAlpha));
+    edgeGrad.addColorStop(1, rgbaStr(pal.vignetteOut, (isDark ? 0.22 : 0.24) * veilAlpha));
     ctx.fillStyle = edgeGrad;
     ctx.fillRect(0, 0, w, h);
   }
@@ -4144,16 +4215,17 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
     const sy = cy + (along * uy + across * ty) * diagSpan;
     if (sx < -puffR || sx > w + puffR || sy < -puffR || sy > h + puffR) continue;
     const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, puffR);
+    const [s0, s1, s2] = pal.sheen;
     if (isDark) {
-      rg.addColorStop(0.00, `rgba(244, 246, 254, ${(0.072 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(0.38, `rgba(220, 226, 246, ${(0.036 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(0.74, `rgba(202, 208, 228, ${(0.012 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(1.00, 'rgba(202, 208, 228, 0)');
+      rg.addColorStop(0.00, rgbaStr(s0, 0.072 * ribbonEnv));
+      rg.addColorStop(0.38, rgbaStr(s1, 0.036 * ribbonEnv));
+      rg.addColorStop(0.74, rgbaStr(s2, 0.012 * ribbonEnv));
+      rg.addColorStop(1.00, rgbaStr(s2, 0));
     } else {
-      rg.addColorStop(0.00, `rgba(255, 255, 255, ${(0.44 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(0.36, `rgba(255, 255, 255, ${(0.22 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(0.72, `rgba(255, 253, 250, ${(0.07 * ribbonEnv).toFixed(3)})`);
-      rg.addColorStop(1.00, 'rgba(255, 255, 255, 0)');
+      rg.addColorStop(0.00, rgbaStr(s0, 0.44 * ribbonEnv));
+      rg.addColorStop(0.36, rgbaStr(s1, 0.22 * ribbonEnv));
+      rg.addColorStop(0.72, rgbaStr(s2, 0.07 * ribbonEnv));
+      rg.addColorStop(1.00, rgbaStr(s0, 0));
     }
     ctx.fillStyle = rg;
     ctx.fillRect(sx - puffR, sy - puffR, puffR * 2, puffR * 2);
@@ -4200,7 +4272,7 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
   for (let b = 0; b < DOT_WAVE_BUCKETS; b++) {
     const pts = bucketPts[b];
     if (!pts.length) continue;
-    ctx.fillStyle = pearlDotBucketColor(b, ribbonEnv, isDark);
+    ctx.fillStyle = pearlDotBucketColor(b, ribbonEnv, pal);
     ctx.beginPath();
     for (let j = 0; j < pts.length; j += 3) {
       const x = pts[j];
@@ -4342,7 +4414,6 @@ function playTopoDotWave({
     const ease = reverse ? (1 - Math.pow(1 - t, 2.0)) : (1 - Math.pow(1 - t, 2.1));
     const phase = phase0 + (reverse ? -ease * 1.4 : ease * 1.6);
     const ribbonPos = reverse ? (0.76 - 1.56 * ease) : (-0.76 + 1.56 * ease);
-    const isDark = document.documentElement.dataset.theme !== 'light';
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -4352,7 +4423,6 @@ function playTopoDotWave({
         veilAlpha: (scrimAccent ? 0.55 : 0.88) * env,
         ribbonEnv: env,
         ribbonPos,
-        isDark,
         seed,
       });
     }
@@ -4521,7 +4591,6 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 
     const paintWave = (phase, veilAlpha, ribbonEnv, ribbonPos) => {
       if (!grid) return;
-      const isDark = document.documentElement.dataset.theme !== 'light';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       if (veilAlpha > 0.004 || ribbonEnv > 0.004) {
@@ -4530,7 +4599,6 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
           veilAlpha,
           ribbonEnv,
           ribbonPos,
-          isDark,
           seed,
         });
       }
@@ -4694,7 +4762,6 @@ function runRailBloomTransition() {
       if (startT === null) startT = now;
       const elapsed = Math.max(0, now - startT);
       const t = Math.min(1, elapsed / durationMs);
-      const isDark = document.documentElement.dataset.theme !== 'light';
       const phase = phase0 + t * 1.85;
 
       if (isOpening) {
@@ -4719,7 +4786,6 @@ function runRailBloomTransition() {
             veilAlpha,
             ribbonEnv,
             ribbonPos,
-            isDark,
             seed,
           });
         }
@@ -4745,7 +4811,6 @@ function runRailBloomTransition() {
             veilAlpha,
             ribbonEnv,
             ribbonPos: -0.52 + 0.68 * ease1,
-            isDark,
             seed,
           });
         } else {
@@ -4765,7 +4830,6 @@ function runRailBloomTransition() {
               veilAlpha: 0.90 * fade,
               ribbonEnv: fade,
               ribbonPos: 0.16 + 0.62 * p2,
-              isDark,
               seed,
             });
           }
@@ -4871,7 +4935,6 @@ function playScrimPearlWave({ w, h, onPeak, durationMs = 600 } = {}) {
   let swapped = false;
 
   const paintAt = (p) => {
-    const isDark = document.documentElement.dataset.theme !== 'light';
     const rise = 0.24 + 0.70 * smoothstep(0.0, 0.24, p);
     const dissolve = 1 - smoothstep(0.56, 1.0, p);
     const veilAlpha = rise * dissolve;
@@ -4888,7 +4951,6 @@ function playScrimPearlWave({ w, h, onPeak, durationMs = 600 } = {}) {
         veilAlpha,
         ribbonEnv,
         ribbonPos,
-        isDark,
         seed,
       });
     }
