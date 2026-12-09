@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeJsonAtomic } from "../server/paths.mjs";
+import { writeJsonAtomic } from "../lib/paths.mjs";
 
 export function getConfigDir() {
   if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {

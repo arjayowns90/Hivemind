@@ -16,6 +16,7 @@ function resolveConfigDir() {
 }
 
 export function resolveSwarmStatePath() {
+  if (process.env.HIVEMIND_SWARM_STATE_PATH) return path.resolve(process.env.HIVEMIND_SWARM_STATE_PATH);
   if (process.env.CLI_SWARM_STATE) return path.resolve(process.env.CLI_SWARM_STATE);
   if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {
     return path.join(path.resolve(process.env.HIVEMIND_CONFIG_DIR.trim()), "cli_swarm_state.json");
@@ -31,8 +32,9 @@ export function resolveSwarmStatePath() {
 }
 
 export function resolveProtocolPath() {
-  if (process.env.CLI_SWARM_STATE) {
-    return path.join(path.dirname(path.resolve(process.env.CLI_SWARM_STATE)), "protocol.json");
+  const explicitSwarm = process.env.HIVEMIND_SWARM_STATE_PATH || process.env.CLI_SWARM_STATE;
+  if (explicitSwarm) {
+    return path.join(path.dirname(path.resolve(explicitSwarm)), "protocol.json");
   }
   if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {
     return path.join(path.resolve(process.env.HIVEMIND_CONFIG_DIR.trim()), "protocol.json");
@@ -179,8 +181,10 @@ function hasForbiddenShellMeta(seg) {
 function isSetProtocolToRunMode(cmd) {
   const s = String(cmd || "");
   if (!/\bhive_cli\.mjs["']?\s+set-protocol\b/i.test(s)) return false;
-  // Deny switching to full_tilt or normal (or any unverified/ambiguous mode while paused)
-  if (/--mode(?:=|\s+)["']?(wind_down|end_now)\b/i.test(s) && !/--mode(?:=|\s+)["']?(full_tilt|normal)\b/i.test(s)) {
+  // Deny switching to full_tilt, full_send, or normal (or any unverified/ambiguous mode while paused)
+  const hasPausedArg = /(?:--mode(?:=|\s+)|--protocol(?:=|\s+)|\bset-protocol\s+)["']?(wind_down|end_now)\b/i.test(s);
+  const hasRunArg = /(?:--mode(?:=|\s+)|--protocol(?:=|\s+)|\bset-protocol\s+)["']?(full_tilt|full_send|normal)\b/i.test(s);
+  if (hasPausedArg && !hasRunArg) {
     return false;
   }
   return true;
@@ -234,7 +238,7 @@ function detectHeavyLaunch(cmd) {
   if (/\bblender(\.exe)?\b/i.test(s)) {
     return { kind: "blender", label: "Blender job" };
   }
-  if (/\b(claude(\.exe)?|codex(\.exe)?|run_claude_worker\.mjs|run_codex_worker\.mjs)\b/i.test(s)) {
+  if (/\b(claude(\.exe)?|codex(\.exe)?|run_claude_worker\.mjs|run_codex_worker\.mjs|run_bee\.mjs)\b/i.test(s)) {
     return { kind: "cli_worker", label: "external AI CLI worker" };
   }
   return null;

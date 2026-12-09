@@ -1,14 +1,14 @@
 {
   "name": "hivemind",
-  "displayName": "Hivemind",
-  "description": "Run Claude, Codex, Google Claude, and Gemini together from one customizable Antigravity panel — with live usage tracking, smart routing, built-in review & 3-AI debate modes, and instant pause/stop controls.",
-  "version": "1.0.0",
+  "displayName": "HiveMind",
+  "version": "1.1.0",
+  "description": "Multi-model AI swarm orchestration plugin for Antigravity: live quota tracking across Claude, Codex, Google, and local models; customizable Gen 2 and Gen 1 Command Center layouts; 3D Queen Bee review pipeline; and hard pause/stop protocol gates.",
   "author": "arjayowns90",
   "repository": "https://github.com/arjayowns90/Hivemind",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Hivemind",
-    "Check Hivemind usage status and worker routing",
+    "Open HiveMind to view live AI usage and the Bee Board",
+    "Check HiveMind usage status and worker routing",
     "Activate Hive for this chat"
   ]
 }

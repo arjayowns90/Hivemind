@@ -1,0 +1,47 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const entry = path.join(__dirname, 'src', 'panel.js');
+const cssPath = path.join(__dirname, 'src', 'panel.css');
+
+const result = esbuild.buildSync({
+  entryPoints: [entry],
+  bundle: true,
+  format: 'esm',
+  charset: 'utf8',
+  minify: true,
+  write: false,
+});
+
+const jsBundle = result.outputFiles?.[0]?.text;
+if (!jsBundle) {
+  throw new Error('esbuild produced no output bundle for app/src/panel.js');
+}
+
+const css = fs.readFileSync(cssPath, 'utf8');
+
+// Pre-paint theme & UI-pref resolver: defaults to system/OS preference until hostContext arrives
+// so there is zero flash of the wrong color scheme, palette, or typography.
+const prePaintThemeScript = `(function(){try{var m=localStorage.getItem('hivemind_theme_mode');var t=(m==='light'||m==='dark')?m:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;var p=localStorage.getItem('hivemind_palette_theme');if(p&&p!=='amber')document.documentElement.dataset.palette=p;var raw=localStorage.getItem('hivemind_ui_prefs');if(raw){var u=JSON.parse(raw);if(u&&u.density&&u.density!=='balanced')document.documentElement.dataset.density=u.density;if(u&&u.typography&&u.typography!=='sans')document.documentElement.dataset.typo=u.typography;if(u&&u.radius&&u.radius!=='medium')document.documentElement.dataset.radius=u.radius;if(u&&u.animatedBees===false)document.documentElement.classList.add('hm-no-bee-anim');}}catch(e){var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=d;document.documentElement.style.colorScheme=d;}})();`;
+
+const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HiveMind</title>
+<script>${prePaintThemeScript}</script>
+<style>${css}</style>
+</head>
+<body>
+<div id="app"><div class="loading-state">Connecting to HiveMind…</div></div>
+<script type="module">${jsBundle}</script>
+</body>
+</html>`;
+
+fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
+fs.writeFileSync(path.join(__dirname, 'dist', 'panel.html'), html, 'utf8');
+console.log(`Built HiveMind app/dist/panel.html (${Math.round(html.length / 1024)} KB)`);

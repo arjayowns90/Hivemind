@@ -1,105 +1,137 @@
-# Hivemind
+<p align="center">
+  <img src="assets/logo.svg" alt="HiveMind Logo" width="84" height="84" />
+</p>
 
-**Hivemind** is an Antigravity plugin that lets you run **Claude, Codex (ChatGPT), Google Claude, and Gemini** together from one customizable control panel. It tracks live weekly and 5-hour usage across every account, routes work automatically without blowing past your limits, includes a built-in read-only lead reviewer (**Queen Bee**) and a 3-AI debate mode (**High Council**), gives you instant pause and emergency stop controls, and saves project settings in a simple `hive.md` file.
+<h1 align="center">HiveMind</h1>
 
-## Features
+<p align="center">
+  <strong>Multi-model AI swarm orchestrator, live usage-budget router, and customizable control panel built as an Antigravity plugin.</strong>
+</p>
 
-- **Live Usage Bars Across All Your Subscriptions:** Real-time 7-day weekly and 5-hour usage bars for ChatGPT Pro (`codex`), Claude (`claude`), Claude Fable (`fable`), Google Claude (`gclaude`), and Google Gemini (`gemini`).
-- **Automatic Smart Routing & Priority Switches:** Drag models left-to-right to set your preferred order, and mark each one as **BURN** (use freely up to the cap), **NORMAL** (pace evenly across the week), or **SAVE** (keep reserved from automatic runs). Includes an automatic 5-hour reserve for the lead reviewer (default `85%`) and a hard safety cutoff (`98%`).
-- **Four Run Modes with Real Pause & Stop Controls:**
-  - **FULL TILT** — Run independent tasks in parallel across your allowed models.
-  - **NORMAL** — Work steadily one task at a time, staying under your weekly pace.
-  - **WIND DOWN (`PAUSE WORK`)** — Let currently running workers finish cleanly, and block anything new from starting.
-  - **END NOW** — Hard emergency stop that halts running workers and blocks new actions through Antigravity hooks.
-- **Built-In Review & Multi-AI Debate Modes:**
-  - **Lead Reviewer (`Queen Bee`)** — A strictly read-only high-reasoning model that plans waves, checks quotas, and signs off finished work without editing files directly.
-  - **3-AI Debate (`High Council`) & Fast 3-AI Check (`Quick Decision`)** — Pick which Claude, Codex, and Gemini models sit in each seat to stress-test plans and catch bugs before shipping.
-  - **Configurable Quality Pipeline** — Toggle self-loop retries, automatic escalation to stronger models, 2nd-opinion audits, and priority-tier Codex runs (**Lightning Mode**).
-- **Per-Project Workspaces (`hive.md`):** Pick any project folder with your system folder picker to create or load a `hive.md` settings file. If your project already has a `planned.md` task list, Hivemind reads wave progress directly from it. Custom test/build commands inside a newly opened repo's `hive.md` require your one-time approval and automatically re-prompt if those commands change.
-- **Customizable UI:** Adjust the look and layout piece by piece — theme, accent color, card style, corner roundness, spacing, typography, labels, seasonal weather effects, animated worker bees, side panel vs. full-page layout, optional left sidebar, project picker placement, usage bar style, wave scorecards, worker table view, and slide-over review inspector. Resizing the side panel narrower automatically stacks controls to fit.
+<p align="center">
+  <em>Coordinate Claude, Codex, Google Claude, Gemini, local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp, vLLM), and a read-only lead reviewer (Queen Bee) from one live panel — with mechanical pause/stop hooks, pace-line routing, and per-project <code>hive.md</code> workspaces.</em>
+</p>
 
-## Cross-Platform Support
+---
 
-Hivemind runs natively on **Windows**, **macOS**, and **Linux** (**Node.js 22+** required):
-- Automatically detects installed `claude`, `codex`, and Chrome/Chromium/Edge binaries — uninstalled providers are neatly dimmed until installed.
-- Native folder picker on every OS (`PowerShell` on Windows, `osascript` on macOS, `zenity`/`kdialog` on Linux, plus an inline manual path input for headless/SSH/WSL environments).
-- Cross-platform process stop handling and atomic JSON config saves.
+## Highlights
 
-## Installation (Antigravity Plugin)
+- **Two Workspace Profiles (`Gen 2` Default + `Gen 1` Classic) — Every Control Independently Customizable:**
+  - **`Gen 2 · Command Center` (Default):** 3-pane workspace with left Projects sidebar, `Overview | Board | Members | Graph` sub-tabs, Task Stream Table, right-hand Model Routing & Quota rail, 6 color themes, Dot-Wave transitions, 3D `@pixi/3d` Queen Bee Holo-Card, and 8-Mode WebGL2 Inspector Scrim Diorama & Arcade.
+  - **`Gen 1 · Classic Compact`:** Stacked `LIVE WEEKLY (Day 1–7)` and `LIVE 5-HOUR LIMIT (1h–5h)` multi-bar pace charts, draggable left-to-right priority cards, `/hive /g /o /a /f /n /q /low /med /high /extra` shortcut strip, classic 4-mode protocol bar, and zero-loss narrow sidebar collapse — **while retaining 100% of Gen 2's features** (Honeycomb Graph, 3D Queen Bee Holo-Card, Board/Members, Local Models, 6 color themes, and WebGL2 Scrim Arcade).
+  - **Granular Toggles:** Every layout element and visual/3D/arcade effect can be toggled independently in **Settings**.
+- **4 Mechanical Lifecycle Protocols (`FULL TILT` · `NORMAL` · `WIND DOWN` · `END NOW`):**
+  - Enforced mechanically by `hooks/protocol_gate.mjs` (`PreToolUse` + `PreInvocation`) with isolated `protocol.json` concurrency protection and safe worker PID-tree termination on `END NOW`.
+- **Live Quota Tracking & Pace-Line Routing:**
+  - Reads live weekly & 5-hour limits across Codex rollouts, Claude stream-json taps, and optional isolated headless Google sync (`Google Login`), with `BURN` / `NORMAL` / `SAVE` locks, configurable Claude 5h Queen Reserve (default `85%`), and hard auto-skip caps (default `98%`).
+- **4-Step Autonomous Pipeline + Read-Only Multi-AI Councils:**
+  - Configure **Iterator → Auto-Escalator → 2nd-Opinion Reviewer → Queen Bee Sign-Off** alongside **High Council (3-Round Read-Only Debate)** and **Quick Decision (1-Round Parallel)** seat selectors, plus `/low`, `/med`, `/high`, and `/extra` (`xhigh`) effort overrides.
+- **Local Model Scanner & Custom Providers:**
+  - 1-click localhost scan for **Ollama (`:11434`)**, **LM Studio (`:1234`)**, **llama.cpp (`:8080`)**, and **vLLM (`:8000`)** with strict localhost-only SSRF protection, plus CLI config discovery.
+- **Safe `hive.md` Workspaces & Command Trust Gate:**
+  - Auto-tracks workspaces, creates/reads `hive.md` (and respects existing `planned.md` read-only), stores per-project quality benchmarks, and guards `## Custom Commands` with SHA-256 trust revocation whenever commands change.
 
-1. Clone or copy this repository into your Antigravity plugins folder:
-   - **Windows:** `%USERPROFILE%\.gemini\config\plugins\hivemind`
-   - **macOS / Linux:** `~/.gemini/config/plugins/hivemind`
-2. Install server dependencies, build the UI panel, and run the test suite:
-   ```bash
-   cd server
-   npm install
-   npm run build
-   npm test
-   ```
-3. Reload Antigravity plugins, then open **Hivemind** in the side panel beside your chat or as a full-page tab from Antigravity's left sidebar.
-
-## Optional: Live Claude Code Rate-Limit Hook
-
-Claude usage bars update whenever you click **Ping CLIs** or run a Claude worker through Hivemind. To keep Claude bars live during interactive Claude Code terminal sessions as well, point Claude Code's `statusLine` setting (`~/.claude/settings.json`) to Hivemind's lightweight status hook:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "node ~/.gemini/config/plugins/hivemind/hooks/claude_statusline.mjs"
-  }
-}
-```
-
-For custom headless `claude -p --verbose --output-format stream-json` pipelines, you can also pipe stdout through `node ~/.gemini/config/plugins/hivemind/hooks/claude_stream_tap.mjs --live-log <path>` to capture live rate-limit windows and 1-line progress updates.
-
-## How `hive.md` Works
-
-When you open a project folder in Hivemind, it looks for `<project>/hive.md` and creates a starter file if one doesn't exist yet (`Test:` and `Build:` start blank until you add your own commands):
-
-```markdown
-# Hivemind Project — MyProject
-
-- **Project Name:** MyProject
-- **Plan File:** planned.md
-
-## Benchmarks
-- Keep builds green with zero regressions
-- Verify changed code paths with automated tests
-
-## Custom Commands
-- Test:
-- Build:
-
-## Model Overrides
-- Default Worker Effort: inherit
-- Codex Lightning: inherit
-
-## Queen Notes
-- Architecture decisions and review checklists live here.
-```
-
-- If `planned.md` already exists in the folder, `Plan File` points to it automatically and tracks wave progress in read-only mode.
-- Custom commands in `hive.md` start **untrusted** until you review and approve them inside Hivemind; trust is tied to a SHA-256 hash of `## Custom Commands`, so any edit requires fresh approval.
+---
 
 ## Screenshots
 
-### Default View (Side Panel)
-![Default Overview](docs/screenshots/01_default_wide.png)
+### Gen 2 — Command Center (Default)
 
-### Full-Page Light Layout & Review Inspector
-![Studio Inspector View](docs/screenshots/03_studio_light_inspector.png)
+| Overview & Live Task Stream | Expanding PixiJS WebGL2 Honeycomb Graph |
+|---|---|
+| ![Gen 2 Overview Dark](docs/screenshots/01_gen2_overview_dark.png) | ![Gen 2 Honeycomb Graph](docs/screenshots/02_gen2_honeycomb_graph.png) |
 
-### Settings — UI & Look
-![Settings UI](docs/screenshots/04_settings_ui.png)
+| Worker Inspector & WebGL2 Scrim Diorama / Arcade | Models, Quota & Local Endpoint Scanner |
+|---|---|
+| ![Gen 2 Inspector and Scrim](docs/screenshots/03_gen2_inspector_arcade.png) | ![Gen 2 Models and Local Scanner](docs/screenshots/04_gen2_models_local.png) |
 
-### Settings — Roles, High Council & Routing
-![Settings Roles and High Council](docs/screenshots/05_settings_roles_council.png)
+### Unified Settings (Gen 2 / Gen 1 Profiles, Toggles, Pipeline & High Council)
 
-### Models & Quota
-![Models and Quota](docs/screenshots/06_models_quota_page.png)
+![Unified Settings](docs/screenshots/05_gen2_settings_unified.png)
 
-## License
+### Gen 1 — Classic Compact (Full Feature Parity)
 
-MIT License — Copyright (c) 2026 [arjayowns90](https://github.com/arjayowns90/Hivemind). See [LICENSE](LICENSE).
+| Stacked 7d/5h Charts, Draggable Cards & 4-Mode Bar | Honeycomb Graph inside Gen 1 | Narrow Sidebar Collapse |
+|---|---|---|
+| ![Gen 1 Classic Dark](docs/screenshots/06_gen1_classic_dark.png) | ![Gen 1 Honeycomb Graph](docs/screenshots/07_gen1_honeycomb_graph.png) | ![Gen 1 Narrow Sidebar](docs/screenshots/08_gen1_narrow_sidebar.png) |
+
+---
+
+## Quick Start
+
+### Requirements
+- **Node.js `>= 22`** (Windows, macOS, or Linux)
+- **Google Antigravity** (with plugin support enabled)
+- Optional CLIs for external workers: `claude` (Claude Code CLI), `codex` (OpenAI Codex CLI), or a local OpenAI-compatible runner (`Ollama`, `LM Studio`, `llama.cpp`, `vLLM`)
+
+### Install & Build
+
+```bash
+git clone https://github.com/arjayowns90/Hivemind.git
+cd Hivemind
+npm install
+npm run build
+npm test
+```
+
+### Load as an Antigravity Plugin
+
+Copy or symlink the repository into your Antigravity plugins directory (for example `~/.gemini/config/plugins/hivemind/`) and enable **HiveMind** in Antigravity's Plugins Manager.
+
+Antigravity automatically wires:
+- **MCP App Server:** `mcp_config.json` -> `node ${PLUGIN_ROOT}/server.mjs --data_dir=${PLUGIN_DATA}`
+- **Protocol Safety Hooks:** `hooks.json` -> `node ${PLUGIN_ROOT}/hooks/protocol_gate.mjs`
+- **Rules & Skills:** `rules/AGENTS.md`, `skills/hivemind/SKILL.md`, `skills/hive/SKILL.md`
+
+---
+
+## Direct Chat Shortcuts
+
+Manual shortcuts route a single request directly to the named model (and override `SAVE` for that one task only):
+
+| Shortcut | Target |
+|---|---|
+| `/hive` | Activate HiveMind Swarm in the current chat |
+| `/g <prompt>` | Built-in Google Claude worker |
+| `/o <prompt>` | Claude CLI Opus worker |
+| `/a <prompt>` | Codex CLI Astra worker |
+| `/f <prompt>` | Claude CLI Fable worker |
+| `/n <prompt>` | Gemini 4 Neon Swarm worker |
+| `/q <prompt>` | Read-only Queen Bee planner / reviewer |
+| `/low` · `/med` · `/high` · `/extra` | Override effort (`low` / `medium` / `high` / `xhigh`) on any worker shortcut |
+| `[context: ...]` | Instruct the coordinator to bundle named files, logs, or recent messages with the prompt |
+
+---
+
+## Architecture
+
+```text
+Hivemind/
+├── server.mjs               # Unified MCP server (44 public + app-only tools)
+├── hive_cli.mjs             # CLI for protocol, board upserts, reviews & Google sync
+├── usage_budget.mjs         # Pace-line & SAVE-lock routing engine CLI
+├── claude_stream_tap.mjs    # Stream-JSON rate-limit tap for Claude CLI workers
+├── run_bee.mjs              # Autonomous multi-try worker & escalation runner
+├── run_claude_worker.mjs    # Hardened Claude CLI worker runner (/low../extra)
+├── run_codex_worker.mjs     # Hardened Codex CLI worker runner (/low../extra)
+├── lib/                     # paths, platform_probe, settings_store, project_store,
+│                            # usage_core, swarm_core, headless_reader, cli_probe
+├── hooks/                   # protocol_gate.mjs, claude_statusline.mjs, rl_store.mjs
+├── app/
+│   ├── build.mjs            # Cross-platform esbuild bundler -> app/dist/panel.html
+│   └── src/                 # panel.js, panel.css, gen1_view.js, settings_unified.js,
+│                            # hive_graph_pixi.js, floating_queen_bee.js,
+│                            # scrim_diorama.js, scrim_pixi_gpu.js, scrim_arcade.js, games/
+├── rules/AGENTS.md          # Project-agnostic HiveMind orchestration rules
+├── skills/                  # hivemind/ and hive/ Antigravity skills
+├── smoke_test.mjs           # Isolated end-to-end test, tool-parity & privacy suite
+└── docs/screenshots/        # Clean demo screenshots (Gen 2 + Gen 1 + Settings)
+```
+
+---
+
+## Credits & License
+
+Built by **Rob (`arjayowns90`)** and **Gerbzz (`Gerbzz`)**.
+
+Released under the [MIT License](LICENSE).
