@@ -31,14 +31,18 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
   sunMid.anchor.set(0.5);
   sunCore.anchor.set(0.5);
 
-  // Layer 1: Zero-rebuild GPU TilingSprites for parallax twilight skyline & golden chevron floor strip
+  // Layer 1: Zero-rebuild GPU TilingSprites for parallax twilight skyline & golden chevron floor strip (subpixel smooth!)
   const skylineTiling = new TilingSprite({ texture: textures.skylineTile, width: 800, height: 140 });
   const groundTiling = new TilingSprite({ texture: textures.groundStrip, width: 800, height: 64 });
+  skylineTiling.roundPixels = false;
+  groundTiling.roundPixels = false;
 
   // Layer 2: Pooled GPU Sprites for clouds, pipes (ZERO Graphics.clear()!), nectar rings, pollen & bee
   const pipeLayer = new Container();
   const fxLayer = new Container();
   const textLayer = new Container();
+  pipeLayer.roundPixels = false;
+  fxLayer.roundPixels = false;
   root.addChild(skySprite, sunOuter, sunMid, sunCore, skylineTiling, pipeLayer, groundTiling, fxLayer, textLayer);
 
   const cloudPool = createSpritePool(fxLayer, textures.softDot, 16);
@@ -49,6 +53,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
 
   const beeSprite = new Sprite(textures.beeUp);
   beeSprite.anchor.set(0.5);
+  beeSprite.roundPixels = false;
   fxLayer.addChild(beeSprite);
 
   const scoreBigTxt = new Text({

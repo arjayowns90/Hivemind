@@ -561,6 +561,8 @@ function bakeCoreTextures() {
 export function createPixiScrimGpu() {
   let renderer = null;
   let stage = null;
+  let bloomMesh = null;
+  let waveMesh = null;
   let bloomUniforms = null;
   let waveUniforms = null;
   let weatherLayer = null;
@@ -658,7 +660,8 @@ export function createPixiScrimGpu() {
         });
         const bloomState = State.for2d();
         bloomState.blend = true;
-        stage.addChild(new Mesh({ geometry: bloomGeo, shader: bloomShader, state: bloomState }));
+        bloomMesh = new Mesh({ geometry: bloomGeo, shader: bloomShader, state: bloomState });
+        stage.addChild(bloomMesh);
 
         // Layer 1: GPU Instanced 5,632-Dot True 3D Perspective Silky Prismatic Wave Shader Mesh
         const { gridUv, count } = buildInstancedGridData(88, 64);
@@ -688,7 +691,8 @@ export function createPixiScrimGpu() {
         });
         const waveState = State.for2d();
         waveState.blend = true;
-        stage.addChild(new Mesh({ geometry: waveGeo, shader: waveShader, state: waveState }));
+        waveMesh = new Mesh({ geometry: waveGeo, shader: waveShader, state: waveState });
+        stage.addChild(waveMesh);
 
         // Layer 2: 100% Native PixiJS WebGL2 Weather + Critters + Hop Runner Containers (ZERO 2D overlay canvas!)
         weatherLayer = new Container();
@@ -738,35 +742,40 @@ export function createPixiScrimGpu() {
     }
   }
 
-  function renderFrame({ presetIdx, seed, phase, env, isDark, sweepCenter }) {
+  function renderFrame({ presetIdx, seed, phase, env, isDark, sweepCenter, showBgWave = true }) {
     if (!ready || !renderer || !stage) return;
-    const darkF = isDark ? 1.0 : 0.0;
+    if (bloomMesh) bloomMesh.visible = showBgWave;
+    if (waveMesh) waveMesh.visible = showBgWave;
 
-    bloomUniforms.uniforms.uPhase = phase;
-    bloomUniforms.uniforms.uEnv = env;
-    bloomUniforms.uniforms.uDark = darkF;
-    bloomUniforms.uniforms.uSeedOff[0] = seed.offA;
-    bloomUniforms.uniforms.uSeedOff[1] = seed.offB;
+    if (showBgWave) {
+      const darkF = isDark ? 1.0 : 0.0;
 
-    waveUniforms.uniforms.uRes[0] = curW;
-    waveUniforms.uniforms.uRes[1] = curH;
-    waveUniforms.uniforms.uPhase = phase;
-    waveUniforms.uniforms.uEnv = env;
-    waveUniforms.uniforms.uPreset = presetIdx;
-    waveUniforms.uniforms.uDark = darkF;
-    waveUniforms.uniforms.uHasSweep = sweepCenter !== null ? 1.0 : 0.0;
-    waveUniforms.uniforms.uSweepCenter = sweepCenter !== null ? sweepCenter : 0.5;
-    waveUniforms.uniforms.uSeedA[0] = seed.offA;
-    waveUniforms.uniforms.uSeedA[1] = seed.offB;
-    waveUniforms.uniforms.uSeedA[2] = seed.spin;
-    waveUniforms.uniforms.uSeedA[3] = seed.fxA;
-    waveUniforms.uniforms.uSeedB[0] = seed.fyA;
-    waveUniforms.uniforms.uSeedB[1] = seed.fxB;
-    waveUniforms.uniforms.uSeedB[2] = seed.fyB;
-    waveUniforms.uniforms.uSeedB[3] = seed.c1x;
-    waveUniforms.uniforms.uSeedC[0] = seed.c1y;
-    waveUniforms.uniforms.uSeedC[1] = seed.c2x;
-    waveUniforms.uniforms.uSeedC[2] = seed.c2y;
+      bloomUniforms.uniforms.uPhase = phase;
+      bloomUniforms.uniforms.uEnv = env;
+      bloomUniforms.uniforms.uDark = darkF;
+      bloomUniforms.uniforms.uSeedOff[0] = seed.offA;
+      bloomUniforms.uniforms.uSeedOff[1] = seed.offB;
+
+      waveUniforms.uniforms.uRes[0] = curW;
+      waveUniforms.uniforms.uRes[1] = curH;
+      waveUniforms.uniforms.uPhase = phase;
+      waveUniforms.uniforms.uEnv = env;
+      waveUniforms.uniforms.uPreset = presetIdx;
+      waveUniforms.uniforms.uDark = darkF;
+      waveUniforms.uniforms.uHasSweep = sweepCenter !== null ? 1.0 : 0.0;
+      waveUniforms.uniforms.uSweepCenter = sweepCenter !== null ? sweepCenter : 0.5;
+      waveUniforms.uniforms.uSeedA[0] = seed.offA;
+      waveUniforms.uniforms.uSeedA[1] = seed.offB;
+      waveUniforms.uniforms.uSeedA[2] = seed.spin;
+      waveUniforms.uniforms.uSeedA[3] = seed.fxA;
+      waveUniforms.uniforms.uSeedB[0] = seed.fyA;
+      waveUniforms.uniforms.uSeedB[1] = seed.fxB;
+      waveUniforms.uniforms.uSeedB[2] = seed.fyB;
+      waveUniforms.uniforms.uSeedB[3] = seed.c1x;
+      waveUniforms.uniforms.uSeedC[0] = seed.c1y;
+      waveUniforms.uniforms.uSeedC[1] = seed.c2x;
+      waveUniforms.uniforms.uSeedC[2] = seed.c2y;
+    }
 
     renderer.render(stage);
   }

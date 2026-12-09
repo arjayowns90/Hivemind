@@ -6571,6 +6571,15 @@ code {
   display: none;
 }
 
+.hm-scrim-wave-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 56;
+  pointer-events: none;
+  display: none;
+}
+
 .hm-scrim-hud {
   position: fixed;
   top: 14px;

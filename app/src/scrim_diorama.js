@@ -171,7 +171,7 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
-export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen }) {
+export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen, playScrimPearlWave, stopScrimPearlWave, onArcadeStateChange }) {
   const pixiGpu = createPixiScrimGpu();
   let hudEl = null;
   let hudRefs = null;
@@ -200,6 +200,9 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   let fpsLastCheck = 0;
   let measuredFps = 60;
   let avgJsMs = 1.0;
+  let smoothArcadeDt = 1 / 60;
+  let maxArcadeFrameDtMs = 0;
+  let arcadeWarmupFrames = 0;
   let plowCarveTotal = 0;
   let lastMovingFlakes = 0;
 
@@ -290,10 +293,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (hudRefs?.triggerBtn) hudRefs.triggerBtn.setAttribute('aria-expanded', dropdownOpen ? 'true' : 'false');
   }
 
-  function selectArcadeMode(nextId) {
-    const valid = ARCADE_MODES.some((m) => m.id === nextId) ? nextId : 'diorama';
-    arcadeModeId = valid;
-    setDropdownOpen(false);
+  function applyArcadeModeImmediate(valid, withOpeningHop = false) {
+    smoothArcadeDt = 1 / 60;
+    maxArcadeFrameDtMs = 0;
+    arcadeWarmupFrames = 4;
     if (pixiGpu.isReady()) {
       const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
       arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
@@ -304,11 +307,41 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (valid === 'hop') {
       arcade.setMode('hop', W, H);
       startRunner();
+      if (withOpeningHop) {
+        runner.vy = 430;
+        runner.yOff = 2;
+        emitPuff(runner.x, runnerGroundY(runner.x), -1, activeSeasonKey, 5, 1.15);
+      }
     } else {
       stopRunner();
       arcade.setMode(valid, W, H);
     }
     updateHud();
+    onArcadeStateChange?.(valid !== 'diorama');
+  }
+
+  function selectArcadeMode(nextId) {
+    const valid = ARCADE_MODES.some((m) => m.id === nextId) ? nextId : 'diorama';
+    const changed = valid !== arcadeModeId;
+    arcadeModeId = valid;
+    setDropdownOpen(false);
+    updateHud();
+    if (valid !== 'diorama') onArcadeStateChange?.(true);
+
+    if (changed && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+      playScrimPearlWave({
+        w: W,
+        h: H,
+        durationMs: 600,
+        onPeak: () => {
+          if (mode === 'open' && arcadeModeId === valid) {
+            applyArcadeModeImmediate(valid, false);
+          }
+        },
+      });
+    } else {
+      applyArcadeModeImmediate(valid, false);
+    }
   }
 
   function cycleWavePreset() {
@@ -942,12 +975,24 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function jumpRunner() {
     if (!runner.active) {
+      const wasDiorama = arcadeModeId !== 'hop';
       arcadeModeId = 'hop';
-      arcade.setMode('hop', W, H);
-      startRunner();
-      runner.vy = 430;
-      runner.yOff = 2;
-      emitPuff(runner.x, runnerGroundY(runner.x), -1, activeSeasonKey, 5, 1.15);
+      setDropdownOpen(false);
+      updateHud();
+      if (wasDiorama && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+        playScrimPearlWave({
+          w: W,
+          h: H,
+          durationMs: 600,
+          onPeak: () => {
+            if (mode === 'open' && arcadeModeId === 'hop') {
+              applyArcadeModeImmediate('hop', true);
+            }
+          },
+        });
+      } else {
+        applyArcadeModeImmediate('hop', true);
+      }
       return;
     }
     if (runner.dead) { startRunner(); return; }
@@ -1270,8 +1315,17 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     try {
       if (startTime === null) startTime = now;
       if (lastTime === null) lastTime = now;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const rawDtMs = Math.max(0.5, now - lastTime);
+      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
       lastTime = now;
+
+      // EMA-smoothed frame delta during arcade gameplay so Electron rAF jitter NEVER causes pipe judder!
+      const clampedArcadeDt = Math.min(0.025, Math.max(0.001, rawDtMs / 1000));
+      smoothArcadeDt = smoothArcadeDt * 0.72 + clampedArcadeDt * 0.28;
+      if (arcadeModeId !== 'diorama') {
+        if (arcadeWarmupFrames > 0) arcadeWarmupFrames -= 1;
+        else if (rawDtMs > maxArcadeFrameDtMs) maxArcadeFrameDtMs = rawDtMs;
+      }
 
       // Live FPS tracker
       fpsFrameCount += 1;
@@ -1325,9 +1379,9 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         const dedicatedGame = arcade.isDedicatedGame();
 
         if (dedicatedGame) {
-          // ZERO SNOW in all 6 dedicated full-area games!
+          // ZERO SNOW & ZERO 5,632-dot background wave GPU overhead in all 6 dedicated full-area games!
           if (weatherLayer) weatherLayer.visible = false;
-          arcade.stepAndRender(dt, W, H, arcadeLayer, textures, pixiGpu.bakePixelTexture);
+          arcade.stepAndRender(smoothArcadeDt, W, H, arcadeLayer, textures, pixiGpu.bakePixelTexture);
           if (arcadeLayer) arcadeLayer.alpha = sceneAlpha;
         } else {
           if (arcadeLayer) arcadeLayer.visible = false;
@@ -1336,16 +1390,17 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
             weatherLayer.alpha = sceneAlpha;
           }
           stepAndRenderWeatherPixi(dt, now * 0.001, activeSeasonKey, sceneAlpha);
-          stepAndRenderRunnerPixi(dt, sceneAlpha);
+          stepAndRenderRunnerPixi(runner.active ? smoothArcadeDt : dt, sceneAlpha);
         }
 
         pixiGpu.renderFrame({
           presetIdx: Math.max(0, wavePresetIdx),
           seed: waveSeed,
           phase: wavePhase,
-          env: dedicatedGame ? 0.05 * sceneAlpha : waveEnv,
+          env: dedicatedGame ? 0 : waveEnv,
           isDark: dedicatedGame ? true : isDark,
           sweepCenter,
+          showBgWave: !dedicatedGame,
         });
       }
 
@@ -1404,6 +1459,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function dismiss(duration = 360) {
+    stopScrimPearlWave?.();
     if (mode === 'idle' || isReducedMotion()) { stop(); return; }
     savePackState();
     stopRunner();
@@ -1418,6 +1474,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function stop() {
+    stopScrimPearlWave?.();
     savePackState();
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
     mode = 'idle';
@@ -1428,9 +1485,11 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     setDropdownOpen(false);
     stopRunner();
     critters.reset();
+    arcadeModeId = 'diorama';
     arcade.setMode('diorama', W, H);
     pixiGpu.hide();
     if (hudEl) hudEl.style.display = 'none';
+    onArcadeStateChange?.(false);
   }
 
   function pause() {
@@ -1449,9 +1508,19 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function refreshPrefs() {
     if (mode === 'open') {
-      syncSizeAndField(true);
-      if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
-      else critters.reset();
+      const nextSeason = getSeason();
+      const seasonChanged = nextSeason !== activeSeasonKey;
+      const applyPrefs = () => {
+        if (mode !== 'open') return;
+        syncSizeAndField(true);
+        if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
+        else critters.reset();
+      };
+      if (seasonChanged && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+        playScrimPearlWave({ w: W, h: H, durationMs: 600, onPeak: applyPrefs });
+      } else {
+        applyPrefs();
+      }
     }
   }
 
@@ -1465,6 +1534,8 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       fps: measuredFps,
       frameCount: totalFrames,
       avgJsMs: Number(avgJsMs.toFixed(2)),
+      maxFrameDtMs: Number(maxArcadeFrameDtMs.toFixed(2)),
+      bgWaveHidden: arcade.isDedicatedGame(),
       movingFlakes: lastMovingFlakes,
       sprayCount: spray.length,
       plowCarveTotal: Number(plowCarveTotal.toFixed(2)),
@@ -1575,6 +1646,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     selectArcadeMode,
     cycleWavePreset,
     getArcadeMode: () => arcadeModeId,
+    isArcadePlaying: () => mode === 'open' && arcadeModeId !== 'diorama',
     isArcadeCapturingPointer: () => arcadeModeId !== 'diorama' || dropdownOpen,
     getPreset: () => wavePreset,
     isActive: () => mode !== 'idle',

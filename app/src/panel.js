@@ -3250,6 +3250,7 @@ function render() {
 
   const dropdownPortalHtml = renderActiveDropdownPortal();
 
+  domRenderCount += 1;
   root.innerHTML = `
     <div class="hm-layout ${showRail ? '' : 'no-rail'}">
       ${renderSidebar(swarm)}
@@ -3306,7 +3307,23 @@ function render() {
   }
 }
 
-// --- Server RPC & Polling ---
+// --- Server RPC & Polling (Zero Mid-Game DOM Rebuilds + Content-Hash Skip!) ---
+let deferredPollPayload = null;
+let lastPollContentSig = '';
+let domRenderCount = 0;
+
+function flushDeferredPoll() {
+  if (!deferredPollPayload || busy || inspectorClosing || stageTransitionActive || scrimDiorama?.isArcadePlaying?.()) return;
+  const next = deferredPollPayload;
+  deferredPollPayload = null;
+  const sig = JSON.stringify(next);
+  payload = next;
+  if (sig !== lastPollContentSig) {
+    lastPollContentSig = sig;
+    render();
+  }
+}
+
 async function runTool(name, args = {}) {
   if (busy) return { ok: false, error: 'Busy' };
   busy = true;
@@ -3319,6 +3336,8 @@ async function runTool(name, args = {}) {
     }
     if (res?.structuredContent?.usage && res?.structuredContent?.swarm) {
       payload = res.structuredContent;
+      deferredPollPayload = null;
+      lastPollContentSig = JSON.stringify(payload);
       return { ok: true, structured: res.structuredContent };
     }
     return { ok: true, structured: res?.structuredContent || null };
@@ -3338,8 +3357,21 @@ async function pollSnapshot() {
   try {
     const res = await app.callServerTool({ name: 'usage_swarm_snapshot', arguments: {} });
     if (mutationVersion === version && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+      const nextPayload = res.structuredContent;
+      // NEVER rebuild 200+ DOM rows via root.innerHTML while playing any arcade game (zero Flappy Bee pipe stutter!)
+      if (scrimDiorama?.isArcadePlaying?.()) {
+        deferredPollPayload = nextPayload;
+        payload = nextPayload;
+        return;
+      }
+      const nextSig = JSON.stringify(nextPayload);
+      if (nextSig === lastPollContentSig) {
+        payload = nextPayload;
+        return;
+      }
       const previous = findBeeById(selectedBeeId);
-      payload = res.structuredContent;
+      payload = nextPayload;
+      lastPollContentSig = nextSig;
       const current = findBeeById(selectedBeeId);
       if (previous && current && ['status', 'solAttempts', 'escalatedToAstra', 'log'].some((f) => previous[f] !== current[f])) {
         if (previous.log !== current.log) selectedBeeLog = null;
@@ -3369,7 +3401,7 @@ async function loadProofThumbnails(items) {
     } catch {
       proofImageCache.set(item.path, { status: 'error', name: item.name });
     }
-    render();
+    if (!scrimDiorama?.isArcadePlaying?.()) render();
   }
 }
 
@@ -3377,7 +3409,7 @@ async function loadBeeLog(beeId) {
   const reqId = ++logRequest;
   logStatus = 'Loading log…';
   logPathStatus = '';
-  render();
+  if (!scrimDiorama?.isArcadePlaying?.()) render();
   try {
     const res = await app.callServerTool({ name: 'app_read_bee_log', arguments: { beeId } });
     if (reqId !== logRequest) return;
@@ -3392,7 +3424,7 @@ async function loadBeeLog(beeId) {
     if (reqId !== logRequest) return;
     logStatus = 'Could not load the detailed log.';
   }
-  render();
+  if (!scrimDiorama?.isArcadePlaying?.()) render();
 }
 
 // --- HiveMind v3.7.2 — Frosted-Pearl Halftone Micro-Dot Silk S-Ribbon Transition Engine (0% idle CPU at rest) ---
@@ -4244,13 +4276,150 @@ function runRailBloomTransition() {
   }
 }
 
+// --- v3.8.1 Inspector Scrim Mode-Switch Frosted-Pearl Silk S-Ribbon Transition (0% idle CPU at rest) ---
+// Scoped strictly over the Inspector Scrim canvas (z-index: 56 — above WebGL scrim z:50, below HUD pill z:62).
+let scrimWaveCanvasEl = null;
+let scrimWaveRaf = null;
+let scrimWaveToken = 0;
+
+function stopScrimPearlWave() {
+  scrimWaveToken += 1;
+  if (scrimWaveRaf !== null) {
+    cancelAnimationFrame(scrimWaveRaf);
+    scrimWaveRaf = null;
+  }
+  if (scrimWaveCanvasEl) {
+    const ctx = scrimWaveCanvasEl.getContext('2d');
+    if (ctx && scrimWaveCanvasEl.width > 0 && scrimWaveCanvasEl.height > 0) {
+      ctx.clearRect(0, 0, scrimWaveCanvasEl.width, scrimWaveCanvasEl.height);
+    }
+    scrimWaveCanvasEl.style.display = 'none';
+    scrimWaveCanvasEl.width = 0;
+    scrimWaveCanvasEl.height = 0;
+  }
+}
+
+function ensureScrimWaveCanvas() {
+  if (!scrimWaveCanvasEl) {
+    scrimWaveCanvasEl = document.createElement('canvas');
+    scrimWaveCanvasEl.id = 'hm-scrim-wave-canvas';
+    scrimWaveCanvasEl.className = 'hm-scrim-wave-canvas';
+    scrimWaveCanvasEl.setAttribute('aria-hidden', 'true');
+    scrimWaveCanvasEl.style.display = 'none';
+    document.body.appendChild(scrimWaveCanvasEl);
+  }
+  return scrimWaveCanvasEl;
+}
+
+function playScrimPearlWave({ w, h, onPeak, durationMs = 600 } = {}) {
+  stopScrimPearlWave();
+  if (reducedMotionQuery?.matches || typeof window === 'undefined' || !w || !h || w < 32 || h < 32) {
+    onPeak?.();
+    return;
+  }
+
+  const canvas = ensureScrimWaveCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    onPeak?.();
+    return;
+  }
+
+  const token = scrimWaveToken;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const cw = Math.max(1, Math.round(w));
+  const ch = Math.max(1, Math.round(h));
+  canvas.style.left = '0px';
+  canvas.style.top = '0px';
+  canvas.style.width = `${cw}px`;
+  canvas.style.height = `${ch}px`;
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  canvas.style.display = 'block';
+
+  const grid = createDotGrid(cw, ch, 5.5, 24);
+  const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+  const phase0 = (Date.now() % 6283) / 1000;
+  const seed = nextPearlWaveSeed();
+  let startTime = null;
+  let swapped = false;
+
+  const paintAt = (p) => {
+    const isDark = document.documentElement.dataset.theme !== 'light';
+    // 0..26% (~155ms): frosted pearl rises smoothly to peak -> swaps scrim mode invisibly -> 26..100%: glides & dissolves!
+    const rise = 0.24 + 0.70 * smoothstep(0.0, 0.24, p);
+    const dissolve = 1 - smoothstep(0.56, 1.0, p);
+    const veilAlpha = rise * dissolve;
+    const ribbonEnv = smoothstep(0.0, 0.14, p) * (1 - smoothstep(0.64, 1.0, p));
+    const glideEase = 1 - Math.pow(1 - Math.min(1, p / 0.90), 1.65);
+    const ribbonPos = -0.66 + 1.44 * glideEase;
+    const phase = phase0 + p * 1.9;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    if (veilAlpha > 0.004 || ribbonEnv > 0.004) {
+      paintPearlSilkRibbon(ctx, cw, ch, grid, bucketPts, {
+        phase,
+        veilAlpha,
+        ribbonEnv,
+        ribbonPos,
+        isDark,
+        seed,
+      });
+    }
+  };
+
+  // Frame 0 painted immediately on the trigger tick (zero 16ms stall!)
+  paintAt(0.04);
+
+  const frame = (now) => {
+    if (token !== scrimWaveToken) return;
+    if (startTime === null) startTime = now;
+    const elapsed = Math.max(0, now - startTime);
+    const p = Math.min(1, elapsed / durationMs);
+
+    if (!swapped && p >= 0.26) {
+      swapped = true;
+      onPeak?.();
+    }
+
+    paintAt(p);
+
+    if (p >= 1) {
+      if (!swapped) {
+        swapped = true;
+        onPeak?.();
+      }
+      stopScrimPearlWave();
+      return;
+    }
+    scrimWaveRaf = requestAnimationFrame(frame);
+  };
+
+  scrimWaveRaf = requestAnimationFrame(frame);
+}
+
 // --- v3.5 Elevated Inspector Scrim Diorama (PixiJS WebGL2 3D Waves + Seasonal Snowpack + Woodland Critters + Runner) ---
 scrimDiorama = createInspectorScrimDiorama({
   getSeason: () => resolveEffectiveSeason(),
   getCrittersEnabled: () => scrimCrittersEnabled,
   isReducedMotion: () => Boolean(reducedMotionQuery?.matches),
   isInspectorOpen: () => Boolean(selectedBeeId),
+  playScrimPearlWave,
+  stopScrimPearlWave,
+  onArcadeStateChange: (playing) => {
+    if (!playing) flushDeferredPoll();
+  },
 });
+
+if (typeof window !== 'undefined') {
+  window.__hivemindPanelDiag = () => ({
+    domRenderCount,
+    deferredPollPending: Boolean(deferredPollPayload),
+    isArcadePlaying: Boolean(scrimDiorama?.isArcadePlaying?.()),
+  });
+  window.__hivemindTriggerPoll = () => pollSnapshot();
+}
 
 // --- v3.5 Draggable Floating 3D Queen Bee Companion Node ---
 floatingQueen = createFloatingQueenBee({
@@ -5349,7 +5518,14 @@ document.addEventListener('click', (e) => {
 // --- MCP App Host Handshake ---
 app.ontoolresult = (result) => {
   if (result?.structuredContent?.usage && result?.structuredContent?.swarm) {
+    if (scrimDiorama?.isArcadePlaying?.()) {
+      deferredPollPayload = result.structuredContent;
+      payload = result.structuredContent;
+      return;
+    }
     payload = result.structuredContent;
+    deferredPollPayload = null;
+    lastPollContentSig = JSON.stringify(payload);
     render();
   }
 };
