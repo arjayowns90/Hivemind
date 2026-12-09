@@ -1,0 +1,118 @@
+name: PR Verify & Trusted Auto-Merge
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify:
+    name: Build, Regression Guard & Smoke/Privacy Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR merge commit (tests exact merged result with main)
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Guard required unified HiveMind files (zero accidental deletions)
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const required = [
+              "server.mjs",
+              "hive_cli.mjs",
+              "usage_budget.mjs",
+              "hooks.json",
+              "hooks/protocol_gate.mjs",
+              "hooks/rl_store.mjs",
+              "lib/paths.mjs",
+              "lib/platform_probe.mjs",
+              "lib/settings_store.mjs",
+              "lib/project_store.mjs",
+              "lib/usage_core.mjs",
+              "lib/swarm_core.mjs",
+              "app/build.mjs",
+              "app/src/panel.js",
+              "app/src/gen1_view.js",
+              "app/src/settings_unified.js",
+              "rules/AGENTS.md",
+              "smoke_test.mjs",
+            ];
+            const missing = required.filter((f) => !fs.existsSync(f));
+            if (missing.length) {
+              console.error("REGRESSION: Missing required unified files:", missing.join(", "));
+              process.exit(1);
+            }
+            console.log("All", required.length, "required unified files present.");
+          '
+
+      - name: Build bundled panel (cross-platform esbuild)
+        run: npm run build
+
+      - name: Run full unified smoke, MCP 44-tool parity & privacy scan
+        run: npm test
+
+  auto-merge:
+    name: Auto-Merge Trusted Clean PR
+    needs: [verify]
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.user.login == 'Gerbzz' || github.event.pull_request.user.login == 'arjayowns90')
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Verify zero merge conflicts and auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MERGEABLE="UNKNOWN"
+          STATE="UNKNOWN"
+          for i in 1 2 3 4 5 6; do
+            INFO=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json mergeable,mergeStateStatus,state,isDraft)
+            MERGEABLE=$(echo "$INFO" | jq -r '.mergeable')
+            STATE=$(echo "$INFO" | jq -r '.mergeStateStatus')
+            PR_STATE=$(echo "$INFO" | jq -r '.state')
+            IS_DRAFT=$(echo "$INFO" | jq -r '.isDraft')
+            echo "Attempt $i: state=$PR_STATE draft=$IS_DRAFT mergeable=$MERGEABLE mergeStateStatus=$STATE"
+            if [ "$PR_STATE" != "OPEN" ] || [ "$IS_DRAFT" = "true" ]; then
+              echo "PR is no longer open/ready — skipping."
+              exit 0
+            fi
+            if [ "$MERGEABLE" != "UNKNOWN" ]; then
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "$MERGEABLE" = "MERGEABLE" ] && { [ "$STATE" = "CLEAN" ] || [ "$STATE" = "UNSTABLE" ] || [ "$STATE" = "HAS_HOOKS" ]; }; then
+            echo "All checks passed with zero conflicts — auto-merging PR #$PR_NUMBER..."
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --merge
+            echo "Auto-merged PR #$PR_NUMBER cleanly."
+          else
+            echo "Not cleanly mergeable (mergeable=$MERGEABLE, state=$STATE) — skipping auto-merge."
+            gh pr comment "$PR_NUMBER" --repo "$REPO" --body "Auto-merge skipped: checks passed, but this PR has merge conflicts or is not cleanly mergeable (\`mergeable=$MERGEABLE\`, \`state=$STATE\`). Please rebase onto \`origin/main\` and push again."
+            exit 1
+          fi
