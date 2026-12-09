@@ -613,7 +613,7 @@ const CMD_KEY = `<div class="cmd-key" title="Direct chat shortcuts (override SAV
   <span class="ck" title="Neon: Gemini 4 Neon Swarm worker"><i class="ck-dot" style="background:#3b82f6"></i><code>/n</code> Neon</span>
   <span class="ck" title="Queen Bee (strictly read-only)"><i class="ck-dot" style="background:#f43f5e"></i><code>/q</code> Queen (R/O)</span>
   <span class="ck-sep">|</span>
-  <span class="ck" title="Add /h right after any worker shortcut for High effort"><code>/h</code> High</span>
+  <span class="ck" title="Add /low, /med, /high, or /extra right after any worker shortcut to override effort (shorthand /l /m /h /x also supported)"><code>/low</code> <code>/med</code> <code>/high</code> <code>/extra</code></span>
   <span class="ck" title="Coordinator gathers the named chat/files/logs first and attaches them to the prompt"><code>[context: …]</code></span>
 </div>`;
 

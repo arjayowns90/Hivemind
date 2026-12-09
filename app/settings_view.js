@@ -120,7 +120,7 @@ function rolesTab(rc, catalog) {
     <div class="set-section-sub">Configure every Hivemind worker, Queen Bee, reserve &amp; failover rule</div>
     ${row("", "Queen Bee (Read-Only Reviewer)", "Plans, budgets quotas &amp; signs off waves", modelSelect("swarmRoles.queenBee", sr.queenBee, catalog))}
     ${row("", `Acting Queen Fallback (≥ ${esc(sr.hardQuotaCapPct ?? 98)}%)`, "Takes over review if the Queen's 5h window hits the cap", modelSelect("swarmRoles.actingQueenFallback", sr.actingQueenFallback, catalog))}
-    ${row("", "Default Worker Effort", "Applies to autonomous workers (override with /h)", seg("swarmRoles.defaultWorkerEffort", sr.defaultWorkerEffort, [["low", "Low"], ["medium", "Medium"], ["high", "High"]], "roles-seg"))}
+    ${row("", "Default Worker Effort", "Applies to autonomous workers (override with /low, /med, /high, or /extra)", seg("swarmRoles.defaultWorkerEffort", sr.defaultWorkerEffort, [["low", "Low"], ["medium", "Med"], ["high", "High"], ["xhigh", "Extra"]], "roles-seg"))}
     ${row("", "Codex Lightning Mode", "Priority tier on heavy tasks / BURN headroom", seg("swarmRoles.codexLightning", sr.codexLightning, [["off", "Off"], ["queen_decides", "Queen Decides"], ["burn_only", "BURN Only"]], "roles-seg"))}
     <div style="margin-top:10px;padding-top:2px;border-top:1px solid var(--border)">
       ${slider("Claude 5h Queen Reserve Cutoff", "swarmRoles.claudeQueenReservePct", sr.claudeQueenReservePct ?? 85, { min: 50, max: 95, kind: "reserve" })}

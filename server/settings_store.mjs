@@ -140,7 +140,7 @@ export const DEFAULT_ROLES_CONFIG = Object.freeze({
   }),
 });
 
-const EFFORT_ENUM = ["low", "medium", "high"];
+const EFFORT_ENUM = ["low", "medium", "high", "xhigh"];
 const LIGHTNING_ENUM = ["off", "queen_decides", "burn_only"];
 const MODEL_ID_RE = /^[a-zA-Z0-9._:/ -]{2,80}$/;
 

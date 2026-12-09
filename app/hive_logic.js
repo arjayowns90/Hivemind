@@ -242,7 +242,7 @@ export const MODEL_FAMILIES = [
   { base: "gemini-4-neon", label: "Gemini 4 Neon", short: "Neon 4", provider: "gemini" },
   { base: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", short: "Hydrogen 4", provider: "gemini" },
 ];
-export const EFFORTS = ["low", "medium", "high"];
+export const EFFORTS = ["low", "medium", "high", "xhigh"];
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 
 /** Parse "fable-5.2-high" -> { family, effort }. Unknown ids keep a readable label. */

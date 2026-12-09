@@ -42,13 +42,13 @@ Configured in `roles_config.json` (surfaced in `hivemind_status` text and struct
 - **First-run command trust prompt (mandatory):** Newly opened projects default to `trustedCommands: false`. Before executing any custom build, test, or shell command defined in a project's `hive.md`, prompt the user to review and approve/trust that folder's commands in Hivemind first.
 
 ## Direct Slash Shortcuts (Manual Routing)
-Manual shortcuts override `SAVE` for that single requested task only. Add `/h` right after a worker shortcut to raise effort from `medium` to `high`. Any `[context: ...]` directive instructs the coordinator to gather and attach that context first:
+Manual shortcuts override `SAVE` for that single requested task only. Add `/low`, `/med`, `/high`, or `/extra` (maps to `xhigh`; shorthands `/l`, `/m`, `/h`, `/x` also supported) right after any worker shortcut to override effort for that task. Any `[context: ...]` directive instructs the coordinator to gather and attach that context first:
 - `/hive` — Activate Hivemind's built-in Swarm session in the current chat so built-in `gemini` and `gclaude` pools are unlocked alongside CLI workers.
-- `/g <prompt>` — Built-in Google Claude (`gclaude`) subagent worker.
-- `/o <prompt>` — Claude CLI Opus worker (`medium` default, `high` with `/o /h`).
-- `/a <prompt>` — Codex CLI Astra worker (`medium` default, `high` with `/a /h`).
-- `/f <prompt>` — Claude CLI Fable worker (`medium` default, `high` with `/f /h`).
-- `/n <prompt>` — Gemini Swarm worker (`gemini-4-neon-medium` default, `gemini-4-neon-high` with `/n /h`).
+- `/g <prompt>` — Built-in Google Claude (`gclaude`) subagent worker (supports `/low`, `/med`, `/high`, `/extra`).
+- `/o <prompt>` — Claude CLI Opus worker (`medium` default; supports `/o /low`, `/o /med`, `/o /high`, `/o /extra` → `xhigh`).
+- `/a <prompt>` — Codex CLI Astra worker (`medium` default; supports `/a /low`, `/a /med`, `/a /high`, `/a /extra` → `xhigh`).
+- `/f <prompt>` — Claude CLI Fable worker (`medium` default; supports `/f /low`, `/f /med`, `/f /high`, `/f /extra` → `xhigh`).
+- `/n <prompt>` — Gemini Swarm worker (`gemini-4-neon-medium` default; supports `/n /low`, `/n /med`, `/n /high`, `/n /extra` → `gemini-4-neon-xhigh`).
 - `/q <prompt>` — Queen Bee (`Fable 5.2 High`, strictly read-only review/planning).
 
 ## Board & Attempt Trail Updates

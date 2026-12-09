@@ -10,7 +10,7 @@ import { writeFromUnifiedWindows, writeClaudeRateLimits } from "../hooks/rl_stor
 import { getProtocolReadPath, getSwarmStateReadPath, readJsonSafe } from "./paths.mjs";
 import { findClaudeBinary, spawnCli } from "./platform_probe.mjs";
 
-const VALID_EFFORTS = new Set(["low", "medium", "high"]);
+const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
 
 function readHiveProtocol() {
   const p = readJsonSafe(getProtocolReadPath(), null);
@@ -53,8 +53,10 @@ function parseArgs(argv) {
     else if (a === "--force-manual") o.forceManual = true;
     else if (a.startsWith("--")) throw new Error(`Unknown flag: ${a}`);
   }
+  const EFFORT_ALIASES = { l: "low", low: "low", m: "medium", med: "medium", medium: "medium", h: "high", high: "high", x: "xhigh", extra: "xhigh", xhigh: "xhigh" };
+  o.effort = EFFORT_ALIASES[String(o.effort || "").toLowerCase()] || o.effort;
   if (!VALID_EFFORTS.has(o.effort)) {
-    throw new Error(`Invalid --effort '${o.effort}' (expected low|medium|high)`);
+    throw new Error(`Invalid --effort '${o.effort}' (expected low|med|medium|high|extra|xhigh)`);
   }
   return o;
 }
