@@ -607,6 +607,53 @@ try {
 
   const badQueen = await client.callTool({ name: 'app_set_queen_model', arguments: { provider: 'fable' } });
   assert.equal(badQueen.isError, true, 'Queen Bee switcher MUST refuse SAVE-locked provider');
+
+  const iterationBeeId = 'smoke-iteration-worker';
+  swarmMod.upsertBee({ id: iterationBeeId, provider: 'gemini', status: 'done', maxRounds: 5 });
+  const iterationProvider = resetRes.structuredContent.usage.providers.find((p) => p.id === 'codex_sol');
+  const lockedModel = resetRes.structuredContent.usage.providers.find((p) => p.id === 'fable');
+  const iterate = (beeId, options = {}) => client.callTool({
+    name: 'app_iterate_bee',
+    arguments: { beeId, ...options },
+  });
+  for (const options of [{ provider: lockedModel.id, model: lockedModel.name }, { model: lockedModel.name }]) {
+    const rejected = await iterate(iterationBeeId, { ...options, note: 'Do not queue this' });
+    assert.equal(rejected.isError, true);
+    assert.match(rejected.content[0].text, /Save-locked/);
+  }
+  const mismatched = await iterate(iterationBeeId, { provider: iterationProvider.id, model: lockedModel.name });
+  assert.equal(mismatched.isError, true);
+  const unchangedWorker = swarmMod.readSwarmState().bees.find((b) => b.id === iterationBeeId);
+  assert.equal(unchangedWorker.status, 'done');
+  assert.equal(unchangedWorker.maxRounds, 5);
+  assert.equal(unchangedWorker.iterationNote, '');
+
+  const iterationNote = 'Check keyboard focus on the next pass';
+  const iteration = await iterate(iterationBeeId, {
+    extraRounds: 3,
+    provider: iterationProvider.id,
+    model: iterationProvider.name,
+    note: `  ${iterationNote}  `,
+  });
+  assert.equal(iteration.isError, undefined);
+  const queuedWorker = iteration.structuredContent.swarm.failedQueued.find((b) => b.id === iterationBeeId);
+  assert.equal(queuedWorker.status, 'queued');
+  assert.equal(queuedWorker.maxRounds, 8);
+  assert.equal(queuedWorker.iterateRequested, true);
+  assert.equal(queuedWorker.provider, 'gemini');
+  assert.equal(queuedWorker.iterationProvider, iterationProvider.id);
+  assert.equal(queuedWorker.iterationModel, iterationProvider.name);
+  assert.equal(queuedWorker.iterationNote, iterationNote);
+  assert.ok(queuedWorker.iterationRequestedAt);
+
+  const legacyBeeId = 'smoke-legacy-iteration-worker';
+  swarmMod.upsertBee({ id: legacyBeeId, status: 'done', maxRounds: 5 });
+  const legacyIteration = await iterate(legacyBeeId);
+  const legacyWorker = legacyIteration.structuredContent.swarm.failedQueued.find((b) => b.id === legacyBeeId);
+  assert.equal(legacyWorker.status, 'queued');
+  assert.equal(legacyWorker.maxRounds, 8);
+  assert.equal(legacyWorker.iterationModel, null);
+
   const setQueenRes = await client.callTool({ name: 'app_set_queen_model', arguments: { provider: 'claude' } });
   assert.equal(setQueenRes.structuredContent.usage.queen.providerId, 'claude');
   const routeQueenJson = JSON.parse(
