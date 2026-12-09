@@ -20,8 +20,8 @@ const COL_W = 4;
 const FILL_SECONDS = 900;
 const WIND_PERIOD_S = 900;
 const WIND_MAX_PXS = 16;
-const MAX_SPRAY = 220;
-const MAX_WAKES = 24;
+const MAX_SPRAY = 320;
+const MAX_WAKES = 32;
 const PACK_STORAGE_KEY = 'hivemind_scrim_pack_v1';
 const RUNNER_HI_KEY = 'hivemind_scrim_runner_hi_v1';
 const PACK_SAMPLES = 96;
@@ -171,7 +171,7 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
-export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen }) {
+export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen, playScrimPearlWave, stopScrimPearlWave, onArcadeStateChange }) {
   const pixiGpu = createPixiScrimGpu();
   let hudEl = null;
   let hudRefs = null;
@@ -200,6 +200,11 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   let fpsLastCheck = 0;
   let measuredFps = 60;
   let avgJsMs = 1.0;
+  let smoothArcadeDt = 1 / 60;
+  let maxArcadeFrameDtMs = 0;
+  let arcadeWarmupFrames = 0;
+  let plowCarveTotal = 0;
+  let lastMovingFlakes = 0;
 
   let wavePresetIdx = -1;
   let wavePreset = WAVE_PRESETS[0];
@@ -288,10 +293,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (hudRefs?.triggerBtn) hudRefs.triggerBtn.setAttribute('aria-expanded', dropdownOpen ? 'true' : 'false');
   }
 
-  function selectArcadeMode(nextId) {
-    const valid = ARCADE_MODES.some((m) => m.id === nextId) ? nextId : 'diorama';
-    arcadeModeId = valid;
-    setDropdownOpen(false);
+  function applyArcadeModeImmediate(valid, withOpeningHop = false) {
+    smoothArcadeDt = 1 / 60;
+    maxArcadeFrameDtMs = 0;
+    arcadeWarmupFrames = 4;
     if (pixiGpu.isReady()) {
       const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
       arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
@@ -302,11 +307,41 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (valid === 'hop') {
       arcade.setMode('hop', W, H);
       startRunner();
+      if (withOpeningHop) {
+        runner.vy = 430;
+        runner.yOff = 2;
+        emitPuff(runner.x, runnerGroundY(runner.x), -1, activeSeasonKey, 5, 1.15);
+      }
     } else {
       stopRunner();
       arcade.setMode(valid, W, H);
     }
     updateHud();
+    onArcadeStateChange?.(valid !== 'diorama');
+  }
+
+  function selectArcadeMode(nextId) {
+    const valid = ARCADE_MODES.some((m) => m.id === nextId) ? nextId : 'diorama';
+    const changed = valid !== arcadeModeId;
+    arcadeModeId = valid;
+    setDropdownOpen(false);
+    updateHud();
+    if (valid !== 'diorama') onArcadeStateChange?.(true);
+
+    if (changed && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+      playScrimPearlWave({
+        w: W,
+        h: H,
+        durationMs: 600,
+        onPeak: () => {
+          if (mode === 'open' && arcadeModeId === valid) {
+            applyArcadeModeImmediate(valid, false);
+          }
+        },
+      });
+    } else {
+      applyArcadeModeImmediate(valid, false);
+    }
   }
 
   function cycleWavePreset() {
@@ -330,17 +365,17 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function capFor(season) {
     if (season === 'summer' || season === 'halloween' || season === 'off') return 0;
-    if (season === 'spring') return Math.max(18, H * 0.12);
-    return Math.max(44, H * 0.22);
+    if (season === 'spring') return Math.max(22, H * 0.14);
+    return Math.max(64, H * 0.28);
   }
 
   function initialDriftHeight(season, idx, totalCols) {
     const cap = capFor(season);
     if (cap <= 0) return 0;
     const u = idx / Math.max(1, totalCols - 1);
-    const base = season === 'spring' ? 11.5 : 16.5;
-    const contour = Math.sin(u * Math.PI * 2.4 + 0.5) * 3.8 + Math.cos(u * Math.PI * 5.2 + 1.3) * 1.8;
-    return Math.min(cap, Math.max(6, base + contour));
+    const base = season === 'spring' ? 15 : 30;
+    const contour = Math.sin(u * Math.PI * 2.4 + 0.5) * 6.5 + Math.cos(u * Math.PI * 5.2 + 1.3) * 3.0;
+    return Math.min(cap, Math.max(10, base + contour));
   }
 
   function targetCount(season) {
@@ -610,6 +645,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
     hudEl.style.display = 'flex';
     hudEl.style.maxWidth = `${Math.max(220, W - 28)}px`;
+    const isGameActive = arcadeModeId !== 'diorama';
+    const hudH = hudEl.offsetHeight || 48;
+    hudEl.style.setProperty('--hud-dock-y', `${Math.max(0, Math.round(H - hudH - 28))}px`);
+    hudEl.classList.toggle('is-top-dock', isGameActive);
 
     const curMode = ARCADE_MODES.find((m) => m.id === arcadeModeId) || ARCADE_MODES[0];
     if (hudRefs.triggerIco) hudRefs.triggerIco.textContent = curMode.icon;
@@ -680,7 +719,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   function syncSizeAndField(forceResetSeason = false) {
     const { w: nW, h: nH } = readScrimBounds();
     if (nW < 40 || nH < 40) return false;
-    const nDpr = Math.min(2, window.devicePixelRatio || 1);
+    const nDpr = Math.min(1.5, window.devicePixelRatio || 1);
     const season = getSeason();
     const seasonChanged = forceResetSeason || season !== activeSeasonKey;
     const sizeChanged = nW !== W || nH !== H || nDpr !== dpr;
@@ -766,13 +805,22 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function addWakeNode(x, y, vx, vy, pvx, pvy, speed) {
-    if (speed < 5) return;
+    if (speed < 4) return;
     const ux = vx / speed;
     const uy = vy / speed;
     const cross = pvx * vy - pvy * vx;
     const spinSign = Math.abs(cross) > 4 ? Math.sign(cross) : (wakes.length % 2 === 0 ? 1 : -1);
-    const strength = Math.min(1.0, (speed - 4) / 34);
-    wakes.push({ x, y, ux, uy, vx: clamp(vx * 15, -520, 520), vy: clamp(vy * 9, -220, 260), spin: spinSign * (45 + strength * 90), len: 28 + strength * 30, width: 24 + strength * 22, age: 0, ttl: 0.72 + strength * 0.35 });
+    const strength = Math.min(1.0, (speed - 3) / 32);
+    wakes.push({
+      x, y, ux, uy,
+      vx: clamp(vx * 16, -560, 560),
+      vy: clamp(vy * 9.5, -240, 280),
+      spin: spinSign * (45 + strength * 95),
+      len: Math.min(96, 42 + speed * 1.25),
+      width: Math.min(36, 18 + speed * 0.38),
+      age: 0,
+      ttl: 0.44 + strength * 0.38,
+    });
     if (wakes.length > MAX_WAKES) wakes.shift();
   }
 
@@ -781,36 +829,108 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     let wy = 0;
     for (let j = 0; j < wakes.length; j++) {
       const w = wakes[j];
-      const life = 1 - w.age / w.ttl;
-      if (life <= 0) continue;
-      const rx = px - w.x;
-      const ry = py - w.y;
-      const par = rx * w.ux + ry * w.uy;
-      const perp = rx * (-w.uy) + ry * w.ux;
-      const d2 = (par * par) / (w.len * w.len) + (perp * perp) / (w.width * w.width);
-      if (d2 >= 2.2) continue;
-      const f = Math.exp(-d2 * 1.45) * life;
-      wx += w.vx * 0.44 * f;
-      wy += w.vy * 0.44 * f;
+      const dx = px - w.x;
+      const dy = py - w.y;
+      const along = dx * w.ux + dy * w.uy;
+      const across = -dx * w.uy + dy * w.ux;
+      const na = along / w.len;
+      const nc = across / w.width;
+      const e2 = na * na + nc * nc;
+      if (e2 >= 1) continue;
+      const lifeFade = 1 - w.age / w.ttl;
+      if (lifeFade <= 0) continue;
+      const spatial = 1 - e2;
+      const weight = lifeFade * lifeFade * spatial * spatial;
+      const curl = Math.sin(clamp(nc, -1, 1) * Math.PI) * w.spin * 0.45;
+      wx += (w.vx * 0.92 + (-w.uy) * curl) * weight;
+      wy += (w.vy * 0.78 + w.ux * curl * 0.55) * weight;
     }
-    return [wx, wy];
+    return [clamp(wx, -540, 540), clamp(wy, -210, 260)];
   }
 
+  // Authentic RJ-grade circular snow-scoop plowing: physically carves heightField[],
+  // piles soft lateral snow mounds beside the cursor, and launches tumbling snow/leaf spray arcs!
   function interactPile(season, x0, y0, x1, y1, vx, vy) {
     const cap = capFor(season);
     if (cap <= 0 || cols < 2) return;
-    const dist = Math.hypot(x1 - x0, y1 - y0);
-    const steps = Math.max(1, Math.min(12, Math.ceil(dist / 6)));
-    for (let s = 0; s <= steps; s++) {
+    const speed = Math.hypot(vx, vy);
+    if (speed < 0.8) return;
+    const scoopR = Math.min(26, 16 + speed * 0.16);
+    const steps = Math.max(1, Math.min(10, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 7)));
+    const stepScale = 1 / Math.max(1, Math.sqrt(steps));
+
+    for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      const sx = x0 + (x1 - x0) * t;
-      const sy = y0 + (y1 - y0) * t;
-      const col = clamp(Math.round(sx / COL_W), 0, cols - 1);
-      const surfY = H - heightField[col];
-      if (sy >= surfY - 12 && heightField[col] > 3) {
-        const carve = Math.min(heightField[col], 2.2 + Math.min(4.5, Math.hypot(vx, vy) * 0.14));
-        heightField[col] = Math.max(2, heightField[col] - carve * 0.5);
-        emitPuff(sx, surfY, Math.sign(vx) || 1, season, 2, 0.9);
+      const mx = x0 + (x1 - x0) * t;
+      const my = y0 + (y1 - y0) * t;
+      const cMin = Math.max(0, Math.floor((mx - scoopR) / COL_W));
+      const cMax = Math.min(cols - 1, Math.ceil((mx + scoopR) / COL_W));
+
+      for (let i = cMin; i <= cMax; i++) {
+        const cx = i * COL_W;
+        const dx = cx - mx;
+        const absDx = Math.abs(dx);
+        if (absDx >= scoopR) continue;
+        const surfY = H - heightField[i];
+        const halfChord = Math.sqrt(scoopR * scoopR - dx * dx);
+        const scoopTop = my - halfChord;
+        const scoopBot = my + halfChord;
+        if (scoopBot <= surfY || scoopTop >= H) continue;
+
+        const overlapTop = Math.max(surfY, scoopTop);
+        const overlapBot = Math.min(H, scoopBot);
+        const overlapH = Math.max(0, overlapBot - overlapTop);
+        if (overlapH <= 0.35) continue;
+
+        const overburden = Math.max(0, scoopTop - surfY);
+        const isUndercut = overburden > scoopR * 0.6;
+        const bite = Math.min(heightField[i], overlapH * (isUndercut ? 0.28 : 0.44) * stepScale);
+        if (bite <= 0.12) continue;
+
+        heightField[i] = Math.max(0, heightField[i] - bite);
+        plowCarveTotal += bite;
+
+        // Push displaced snow into a soft lateral mound right beside the cursor path
+        const dir = Math.abs(vx) > 1.0 ? Math.sign(vx) : (dx >= 0 ? 1 : -1);
+        const pushCols = isUndercut ? 2 : Math.max(2, Math.min(6, Math.round(2 + Math.abs(vx) * 0.06)));
+        const lateralKeep = bite * (isUndercut ? 0.26 : 0.42);
+        for (let k = -1; k <= 1; k++) {
+          const tc = i + dir * pushCols + k;
+          if (tc >= 0 && tc < cols) {
+            const wt = k === 0 ? 0.5 : 0.25;
+            heightField[tc] = Math.min(cap * 1.08, heightField[tc] + lateralKeep * wt);
+          }
+        }
+
+        // Launch energetic snow/leaf/petal spray particles arcing out of the carved scoop
+        if (spray.length < MAX_SPRAY && Math.random() < Math.min(0.68, 0.20 + bite * 0.07)) {
+          const isLeaf = season === 'autumn';
+          const isPetal = season === 'spring';
+          const ejectBoost = 0.78 + Math.min(1.2, speed * 0.02);
+          spray.push({
+            kind: isLeaf ? 'leaf' : (isPetal ? 'petal' : 'snow'),
+            x: cx + (Math.random() - 0.5) * COL_W,
+            y: isUndercut
+              ? Math.min(H - 2, surfY + Math.random() * 8)
+              : Math.min(H - 2, overlapTop + Math.random() * Math.min(10, overlapH)),
+            vx: isUndercut
+              ? (Math.random() - 0.5) * 28 + dir * 12
+              : vx * 5.2 + dir * (22 + Math.random() * 52) * ejectBoost + (Math.random() - 0.5) * 30,
+            vy: isUndercut
+              ? (8 + Math.random() * 24)
+              : Math.min(-24, vy * 3.2 - (28 + Math.random() * 64) * ejectBoost),
+            r: isLeaf ? (4.4 + Math.random() * 3.2) : (isPetal ? (3.0 + Math.random() * 2.2) : (1.5 + Math.random() * 2.2)),
+            rot: Math.random() * TWO_PI,
+            vrot: (Math.random() - 0.5) * 5.5,
+            flip: Math.random() * TWO_PI,
+            tint: isLeaf
+              ? AUTUMN_HEX[Math.floor(Math.random() * AUTUMN_HEX.length)]
+              : (isPetal ? SPRING_HEX[Math.floor(Math.random() * SPRING_HEX.length)] : 0xf8fcff),
+            mass: Math.min(1.6, 0.45 + bite * 0.14),
+            alpha: 0.78 + Math.random() * 0.22,
+            life: 0,
+          });
+        }
       }
     }
   }
@@ -855,12 +975,24 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function jumpRunner() {
     if (!runner.active) {
+      const wasDiorama = arcadeModeId !== 'hop';
       arcadeModeId = 'hop';
-      arcade.setMode('hop', W, H);
-      startRunner();
-      runner.vy = 430;
-      runner.yOff = 2;
-      emitPuff(runner.x, runnerGroundY(runner.x), -1, activeSeasonKey, 5, 1.15);
+      setDropdownOpen(false);
+      updateHud();
+      if (wasDiorama && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+        playScrimPearlWave({
+          w: W,
+          h: H,
+          durationMs: 600,
+          onPeak: () => {
+            if (mode === 'open' && arcadeModeId === 'hop') {
+              applyArcadeModeImmediate('hop', true);
+            }
+          },
+        });
+      } else {
+        applyArcadeModeImmediate('hop', true);
+      }
       return;
     }
     if (runner.dead) { startRunner(); return; }
@@ -1041,6 +1173,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
 
     // 2. Step particles & allocate GPU Sprites (ZERO createRadialGradient!)
+    let movingCount = 0;
     particlePool.begin();
     for (let i = 0; i < particles.length; i++) {
       const f = particles[i];
@@ -1054,6 +1187,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       f.vy += (targetVy + windVy - f.vy) * relax;
       f.x += f.vx * dt;
       f.y += f.vy * dt;
+      if (Math.abs(f.vx) + Math.abs(f.vy) > 4) movingCount += 1;
       if (f.rot !== undefined) f.rot += (f.vrot + f.vx * 0.015) * dt;
       if (f.flip !== undefined) f.flip += f.vflip * dt;
 
@@ -1114,37 +1248,52 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       particlePool.alloc(p.x, p.y, sc, sc, p.tint, p.alpha * fade * envAlpha, p.rot || 0, tex);
     }
     particlePool.end();
+    lastMovingFlakes = movingCount;
 
-    // 4. Smooth snowbank height-field slump + pure WebGL2 Graphics contour fill (ZERO pixel upload!)
+    // 4. Mass-conserving snowbank avalanche slump (preserves carved scoop trenches!) + pure WebGL2 Graphics contour fill
     if (cap > 0) {
-      const maxStep = season === 'autumn' ? 2.6 : 1.75;
+      const maxStep = season === 'autumn' ? 2.8 : 2.1;
       nextField.set(heightField);
-      for (let i = 1; i < cols - 1; i++) {
+      for (let i = 0; i < cols; i++) {
         const hVal = heightField[i];
-        if (hVal - heightField[i - 1] > maxStep) { const f = (hVal - heightField[i - 1] - maxStep) * 0.25; nextField[i] -= f; nextField[i - 1] += f; }
-        if (hVal - heightField[i + 1] > maxStep) { const f = (hVal - heightField[i + 1] - maxStep) * 0.25; nextField[i] -= f; nextField[i + 1] += f; }
+        if (hVal > cap) {
+          const excess = (hVal - cap) * Math.min(0.26, dt * 3.0);
+          nextField[i] -= excess;
+          if (i > 0) nextField[i - 1] += excess * 0.5;
+          if (i < cols - 1) nextField[i + 1] += excess * 0.5;
+        }
+        if (i > 0 && hVal - heightField[i - 1] > maxStep) {
+          const f = (hVal - heightField[i - 1] - maxStep) * 0.26;
+          nextField[i] -= f;
+          nextField[i - 1] += f;
+        }
+        if (i < cols - 1 && hVal - heightField[i + 1] > maxStep) {
+          const f = (hVal - heightField[i + 1] - maxStep) * 0.26;
+          nextField[i] -= f;
+          nextField[i + 1] += f;
+        }
       }
       for (let i = 1; i < cols - 1; i++) {
-        heightField[i] = nextField[i] * 0.90 + (nextField[i - 1] + nextField[i + 1]) * 0.05;
+        heightField[i] = nextField[i] * 0.96 + (nextField[i - 1] + nextField[i + 1]) * 0.02;
       }
+      heightField[0] = nextField[0] * 0.98 + nextField[1] * 0.02;
+      heightField[cols - 1] = nextField[cols - 1] * 0.98 + nextField[cols - 2] * 0.02;
 
       const bankCol = (season === 'winter' || season === 'christmas') ? 0xeaf2fc : (season === 'autumn' ? 0xb45309 : 0xfbcfe8);
       const rimCol = (season === 'winter' || season === 'christmas') ? 0xffffff : (season === 'autumn' ? 0xfbbf24 : 0xfff1f5);
 
       groundGfx.moveTo(0, H);
-      for (let i = 0; i < cols; i += 2) {
+      for (let i = 0; i < cols; i++) {
         groundGfx.lineTo(i * COL_W, H - heightField[i]);
       }
-      groundGfx.lineTo(W, H - heightField[cols - 1]);
       groundGfx.lineTo(W, H);
       groundGfx.closePath();
       groundGfx.fill({ color: bankCol, alpha: 0.90 * envAlpha });
 
       groundGfx.moveTo(0, H - heightField[0]);
-      for (let i = 2; i < cols; i += 2) {
+      for (let i = 1; i < cols; i++) {
         groundGfx.lineTo(i * COL_W, H - heightField[i]);
       }
-      groundGfx.lineTo(W, H - heightField[cols - 1]);
       groundGfx.stroke({ color: rimCol, width: 1.8, alpha: 0.96 * envAlpha });
     }
 
@@ -1163,92 +1312,107 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (!syncSizeAndField(false)) { stop(); return; }
 
     const jsStart = performance.now();
+    try {
+      if (startTime === null) startTime = now;
+      if (lastTime === null) lastTime = now;
+      const rawDtMs = Math.max(0.5, now - lastTime);
+      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
+      lastTime = now;
 
-    if (startTime === null) startTime = now;
-    if (lastTime === null) lastTime = now;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-    lastTime = now;
-
-    // Live FPS tracker
-    fpsFrameCount += 1;
-    totalFrames += 1;
-    if (fpsLastCheck === 0) fpsLastCheck = now;
-    const fpsDelta = now - fpsLastCheck;
-    if (fpsDelta >= 400) {
-      measuredFps = Math.round((fpsFrameCount * 1000) / fpsDelta);
-      fpsFrameCount = 0;
-      fpsLastCheck = now;
-    }
-
-    const nowWall = Date.now();
-    const wallGap = (nowWall - lastWallMs) / 1000;
-    lastWallMs = nowWall;
-    if (wallGap > 0.8 && activeSeasonKey !== 'off') applyElapsedFill(activeSeasonKey, Math.min(wallGap, 180));
-    if (nowWall - lastPersistMs >= 3000) savePackState();
-
-    let sweepCenter = null;
-    let sceneAlpha = 1;
-
-    if (mode === 'open') {
-      const elapsedMs = now - startTime;
-      const SURGE_MS = 520;
-      if (elapsedMs < SURGE_MS) {
-        const u = elapsedMs / SURGE_MS;
-        waveEnv = Math.min(smoothstep(0.0, 0.34, u) * 0.86, 0.46 + 0.40 * (1 - smoothstep(0.34, 1.0, u)));
-        wavePhase += dt * (1.28 - 0.86 * smoothstep(0.25, 1.0, u));
-        sceneAlpha = smoothstep(0.0, 0.65, u);
-      } else {
-        waveEnv = 0.45 + 0.045 * Math.sin(((elapsedMs - SURGE_MS) / 1000) * 0.86);
-        wavePhase += dt * 0.40;
-        sceneAlpha = 1;
+      // EMA-smoothed frame delta during arcade gameplay so Electron rAF jitter NEVER causes pipe judder!
+      const clampedArcadeDt = Math.min(0.025, Math.max(0.001, rawDtMs / 1000));
+      smoothArcadeDt = smoothArcadeDt * 0.72 + clampedArcadeDt * 0.28;
+      if (arcadeModeId !== 'diorama') {
+        if (arcadeWarmupFrames > 0) arcadeWarmupFrames -= 1;
+        else if (rawDtMs > maxArcadeFrameDtMs) maxArcadeFrameDtMs = rawDtMs;
       }
-    } else {
-      if (closeStartTime === null) closeStartTime = now;
-      const cT = Math.min(1, (now - closeStartTime) / closeDur);
-      const fade = 1 - smoothstep(0.0, 1.0, cT);
-      waveEnv = closeStartEnv * fade;
-      sceneAlpha = fade;
-      wavePhase -= dt * 1.35;
-      sweepCenter = 0.85 - 1.15 * cT;
-      if (cT >= 1) { stop(); return; }
-    }
 
-    const isDark = document.documentElement.dataset.theme !== 'light';
+      // Live FPS tracker
+      fpsFrameCount += 1;
+      totalFrames += 1;
+      if (fpsLastCheck === 0) fpsLastCheck = now;
+      const fpsDelta = now - fpsLastCheck;
+      if (fpsDelta >= 400) {
+        measuredFps = Math.round((fpsFrameCount * 1000) / fpsDelta);
+        fpsFrameCount = 0;
+        fpsLastCheck = now;
+      }
 
-    if (pixiGpu.isReady()) {
-      const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
-      const textures = pixiGpu.getTextures();
-      const dedicatedGame = arcade.isDedicatedGame();
+      const nowWall = Date.now();
+      const wallGap = (nowWall - lastWallMs) / 1000;
+      lastWallMs = nowWall;
+      if (wallGap > 0.8 && activeSeasonKey !== 'off') applyElapsedFill(activeSeasonKey, Math.min(wallGap, 180));
+      if (nowWall - lastPersistMs >= 3000) savePackState();
 
-      if (dedicatedGame) {
-        // ZERO SNOW in all 6 dedicated full-area games!
-        if (weatherLayer) weatherLayer.visible = false;
-        arcade.stepAndRender(dt, W, H, arcadeLayer, textures, pixiGpu.bakePixelTexture);
-        if (arcadeLayer) arcadeLayer.alpha = sceneAlpha;
-      } else {
-        if (arcadeLayer) arcadeLayer.visible = false;
-        if (weatherLayer) {
-          weatherLayer.visible = true;
-          weatherLayer.alpha = sceneAlpha;
+      let sweepCenter = null;
+      let sceneAlpha = 1;
+
+      if (mode === 'open') {
+        const elapsedMs = now - startTime;
+        const SURGE_MS = 520;
+        if (elapsedMs < SURGE_MS) {
+          const u = elapsedMs / SURGE_MS;
+          waveEnv = Math.min(smoothstep(0.0, 0.34, u) * 0.86, 0.46 + 0.40 * (1 - smoothstep(0.34, 1.0, u)));
+          wavePhase += dt * (1.28 - 0.86 * smoothstep(0.25, 1.0, u));
+          sceneAlpha = smoothstep(0.0, 0.65, u);
+        } else {
+          waveEnv = 0.45 + 0.045 * Math.sin(((elapsedMs - SURGE_MS) / 1000) * 0.86);
+          wavePhase += dt * 0.40;
+          sceneAlpha = 1;
         }
-        stepAndRenderWeatherPixi(dt, now * 0.001, activeSeasonKey, sceneAlpha);
-        stepAndRenderRunnerPixi(dt, sceneAlpha);
+      } else {
+        if (closeStartTime === null) closeStartTime = now;
+        const cT = Math.min(1, (now - closeStartTime) / closeDur);
+        const fade = 1 - smoothstep(0.0, 1.0, cT);
+        waveEnv = closeStartEnv * fade;
+        sceneAlpha = fade;
+        wavePhase -= dt * 1.35;
+        sweepCenter = 0.85 - 1.15 * cT;
+        if (cT >= 1) { stop(); return; }
       }
 
-      pixiGpu.renderFrame({
-        presetIdx: Math.max(0, wavePresetIdx),
-        seed: waveSeed,
-        phase: wavePhase,
-        env: dedicatedGame ? 0.08 * sceneAlpha : waveEnv,
-        isDark: dedicatedGame ? true : isDark,
-        sweepCenter,
-      });
+      const isDark = document.documentElement.dataset.theme !== 'light';
+
+      if (pixiGpu.isReady()) {
+        const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
+        const textures = pixiGpu.getTextures();
+        const dedicatedGame = arcade.isDedicatedGame();
+
+        if (dedicatedGame) {
+          // ZERO SNOW & ZERO 5,632-dot background wave GPU overhead in all 6 dedicated full-area games!
+          if (weatherLayer) weatherLayer.visible = false;
+          arcade.stepAndRender(smoothArcadeDt, W, H, arcadeLayer, textures, pixiGpu.bakePixelTexture);
+          if (arcadeLayer) arcadeLayer.alpha = sceneAlpha;
+        } else {
+          if (arcadeLayer) arcadeLayer.visible = false;
+          if (weatherLayer) {
+            weatherLayer.visible = true;
+            weatherLayer.alpha = sceneAlpha;
+          }
+          stepAndRenderWeatherPixi(dt, now * 0.001, activeSeasonKey, sceneAlpha);
+          stepAndRenderRunnerPixi(runner.active ? smoothArcadeDt : dt, sceneAlpha);
+        }
+
+        pixiGpu.renderFrame({
+          presetIdx: Math.max(0, wavePresetIdx),
+          seed: waveSeed,
+          phase: wavePhase,
+          env: dedicatedGame ? 0 : waveEnv,
+          isDark: dedicatedGame ? true : isDark,
+          sweepCenter,
+          showBgWave: !dedicatedGame,
+        });
+      }
+
+      const jsMs = performance.now() - jsStart;
+      avgJsMs = avgJsMs * 0.88 + jsMs * 0.12;
+    } catch (err) {
+      console.warn('[HiveMind] scrim tick recovered:', err?.message || err);
+    } finally {
+      if (mode !== 'idle' && !document.hidden && !isReducedMotion()) {
+        rafId = requestAnimationFrame(tick);
+      }
     }
-
-    const jsMs = performance.now() - jsStart;
-    avgJsMs = avgJsMs * 0.88 + jsMs * 0.12;
-
-    rafId = requestAnimationFrame(tick);
   }
 
   function start() {
@@ -1295,6 +1459,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function dismiss(duration = 360) {
+    stopScrimPearlWave?.();
     if (mode === 'idle' || isReducedMotion()) { stop(); return; }
     savePackState();
     stopRunner();
@@ -1309,6 +1474,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function stop() {
+    stopScrimPearlWave?.();
     savePackState();
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
     mode = 'idle';
@@ -1319,9 +1485,11 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     setDropdownOpen(false);
     stopRunner();
     critters.reset();
+    arcadeModeId = 'diorama';
     arcade.setMode('diorama', W, H);
     pixiGpu.hide();
     if (hudEl) hudEl.style.display = 'none';
+    onArcadeStateChange?.(false);
   }
 
   function pause() {
@@ -1340,9 +1508,19 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function refreshPrefs() {
     if (mode === 'open') {
-      syncSizeAndField(true);
-      if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
-      else critters.reset();
+      const nextSeason = getSeason();
+      const seasonChanged = nextSeason !== activeSeasonKey;
+      const applyPrefs = () => {
+        if (mode !== 'open') return;
+        syncSizeAndField(true);
+        if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
+        else critters.reset();
+      };
+      if (seasonChanged && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
+        playScrimPearlWave({ w: W, h: H, durationMs: 600, onPeak: applyPrefs });
+      } else {
+        applyPrefs();
+      }
     }
   }
 
@@ -1356,10 +1534,21 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       fps: measuredFps,
       frameCount: totalFrames,
       avgJsMs: Number(avgJsMs.toFixed(2)),
+      maxFrameDtMs: Number(maxArcadeFrameDtMs.toFixed(2)),
+      bgWaveHidden: arcade.isDedicatedGame(),
+      movingFlakes: lastMovingFlakes,
+      sprayCount: spray.length,
+      plowCarveTotal: Number(plowCarveTotal.toFixed(2)),
+      scrimW: W,
+      scrimH: H,
+      hudTopDock: arcadeModeId !== 'diorama',
+      runnerActive: runner.active,
+      runnerX: Math.round(runner.x),
       pinballStats: arcade.getPinballStats(),
+      flappyStats: arcade.getFlappyStats?.() || null,
     });
 
-    window.addEventListener('mousemove', (ev) => {
+    const handlePointerMove = (ev) => {
       if (mode !== 'open' || W <= 0) return;
       const nx = ev.clientX;
       const ny = ev.clientY;
@@ -1368,7 +1557,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       if (activeSeasonKey === 'off' || arcade.isDedicatedGame()) return;
       if (!inside) { mouse.active = false; return; }
       const now = performance.now();
-      if (mouse.active && now - mouse.lastMove < 120) {
+      if (mouse.active && now - mouse.lastMove < 160) {
         mouse.pvx = mouse.vx; mouse.pvy = mouse.vy;
         mouse.vx = nx - mouse.x; mouse.vy = ny - mouse.y;
         const speed = Math.hypot(mouse.vx, mouse.vy);
@@ -1379,7 +1568,8 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         }
       } else { mouse.vx = 0; mouse.vy = 0; }
       mouse.x = nx; mouse.y = ny; mouse.active = true; mouse.lastMove = now;
-    }, { passive: true });
+    };
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
 
     window.addEventListener('pointerdown', (ev) => {
       if (mode !== 'open' || W <= 0) return;
@@ -1456,6 +1646,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     selectArcadeMode,
     cycleWavePreset,
     getArcadeMode: () => arcadeModeId,
+    isArcadePlaying: () => mode === 'open' && arcadeModeId !== 'diorama',
     isArcadeCapturingPointer: () => arcadeModeId !== 'diorama' || dropdownOpen,
     getPreset: () => wavePreset,
     isActive: () => mode !== 'idle',

@@ -45,7 +45,7 @@ export function createTetrisGame({ parent, textures, onHudDirty }) {
 
   const backdrop = createSpaceBackdrop(root, textures, {
     bgColor: 0x060718,
-    bgAlpha: 0.94,
+    bgAlpha: 0.82,
     starCount: 115,
     nebulaTints: [0x6366f1, 0x38bdf8, 0xa855f7],
   });
@@ -139,11 +139,11 @@ export function createTetrisGame({ parent, textures, onHudDirty }) {
   }
 
   function computeWell() {
-    const cell = clamp(Math.floor((H - 102) / ROWS), 18, 31);
+    const cell = clamp(Math.floor((H - 100) / ROWS), 18, 31);
     const wellW = COLS * cell;
     const wellH = ROWS * cell;
     const ox = Math.round((W - wellW) * 0.5);
-    const oy = Math.round(Math.max(22, (H - 54 - wellH) * 0.5));
+    const oy = Math.round(Math.max(76, (H - 20 - wellH) * 0.5 + 22));
     return { cell, wellW, wellH, ox, oy };
   }
 
@@ -330,10 +330,10 @@ export function createTetrisGame({ parent, textures, onHudDirty }) {
     const { cell, wellW, wellH, ox, oy } = well;
     dynGfx.clear();
 
-    // Translucent 10x20 Neon Glass Well
+    // Translucent 10x20 Neon Glass Well (sleek layered transparency matching Breakout!)
     dynGfx.roundRect(ox - 3, oy - 3, wellW + 6, wellH + 6, 10)
-      .fill({ color: 0x090c20, alpha: 0.88 })
-      .stroke({ color: 0x6366f1, width: 2.0, alpha: 0.72 });
+      .fill({ color: 0x090c20, alpha: 0.36 })
+      .stroke({ color: 0x6366f1, width: 2.0, alpha: 0.74 });
 
     // Subtle interior grid
     for (let c = 1; c < COLS; c++) {
@@ -357,15 +357,15 @@ export function createTetrisGame({ parent, textures, onHudDirty }) {
     if (showSides) {
       const hx = ox - sideW - 14;
       dynGfx.roundRect(hx, oy, sideW, 92, 9)
-        .fill({ color: 0x0b0f26, alpha: 0.82 })
-        .stroke({ color: 0x6366f1, width: 1.4, alpha: 0.48 });
+        .fill({ color: 0x0b0f26, alpha: 0.36 })
+        .stroke({ color: 0x6366f1, width: 1.4, alpha: 0.52 });
       holdLbl.position.set(hx + 10, oy + 8);
       if (tet.hold) drawMiniPiece(tet.hold, hx + sideW * 0.5, oy + 56, 15);
 
       const nx = ox + wellW + 14;
       dynGfx.roundRect(nx, oy, sideW, 224, 9)
-        .fill({ color: 0x0b0f26, alpha: 0.82 })
-        .stroke({ color: 0x6366f1, width: 1.4, alpha: 0.48 });
+        .fill({ color: 0x0b0f26, alpha: 0.36 })
+        .stroke({ color: 0x6366f1, width: 1.4, alpha: 0.52 });
       nextLbl.position.set(nx + 10, oy + 8);
       for (let i = 0; i < 3; i++) {
         if (tet.queue[i]) drawMiniPiece(tet.queue[i], nx + sideW * 0.5, oy + 54 + i * 62, 14);

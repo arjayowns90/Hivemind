@@ -33,7 +33,8 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
     text: 'LENGTH 4 · SPEED 1.0x',
     style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, fontWeight: '700', fill: '#6ee7b7' },
   });
-  hudTxt.position.set(20, 14);
+  hudTxt.anchor.set(1, 0);
+  hudTxt.position.set(600, 18);
   textLayer.addChild(hudTxt);
 
   let W = 0;
@@ -64,8 +65,8 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
 
   function computeGrid() {
     const padX = 20;
-    const topY = 42;
-    const botY = 62;
+    const topY = 72;
+    const botY = 20;
     const availW = Math.max(240, W - padX * 2);
     const availH = Math.max(200, H - topY - botY);
     const cell = clamp(Math.floor(Math.min(availW / 24, availH / 18)), 20, 32);
@@ -74,21 +75,23 @@ export function createSnakeGame({ parent, textures, onHudDirty }) {
     snk.rows = Math.max(10, Math.floor(availH / cell));
     snk.ox = Math.round((W - snk.cols * cell) * 0.5);
     snk.oy = Math.round(topY + (availH - snk.rows * cell) * 0.5);
+    hudTxt.position.set(W - 20, 18);
   }
 
   function rebuildGridBg() {
     bgGfx.clear();
-    bgGfx.rect(0, 0, W, H).fill({ color: 0x050e0c, alpha: 0.94 });
+    // Sleek ~82% translucent obsidian-emerald cosmic veil (matches Neon Brick Breaker's transparency!)
+    bgGfx.rect(0, 0, W, H).fill({ color: 0x050e0c, alpha: 0.78 });
     const gw = snk.cols * snk.cell;
     const gh = snk.rows * snk.cell;
     bgGfx.roundRect(snk.ox - 2, snk.oy - 2, gw + 4, gh + 4, 10)
-      .fill({ color: 0x071512, alpha: 0.95 })
-      .stroke({ color: 0x10b981, width: 1.8, alpha: 0.55 });
+      .fill({ color: 0x061914, alpha: 0.22 })
+      .stroke({ color: 0x10b981, width: 1.8, alpha: 0.62 });
     for (let r = 0; r < snk.rows; r++) {
       for (let c = 0; c < snk.cols; c++) {
         if ((r + c) % 2 === 0) {
           bgGfx.rect(snk.ox + c * snk.cell, snk.oy + r * snk.cell, snk.cell, snk.cell)
-            .fill({ color: 0x10b981, alpha: 0.038 });
+            .fill({ color: 0x10b981, alpha: 0.045 });
         }
       }
     }

@@ -106,6 +106,10 @@ export function createScrimArcade({ onHudDirty }) {
     return games?.pinball?.getStats?.() || null;
   }
 
+  function getFlappyStats() {
+    return games?.flappy?.getStats?.() || null;
+  }
+
   return {
     mount: ensureMounted,
     setMode,
@@ -118,6 +122,7 @@ export function createScrimArcade({ onHudDirty }) {
     onPointerUp,
     getScoreMeta,
     getPinballStats,
+    getFlappyStats,
     isInteractiveMode: () => activeId !== 'diorama',
     isDedicatedGame: () => activeId !== 'diorama' && activeId !== 'hop',
   };

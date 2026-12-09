@@ -470,12 +470,99 @@ function bakeCoreTextures() {
     g.fillRect(0, 0, w, h);
   });
 
-  return { softDot, crispDot, leaf, ball, nectarRing, beeUp, beeDown, twilightSky };
+  // 8. Pre-baked Flappy Bee glossy golden honeycomb pipe shaft + flanged lip cap + seamless skyline & floor!
+  //    Eliminates 100% of per-frame Graphics.clear() polygon rebuilds inside Flappy Bee!
+  const honeyPipeBody = makeCanvasTexture(58, 66, (g, w, h) => {
+    const grad = g.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0.00, '#92400e');
+    grad.addColorStop(0.16, '#f59e0b');
+    grad.addColorStop(0.32, '#fef08a');
+    grad.addColorStop(0.56, '#d97706');
+    grad.addColorStop(0.88, '#b45309');
+    grad.addColorStop(1.00, '#78350f');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(120, 53, 15, 0.42)';
+    g.lineWidth = 1.4;
+    for (let y = 22; y < h; y += 22) {
+      g.beginPath();
+      g.moveTo(2, y);
+      g.lineTo(w - 2, y);
+      g.stroke();
+    }
+    g.strokeStyle = '#fde047';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(1, 0); g.lineTo(1, h);
+    g.moveTo(w - 1, 0); g.lineTo(w - 1, h);
+    g.stroke();
+  });
+
+  const honeyPipeCap = makeCanvasTexture(66, 16, (g, w, h) => {
+    const grad = g.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0.00, '#b45309');
+    grad.addColorStop(0.18, '#fbbf24');
+    grad.addColorStop(0.34, '#fffbeb');
+    grad.addColorStop(0.64, '#f59e0b');
+    grad.addColorStop(1.00, '#92400e');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.roundRect(1, 1, w - 2, h - 2, 4);
+    g.fill();
+    g.strokeStyle = '#fffbeb';
+    g.lineWidth = 1.6;
+    g.stroke();
+  });
+
+  const skylineTile = makeCanvasTexture(288, 140, (g, w, h) => {
+    const buildings = [
+      { x: 0,   bw: 46, bh: 92, col: '#1a223b' },
+      { x: 48,  bw: 30, bh: 64, col: '#131a30' },
+      { x: 80,  bw: 56, bh: 118, col: '#1d2744' },
+      { x: 138, bw: 28, bh: 74, col: '#141b32' },
+      { x: 168, bw: 52, bh: 102, col: '#1b2440' },
+      { x: 222, bw: 36, bh: 82, col: '#151d34' },
+      { x: 260, bw: 28, bh: 60, col: '#1a223b' },
+    ];
+    for (const b of buildings) {
+      g.fillStyle = b.col;
+      g.fillRect(b.x, h - b.bh, b.bw, b.bh);
+      // Warm glowing amber window dots
+      g.fillStyle = 'rgba(253, 224, 71, 0.28)';
+      for (let wy = h - b.bh + 12; wy < h - 14; wy += 14) {
+        for (let wx = b.x + 8; wx < b.x + b.bw - 8; wx += 11) {
+          if (((wx * 13 + wy * 7) % 5) === 0) g.fillRect(wx, wy, 4, 6);
+        }
+      }
+    }
+  });
+
+  const groundStrip = makeCanvasTexture(56, 64, (g, w, h) => {
+    g.fillStyle = '#19140f';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f5b942';
+    g.fillRect(0, 0, w, 5);
+    g.strokeStyle = 'rgba(217, 119, 6, 0.48)';
+    g.lineWidth = 4;
+    for (let x = -28; x <= w + 28; x += 28) {
+      g.beginPath();
+      g.moveTo(x, 5);
+      g.lineTo(x - 11, 20);
+      g.stroke();
+    }
+  });
+
+  return {
+    softDot, crispDot, leaf, ball, nectarRing, beeUp, beeDown,
+    twilightSky, honeyPipeBody, honeyPipeCap, skylineTile, groundStrip,
+  };
 }
 
 export function createPixiScrimGpu() {
   let renderer = null;
   let stage = null;
+  let bloomMesh = null;
+  let waveMesh = null;
   let bloomUniforms = null;
   let waveUniforms = null;
   let weatherLayer = null;
@@ -530,7 +617,7 @@ export function createPixiScrimGpu() {
       try {
         const initW = Math.max(64, Math.round(w || 640));
         const initH = Math.max(64, Math.round(h || 480));
-        const initDpr = Math.min(2, dpr || window.devicePixelRatio || 1);
+        const initDpr = Math.min(1.5, dpr || window.devicePixelRatio || 1);
 
         const webgl = new WebGLRenderer();
         await webgl.init({
@@ -573,7 +660,8 @@ export function createPixiScrimGpu() {
         });
         const bloomState = State.for2d();
         bloomState.blend = true;
-        stage.addChild(new Mesh({ geometry: bloomGeo, shader: bloomShader, state: bloomState }));
+        bloomMesh = new Mesh({ geometry: bloomGeo, shader: bloomShader, state: bloomState });
+        stage.addChild(bloomMesh);
 
         // Layer 1: GPU Instanced 5,632-Dot True 3D Perspective Silky Prismatic Wave Shader Mesh
         const { gridUv, count } = buildInstancedGridData(88, 64);
@@ -603,7 +691,8 @@ export function createPixiScrimGpu() {
         });
         const waveState = State.for2d();
         waveState.blend = true;
-        stage.addChild(new Mesh({ geometry: waveGeo, shader: waveShader, state: waveState }));
+        waveMesh = new Mesh({ geometry: waveGeo, shader: waveShader, state: waveState });
+        stage.addChild(waveMesh);
 
         // Layer 2: 100% Native PixiJS WebGL2 Weather + Critters + Hop Runner Containers (ZERO 2D overlay canvas!)
         weatherLayer = new Container();
@@ -641,7 +730,7 @@ export function createPixiScrimGpu() {
     if (!ready || !renderer) return;
     const nw = Math.max(64, Math.round(w));
     const nh = Math.max(64, Math.round(h));
-    const ndpr = Math.min(2, dpr || window.devicePixelRatio || 1);
+    const ndpr = Math.min(1.5, dpr || window.devicePixelRatio || 1);
     if (nw === curW && nh === curH && ndpr === curDpr) return;
     curW = nw;
     curH = nh;
@@ -653,35 +742,40 @@ export function createPixiScrimGpu() {
     }
   }
 
-  function renderFrame({ presetIdx, seed, phase, env, isDark, sweepCenter }) {
+  function renderFrame({ presetIdx, seed, phase, env, isDark, sweepCenter, showBgWave = true }) {
     if (!ready || !renderer || !stage) return;
-    const darkF = isDark ? 1.0 : 0.0;
+    if (bloomMesh) bloomMesh.visible = showBgWave;
+    if (waveMesh) waveMesh.visible = showBgWave;
 
-    bloomUniforms.uniforms.uPhase = phase;
-    bloomUniforms.uniforms.uEnv = env;
-    bloomUniforms.uniforms.uDark = darkF;
-    bloomUniforms.uniforms.uSeedOff[0] = seed.offA;
-    bloomUniforms.uniforms.uSeedOff[1] = seed.offB;
+    if (showBgWave) {
+      const darkF = isDark ? 1.0 : 0.0;
 
-    waveUniforms.uniforms.uRes[0] = curW;
-    waveUniforms.uniforms.uRes[1] = curH;
-    waveUniforms.uniforms.uPhase = phase;
-    waveUniforms.uniforms.uEnv = env;
-    waveUniforms.uniforms.uPreset = presetIdx;
-    waveUniforms.uniforms.uDark = darkF;
-    waveUniforms.uniforms.uHasSweep = sweepCenter !== null ? 1.0 : 0.0;
-    waveUniforms.uniforms.uSweepCenter = sweepCenter !== null ? sweepCenter : 0.5;
-    waveUniforms.uniforms.uSeedA[0] = seed.offA;
-    waveUniforms.uniforms.uSeedA[1] = seed.offB;
-    waveUniforms.uniforms.uSeedA[2] = seed.spin;
-    waveUniforms.uniforms.uSeedA[3] = seed.fxA;
-    waveUniforms.uniforms.uSeedB[0] = seed.fyA;
-    waveUniforms.uniforms.uSeedB[1] = seed.fxB;
-    waveUniforms.uniforms.uSeedB[2] = seed.fyB;
-    waveUniforms.uniforms.uSeedB[3] = seed.c1x;
-    waveUniforms.uniforms.uSeedC[0] = seed.c1y;
-    waveUniforms.uniforms.uSeedC[1] = seed.c2x;
-    waveUniforms.uniforms.uSeedC[2] = seed.c2y;
+      bloomUniforms.uniforms.uPhase = phase;
+      bloomUniforms.uniforms.uEnv = env;
+      bloomUniforms.uniforms.uDark = darkF;
+      bloomUniforms.uniforms.uSeedOff[0] = seed.offA;
+      bloomUniforms.uniforms.uSeedOff[1] = seed.offB;
+
+      waveUniforms.uniforms.uRes[0] = curW;
+      waveUniforms.uniforms.uRes[1] = curH;
+      waveUniforms.uniforms.uPhase = phase;
+      waveUniforms.uniforms.uEnv = env;
+      waveUniforms.uniforms.uPreset = presetIdx;
+      waveUniforms.uniforms.uDark = darkF;
+      waveUniforms.uniforms.uHasSweep = sweepCenter !== null ? 1.0 : 0.0;
+      waveUniforms.uniforms.uSweepCenter = sweepCenter !== null ? sweepCenter : 0.5;
+      waveUniforms.uniforms.uSeedA[0] = seed.offA;
+      waveUniforms.uniforms.uSeedA[1] = seed.offB;
+      waveUniforms.uniforms.uSeedA[2] = seed.spin;
+      waveUniforms.uniforms.uSeedA[3] = seed.fxA;
+      waveUniforms.uniforms.uSeedB[0] = seed.fyA;
+      waveUniforms.uniforms.uSeedB[1] = seed.fxB;
+      waveUniforms.uniforms.uSeedB[2] = seed.fyB;
+      waveUniforms.uniforms.uSeedB[3] = seed.c1x;
+      waveUniforms.uniforms.uSeedC[0] = seed.c1y;
+      waveUniforms.uniforms.uSeedC[1] = seed.c2x;
+      waveUniforms.uniforms.uSeedC[2] = seed.c2y;
+    }
 
     renderer.render(stage);
   }
