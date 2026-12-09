@@ -227,6 +227,7 @@ export function renderCompactTopStrip({
   pingInfo,
   busy,
   themeMode,
+  hasSidebar = false,
   ICONS,
   renderBrandBeeSvg,
   getBrandStatus,
@@ -239,9 +240,11 @@ export function renderCompactTopStrip({
   const isMinimal = uiPrefs.usageDisplay === 'minimal';
   const flairOn = Boolean(uiPrefs.seasonFlairHeader);
 
-  const activeName = activeProject?.name || 'Project Folder';
+  const trackedProjects = Array.isArray(swarm?.projects) ? swarm.projects : [];
+  const activeTracked = trackedProjects.find((p) => p.id === swarm?.activeProjectId);
+  const activeName = activeTracked?.name || activeProject?.name || 'Project Folder';
   const recentList = Array.isArray(projectsState?.recent) ? projectsState.recent : [];
-  const activePath = projectsState?.activePath || activeProject?.path || '';
+  const activePath = projectsState?.activePath || activeProject?.path || activeTracked?.path || '';
 
   const themeBtns = [
     ['system', 'System', 'System theme (follow host / OS)', ICONS.monitor],
@@ -249,16 +252,34 @@ export function renderCompactTopStrip({
     ['dark', 'Dark', 'Dark theme', ICONS.moon],
   ];
 
-  const projMenuHtml = projMenuOpen ? `
-    <div class="hm-g1-proj-menu" role="menu">
-      ${recentList.length ? recentList.map((r) => {
+  const trackedHtml = trackedProjects.length ? `
+      <div class="hm-g1-proj-sec-lbl">Tracked Workspaces</div>
+      ${trackedProjects.map((p) => {
+        const isOn = p.id === swarm?.activeProjectId;
+        const activeCount = p.activeWorkers || 0;
+        const sub = p.path || p.folder || `${p.totalWorkers ?? 0} workers`;
+        return `
+          <button type="button" class="hm-g1-proj-opt ${isOn ? 'active' : ''}" data-action="switch-project" data-project-id="${esc(p.id)}" title="${esc(sub)}">
+            <span class="hm-g1-proj-opt-name">${isOn ? '✓ ' : ''}${esc(p.name)}${activeCount > 0 ? ` (${activeCount} active)` : ''}</span>
+            <span class="hm-g1-proj-opt-path mono">${esc(sub)}</span>
+          </button>`;
+      }).join('')}` : '';
+
+  const recentOnly = recentList.filter((r) => !trackedProjects.some((p) => p.path && r.path && p.path.toLowerCase() === r.path.toLowerCase()));
+  const recentHtml = recentOnly.length ? `
+      <div class="hm-g1-proj-sec-lbl">Recent Folders</div>
+      ${recentOnly.map((r) => {
         const isOn = r.path === activePath;
         return `
           <button type="button" class="hm-g1-proj-opt ${isOn ? 'active' : ''}" data-action="select-project-path" data-path="${esc(r.path)}" title="${esc(r.path)}">
             <span class="hm-g1-proj-opt-name">${isOn ? '✓ ' : ''}${esc(r.name || r.path)}</span>
             <span class="hm-g1-proj-opt-path mono">${esc(r.path)}</span>
           </button>`;
-      }).join('') : '<div class="hm-g1-proj-empty">No recent folders yet</div>'}
+      }).join('')}` : '';
+
+  const projMenuHtml = projMenuOpen ? `
+    <div class="hm-g1-proj-menu" role="menu">
+      ${trackedHtml || recentHtml ? `${trackedHtml}${recentHtml}` : '<div class="hm-g1-proj-empty">No workspaces tracked yet</div>'}
       <button type="button" class="hm-g1-proj-opt pick" data-action="pick-project-folder" ${busy ? 'disabled' : ''}>📁 Pick Folder…</button>
     </div>` : '';
 
@@ -273,23 +294,24 @@ export function renderCompactTopStrip({
     </div>` : '';
 
   return `
-    <header class="hm-g1-topbar ${flairOn ? 'has-flair' : ''}">
+    <header class="hm-g1-topbar ${flairOn ? 'has-flair' : ''} ${hasSidebar ? 'with-sidebar' : ''}">
       <div class="hm-g1-topbar-left">
-        <button type="button" class="hm-brand-link" data-action="nav" data-nav="project-overview" title="Return to Overview">
-          ${renderBrandBeeSvg(22, isHiveBuzzing)}
-          <span>HiveMind</span>
-        </button>
-        <button type="button" class="hm-brand-status-dot hm-status-tip-trigger"
-                data-tip-title="${esc(brandSt.tipTitle)}" data-tip-body="${esc(brandSt.tipBody)}"
-                title="${esc(`${brandSt.tipTitle} — ${brandSt.tipBody}`)}"
-                aria-label="${esc(brandSt.tipTitle)}">
-          <span class="hm-live-dot ${brandSt.cls}"></span>
-        </button>
+        ${hasSidebar ? '' : `
+          <button type="button" class="hm-brand-link" data-action="nav" data-nav="project-overview" title="Return to Overview">
+            ${renderBrandBeeSvg(22, isHiveBuzzing)}
+            <span>HiveMind</span>
+          </button>
+          <button type="button" class="hm-brand-status-dot hm-status-tip-trigger"
+                  data-tip-title="${esc(brandSt.tipTitle)}" data-tip-body="${esc(brandSt.tipBody)}"
+                  title="${esc(`${brandSt.tipTitle} — ${brandSt.tipBody}`)}"
+                  aria-label="${esc(brandSt.tipTitle)}">
+            <span class="hm-live-dot ${brandSt.cls}"></span>
+          </button>`}
         ${flairOn ? '<span class="hm-g1-snow-badge" aria-hidden="true" title="Season flair active">❄</span>' : ''}
 
         <span class="hm-g1-proj-wrap">
           <button type="button" class="hm-g1-chip proj" data-action="toggle-proj-menu" aria-expanded="${projMenuOpen}"
-                  title="${esc(activePath ? `Active folder: ${activePath}` : 'Pick a project folder (hive.md is created automatically)')}">
+                  title="${esc(activePath ? `Active folder: ${activePath}` : 'Switch tracked workspace or pick a project folder (hive.md is created automatically)')}">
             📁 ${esc(activeName)} ▾
           </button>
           ${projMenuHtml}
@@ -313,9 +335,10 @@ export function renderCompactTopStrip({
                 title="${isMinimal ? 'Expand to stacked 7d/5h charts + draggable cards' : 'Collapse usage charts to minimal single-track view'}">
           ${isMinimal ? 'Stacked ▾' : 'Minimal ▴'}
         </button>
-        <button type="button" class="hm-g1-chip ${activeNav === 'project' ? 'active' : ''}" data-action="nav" data-nav="project-overview">Overview</button>
-        <button type="button" class="hm-g1-chip ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models">Models</button>
-        <button type="button" class="hm-g1-chip ${activeNav === 'settings' ? 'active' : ''}" data-action="nav" data-nav="settings">Settings</button>
+        ${hasSidebar ? '' : `
+          <button type="button" class="hm-g1-chip ${activeNav === 'project' ? 'active' : ''}" data-action="nav" data-nav="project-overview">Overview</button>
+          <button type="button" class="hm-g1-chip ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models">Models</button>
+          <button type="button" class="hm-g1-chip ${activeNav === 'settings' ? 'active' : ''}" data-action="nav" data-nav="settings">Settings</button>`}
         <button type="button" class="hm-g1-chip flair ${flairOn ? 'active' : ''}" data-action="toggle-ui-pref" data-pref-key="seasonFlairHeader"
                 aria-pressed="${flairOn}" title="Toggle subtle header season flair">❄</button>
         <div class="hm-theme-icons" role="group" aria-label="Color theme">

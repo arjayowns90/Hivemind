@@ -3567,9 +3567,14 @@ function render() {
 
   const dropdownPortalHtml = renderActiveDropdownPortal();
 
-  const headerHtml = showSidebar
-    ? renderTopBar(swarm, meta)
-    : renderCompactTopStrip({
+  const useCompactHeader =
+    !showSidebar ||
+    uiPrefs.protocolBarStyle === 'classic' ||
+    uiPrefs.usageDisplay === 'stacked' ||
+    uiPrefs.usageDisplay === 'minimal';
+
+  const headerHtml = useCompactHeader
+    ? renderCompactTopStrip({
         swarm,
         uiPrefs,
         activeNav,
@@ -3582,12 +3587,14 @@ function render() {
         pingInfo: getPingInfo(),
         busy,
         themeMode,
+        hasSidebar: showSidebar,
         ICONS,
         renderBrandBeeSvg,
         getBrandStatus,
         tipAttrs,
         esc,
-      });
+      })
+    : renderTopBar(swarm, meta);
 
   const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip() : '';
   const stackedUsageHtml = showStackedUsage ? renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc }) : '';
@@ -5603,6 +5610,7 @@ document.addEventListener('click', (e) => {
   } else if (action === 'switch-project') {
     const pid = el.dataset.projectId;
     if (!pid) return;
+    projMenuOpen = false;
     queenMenuOpen = false;
     openDropdownId = null;
     hideFloatingTooltip();

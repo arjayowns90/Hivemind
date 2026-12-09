@@ -8854,3 +8854,13 @@ code {
     width: 100%;
   }
 }
+
+.hm-g1-proj-sec-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 5px 8px 3px;
+}
+
