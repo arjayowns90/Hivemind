@@ -1,7 +1,7 @@
 // Unified Hivemind v1.1 — Unified Settings Sections
 // Provides Gen 2 / Gen 1 Profile Switcher, Granular UI & Visual/Arcade Toggles,
 // High Council / Quick Decision / Swarm Guardrails, and hive.md Folder & Trust UI.
-// Strictly ZERO native <select> elements (uses bespoke glass dropdowns + .hm-toggle switches).
+import { normalizeSettingsSectionOrder } from '../../lib/settings_sections.mjs';
 
 export const GEN2_DEFAULTS = {
   schemaVersion: 2,
@@ -85,7 +85,17 @@ const BASE_COUNCIL_MODELS = [
 ];
 
 export function normalizeUiPrefs(raw) {
-  return { ...GEN2_DEFAULTS, ...(raw && typeof raw === 'object' ? raw : {}) };
+  return {
+    ...GEN2_DEFAULTS,
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    settingsSectionOrder: normalizeSettingsSectionOrder(raw?.settingsSectionOrder),
+  };
+}
+
+export function renderSettingsGrip(label) {
+  return `<button type="button" class="hm-settings-grip" draggable="true"
+                  aria-label="Reorder ${label}" aria-keyshortcuts="ArrowUp ArrowDown"
+                  title="Drag or use the Up and Down arrow keys to reorder">⋮⋮</button>`;
 }
 
 export function normalizeRolesConfig(raw) {
@@ -155,10 +165,11 @@ export function renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, r
   }));
 
   return `
-    <section class="hm-card hm-profile-section" aria-label="Layout Profiles and UI Controls">
+    <section class="hm-card hm-profile-section" data-settings-section="layout" aria-label="Layout Profiles and UI Controls">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div>
           <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+            ${renderSettingsGrip('Layout Profiles &amp; Workspace Style')}
             <span>Layout Profiles &amp; Workspace Style</span>
             ${renderInfoTip('Gen 2 vs Gen 1 Profiles', 'Switch instantly between Gen 2 (Command Center) and Gen 1 (Classic Compact), or customize any individual switch below. Both profiles retain 100% of HiveMind features including Honeycomb Graph, 3D Queen Holo-Card, Board/Members, Local Models, and WebGL2 Scrim Arcade.')}
           </h2>
@@ -452,12 +463,13 @@ export function renderCouncilAndGuardrailsCard({
   const effort = sr.defaultWorkerEffort || 'medium';
   const lightning = sr.codexLightning || 'queen_decides';
 
-  return `
-    <div class="hm-grid-2">
-      <section class="hm-card" aria-label="High Council and Quick Decision Seats">
+  return {
+    council: `
+      <section class="hm-card" data-settings-section="council" aria-label="High Council and Quick Decision Seats">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <div>
             <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+              ${renderSettingsGrip('High Council &amp; Quick Decision')}
               <span>High Council &amp; Quick Decision</span>
               ${renderInfoTip('Unified Multi-Model Council', 'High Council seats stay 100% synced with Pipeline Workflow Step 3 (Review Council) — Seat #1 leads R1 & R3 synthesis while all remaining seats critique & score in parallel during R2. Quick Decision keeps its own fast 1-round parallel consensus seats.')}
             </h2>
@@ -521,11 +533,11 @@ export function renderCouncilAndGuardrailsCard({
             ${ddSeat('qd-gemini', 'quickDecision.geminiSeat', qd.geminiSeat, 'Quick Decision Gemini Seat')}
           </div>
         </div>
-      </section>
-
-      <section class="hm-card" aria-label="Swarm Guardrails">
+      </section>`,
+    guardrails: `
+      <section class="hm-card" data-settings-section="guardrails" aria-label="Swarm Guardrails">
         <div>
-          <h2 class="hm-card-title">Swarm Guardrails &amp; Effort Policy</h2>
+          <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Swarm Guardrails &amp; Effort Policy')} Swarm Guardrails &amp; Effort Policy</h2>
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Worker effort, Codex Lightning tier, quota reserves &amp; automatic reset wakeups</div>
         </div>
 
@@ -603,8 +615,8 @@ export function renderCouncilAndGuardrailsCard({
             <span class="hm-toggle-knob"></span>
           </button>
         </div>
-      </section>
-    </div>`;
+      </section>`,
+  };
 }
 
 export function renderProjectFolderAndTrustBox({ activeProject, projectsState, manualPath, busy, esc }) {
@@ -614,7 +626,9 @@ export function renderProjectFolderAndTrustBox({ activeProject, projectsState, m
   const trusted = diskProj?.trustedCommands === true;
 
   return `
-    <div class="hm-trust-box">
+    <section class="hm-card hm-settings-trust" data-settings-section="project-trust" aria-label="Project Folder and Command Trust">
+      <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Project Folder &amp; Command Trust')} Project Folder &amp; Command Trust</h2>
+      <div class="hm-trust-box">
       <div class="hm-trust-row">
         <div style="min-width:0;flex:1">
           <div class="hm-field-label" style="font-size:11.5px">Active Project Folder (hive.md)</div>
@@ -654,5 +668,6 @@ export function renderProjectFolderAndTrustBox({ activeProject, projectsState, m
           </ul>
         </div>
       ` : ''}
-    </div>`;
+      </div>
+    </section>`;
 }

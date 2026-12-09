@@ -1224,38 +1224,6 @@ code {
   cursor: default;
 }
 
-.hm-row-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-}
-
-.hm-remove-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.hm-remove-btn:hover {
-  color: var(--red-text);
-  background: var(--red-bg);
-  border-color: var(--red-border);
-}
-
-.hm-remove-btn svg {
-  width: 13px;
-  height: 13px;
-}
-
 /* Reassuring local-only vendor reset tracker pill + lightweight inline confirmation */
 .hm-reset-pill {
   display: inline-flex;
@@ -2018,6 +1986,37 @@ code {
   background: #181c26;
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68);
+}
+
+.hm-icon-btn.hm-model-actions-trigger {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.hm-model-actions-trigger[aria-expanded="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.hm-dd-menu.hm-model-actions-menu {
+  width: min(164px, calc(100vw - 20px));
+}
+
+.hm-model-actions-menu .hm-dd-option {
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.hm-model-actions-menu .hm-dd-option svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.hm-model-actions-menu .hm-model-remove {
+  color: var(--red-text);
 }
 
 .hm-dd-menu.is-multi-menu {
@@ -3066,6 +3065,70 @@ code {
   gap: 16px;
   min-width: 0;
 }
+
+.hm-settings-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hm-settings-grip {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  letter-spacing: 0.04em;
+  cursor: grab;
+}
+
+.hm-settings-grip:hover,
+.hm-settings-grip:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.hm-settings-grip:active { cursor: grabbing; }
+
+.hm-settings-stage > [data-settings-section] { position: relative; }
+.is-settings-dragging { opacity: 0.6; }
+
+[data-settings-section]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  top: -9px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+[data-settings-drop="after"]::after {
+  top: auto;
+  bottom: -9px;
+}
+
+[data-settings-drop]::after { opacity: 1; }
+
+.hm-btn.hm-settings-reset {
+  align-self: flex-end;
+  min-height: 26px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.hm-settings-status:empty { display: none; }
+.hm-settings-status { color: var(--red-text); }
+.hm-settings-trust .hm-trust-box { margin-top: 0; }
 
 /* Hero Round Title + Progress */
 .hm-hero {

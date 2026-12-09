@@ -2,6 +2,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextp
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
 import { createFloatingQueenBee, renderCalm2DQueenSvg } from './floating_queen_bee.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
+import { DEFAULT_SETTINGS_SECTION_ORDER } from '../../lib/settings_sections.mjs';
 import {
   renderCompactTopStrip,
   renderShortcutStrip,
@@ -14,6 +15,7 @@ import {
   GEN1_PRESET,
   normalizeUiPrefs,
   normalizeRolesConfig,
+  renderSettingsGrip,
   renderLayoutProfileCard,
   renderVisualEffectsToggles,
   renderCouncilAndGuardrailsCard,
@@ -480,6 +482,8 @@ let viewJustSwitched = false;
 let benchmarksProjectId = null;
 let benchmarksDraft = '';
 let settingsStatus = '';
+let settingsOrderStatus = '';
+let settingsDrag = null;
 
 let endNowArmed = false;
 let endNowArmTimer = null;
@@ -715,13 +719,14 @@ function renderQueenBeeSvg(size = 22, active = false) {
 
 // --- Render State Preservation (zero focus/scroll jitter on 3s polling) ---
 function captureRenderState(root) {
-  const selector = '[data-action], #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, select, input[type="range"], summary, [tabindex]';
+  const selector = '[data-action], .hm-settings-grip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, select, input[type="range"], summary, [tabindex]';
   const controls = [...root.querySelectorAll(selector)];
   const controlKey = (el) => JSON.stringify([
     el.tagName,
     el.id,
     el.parentElement?.dataset?.detail || '',
     el.closest('#review-inspector, #issues-drawer')?.id || '',
+    el.closest('[data-settings-section]')?.dataset.settingsSection || '',
     { ...el.dataset },
   ]);
   const active = document.activeElement;
@@ -736,7 +741,8 @@ function captureRenderState(root) {
     occurrence: snapshot ? controls.filter((el) => controlKey(el) === snapshot).indexOf(active) : -1,
     selection: isTextInput ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null,
     open: [...root.querySelectorAll('details[open]')].filter(belongsToSelection).map((el) => el.dataset.detail),
-    scroll: new Map([...root.querySelectorAll('[data-scroll]')].filter(belongsToSelection).map((el) => [el.dataset.scroll, el.scrollTop])),
+    scroll: new Map([...root.querySelectorAll('[data-scroll]')].filter(belongsToSelection)
+      .map((el) => [el.dataset.scroll, { top: el.scrollTop, left: el.scrollLeft }])),
   };
 }
 
@@ -745,7 +751,11 @@ function restoreRenderState(root, state) {
     if (state.open.includes(detail.dataset.detail)) detail.open = true;
   }
   for (const el of root.querySelectorAll('[data-scroll]')) {
-    if (state.scroll.has(el.dataset.scroll)) el.scrollTop = state.scroll.get(el.dataset.scroll);
+    const position = state.scroll.get(el.dataset.scroll);
+    if (position) {
+      el.scrollTop = position.top;
+      el.scrollLeft = position.left;
+    }
   }
   if (state.snapshot) {
     const active = [...root.querySelectorAll(state.selector)]
@@ -860,6 +870,19 @@ function renderActiveDropdownPortal() {
   if (!openDropdownId) return '';
   const cfg = dropdownRegistry.get(openDropdownId);
   if (!cfg) return '';
+  if (cfg.provider) {
+    const p = cfg.provider;
+    return `
+      <div id="hm-floating-dropdown" class="hm-dd-menu hm-model-actions-menu" role="group" aria-label="Actions for ${esc(p.name)}">
+        <button type="button" class="hm-dd-option" data-action="refresh">${ICONS.refresh} Refresh quota</button>
+        ${p.isCustom ? `
+          <button type="button" class="hm-dd-option hm-model-remove" data-action="remove-provider" data-provider="${esc(p.id)}">${ICONS.close} Remove model</button>
+        ` : `
+          <button type="button" class="hm-dd-option" data-action="toggle-catalog-model"
+                  data-existing-id="${esc(p.id)}" data-is-enabled="1" data-name="${esc(p.name)}">Hide from roster</button>
+        `}
+      </div>`;
+  }
   if (cfg.multi) {
     const selectedCount = cfg.options.filter((o) => o.selected).length;
     return `
@@ -932,24 +955,30 @@ function renderActiveDropdownPortal() {
     </div>`;
 }
 
-function positionFloatingDropdown() {
+function findDropdownTrigger() {
   if (!openDropdownId) return;
-  const menu = document.getElementById('hm-floating-dropdown');
   const anchoredSelector = openDropdownAnchorKey
     ? `[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"][data-dd-anchor="${CSS.escape(openDropdownAnchorKey)}"]`
     : '';
-  const trigger = (anchoredSelector ? document.querySelector(anchoredSelector) : null)
+  return (anchoredSelector ? document.querySelector(anchoredSelector) : null)
     || document.querySelector(`[data-action="toggle-dropdown"][data-dd-id="${CSS.escape(openDropdownId)}"]`);
+}
+
+function positionFloatingDropdown() {
+  const menu = document.getElementById('hm-floating-dropdown');
+  const trigger = findDropdownTrigger();
   if (!menu || !trigger) return;
 
   const isMulti = menu.classList.contains('is-multi-menu');
+  const isActions = menu.classList.contains('hm-model-actions-menu');
   const tRect = trigger.getBoundingClientRect();
-  menu.style.minWidth = `${Math.max(isMulti ? 316 : 210, Math.round(tRect.width))}px`;
+  const minWidth = Math.max(isMulti ? 316 : (isActions ? 164 : 210), Math.round(tRect.width));
+  menu.style.minWidth = `${Math.min(minWidth, Math.max(0, window.innerWidth - 20))}px`;
   const mRect = menu.getBoundingClientRect();
   const pad = 10;
   const gap = 6;
 
-  let left = isMulti ? (tRect.right - mRect.width) : tRect.left;
+  let left = isMulti || isActions ? (tRect.right - mRect.width) : tRect.left;
   if (left + mRect.width > window.innerWidth - pad) {
     left = tRect.right - mRect.width;
   }
@@ -2538,10 +2567,16 @@ function renderModelsView(usage, wf) {
     return p.modelLabel || p.cliLabel || '';
   };
 
-  const findExistingForCatalog = (m) => allProviders.find((p) =>
-    (m.builtinId && p.id === m.builtinId) ||
+  const findExistingForCatalog = (m) => allProviders.find((p) => p.id === m.builtinId) || allProviders.find((p) =>
     p.name.toLowerCase() === m.name.toLowerCase() ||
     (p.modelId && p.modelId.toLowerCase() === m.modelId.toLowerCase()));
+  const catalogIds = new Set(MODEL_CATALOG.flatMap((group) => group.models.map((m) => m.builtinId)));
+  const otherBuiltIns = allProviders.filter((p) => !p.isCustom && !catalogIds.has(p.id));
+  const catalog = otherBuiltIns.length ? [...MODEL_CATALOG, {
+    vendorTitle: 'Other built-in models',
+    dot: 'var(--accent)',
+    models: otherBuiltIns.map((p) => ({ ...p, builtinId: p.id, modelId: p.modelId || p.modelLabel || p.id })),
+  }] : MODEL_CATALOG;
 
   const codexPoolNames = providers
     .filter((p) => p.id === 'codex' || p.id === 'codex_sol' || p.quotaPool === 'codex')
@@ -2802,7 +2837,7 @@ function renderModelsView(usage, wf) {
             <span class="mono" style="font-size:11px;color:var(--muted)">${providers.length} active</span>
           </div>
           <div class="hm-catalog-grid">
-            ${MODEL_CATALOG.map((group) => `
+            ${catalog.map((group) => `
               <div class="hm-catalog-col">
                 <div class="hm-catalog-head"><span class="hm-dot" style="background:${group.dot}"></span>${esc(group.vendorTitle)}</div>
                 ${group.models.map((m) => {
@@ -2843,7 +2878,7 @@ function renderModelsView(usage, wf) {
         </section>
       ` : ''}
 
-      <section class="hm-table-wrap" aria-label="Provider routing table">
+      <section class="hm-table-wrap" aria-label="Provider routing table" data-scroll="provider-routing">
         <table class="hm-prov-table">
           <thead>
             <tr>
@@ -2932,16 +2967,7 @@ function renderModelsView(usage, wf) {
                     </button>
                   </td>
                   <td>
-                    <div class="hm-row-actions">
-                      <button class="hm-icon-btn ${busy ? 'spinning' : ''}" data-action="refresh" title="Refresh live quota telemetry" aria-label="Refresh ${esc(p.name)} quota" ${busy ? 'disabled' : ''}>
-                        ${ICONS.refresh}
-                      </button>
-                      ${p.isCustom ? `
-                        <button class="hm-remove-btn" data-action="remove-provider" data-provider="${esc(p.id)}" title="Remove custom model ${esc(p.name)}" aria-label="Remove ${esc(p.name)}" ${busy ? 'disabled' : ''}>
-                          ${ICONS.close}
-                        </button>
-                      ` : ''}
-                    </div>
+                    ${renderModelActions(p)}
                   </td>
                 </tr>`;
             }).join('')}
@@ -2951,7 +2977,17 @@ function renderModelsView(usage, wf) {
     </div>`;
 }
 
-// --- Settings Tab (2-Row Layout: Pipeline Workflow Top -> Project Quality Benchmarks + Quality Gate Thresholds Below) ---
+function renderModelActions(provider) {
+  const id = `model-actions-${provider.id}`;
+  const open = openDropdownId === id;
+  dropdownRegistry.set(id, { provider });
+  return `
+    <button type="button" class="hm-icon-btn hm-model-actions-trigger" data-action="toggle-dropdown" data-dd-id="${esc(id)}"
+            aria-label="Actions for ${esc(provider.name)}" title="Model actions" aria-expanded="${open}"
+            ${open ? 'aria-controls="hm-floating-dropdown"' : ''} ${busy ? 'disabled' : ''}>⋯</button>`;
+}
+
+// --- Settings Tab ---
 function renderSettingsView(usage, swarm, wf) {
   const providers = usage.providers || [];
   const projects = swarm.projects || [];
@@ -3031,16 +3067,13 @@ function renderSettingsView(usage, swarm, wf) {
     return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
   }).join('');
 
-  return `
-    <div class="hm-stage">
-      <!-- Top Card: Unified Gen 2 / Gen 1 Layout Profile Switcher & Granular UI Controls -->
-      ${renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, renderInfoTip, esc })}
-
-      <!-- Row 1 (Full-Width): Unified 4-Step Pipeline Workflow -->
-      <section class="hm-card" aria-label="Pipeline Workflow">
+  const sections = {
+    pipeline: `
+      <section class="hm-card" data-settings-section="pipeline" aria-label="Pipeline Workflow">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <div>
             <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+              ${renderSettingsGrip('Pipeline Workflow')}
               <span>Pipeline Workflow</span>
               ${renderInfoTip('4-Step Autonomous Pipeline', 'Every task flows through Iterator → Auto-Escalator → Review Council → Queen Bee Sign-Off. Hover any stage name to see its exact role, swap single-model steps inline, or multi-select any number of models in Step 3 Review Council.')}
             </h2>
@@ -3209,15 +3242,13 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- Row 2 (Side-by-Side): Project Quality Benchmarks + Quality Gate Thresholds -->
-      <div class="hm-grid-2">
-        <!-- Left Card: Project Quality Benchmarks ("What are we scoring against?") -->
-        <section class="hm-card hm-bench-card" aria-label="Project Quality Benchmarks">
+      </section>`,
+    benchmarks: `
+        <section class="hm-card hm-bench-card" data-settings-section="benchmarks" aria-label="Project Quality Benchmarks">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
             <div>
               <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
+                ${renderSettingsGrip('Project Quality Benchmarks')}
                 <span>Project Quality Benchmarks</span>
                 ${renderInfoTip('Project Quality Benchmarks', 'Anchors every reviewer\'s 0–10 score against real external reference products, specs, or benchmarks you want to match — stored separately per project.')}
               </h2>
@@ -3237,13 +3268,11 @@ function renderSettingsView(usage, swarm, wf) {
             <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
           </div>
 
-          ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: payload?.projects, manualPath, busy, esc })}
-        </section>
-
-        <!-- Right Card: Quality Gate Thresholds -->
-        <section class="hm-card" aria-label="Quality Gate Thresholds">
+        </section>`,
+    'quality-gates': `
+        <section class="hm-card" data-settings-section="quality-gates" aria-label="Quality Gate Thresholds">
           <div>
-            <h2 class="hm-card-title">Quality Gate Thresholds</h2>
+            <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Quality Gate Thresholds')} Quality Gate Thresholds</h2>
             <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Retry ceilings and minimum shipping bar against your benchmarks</div>
           </div>
 
@@ -3317,14 +3346,11 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
             <div style="font-size:11px;color:var(--muted)">Minimum score against your Project Quality Benchmarks on the left required to pass sign-off.</div>
           </div>
-        </section>
-      </div>
-
-      <!-- High Council, Quick Decision & Swarm Guardrails -->
-      ${renderCouncilAndGuardrailsCard({ rolesConfig, workflow: wf, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor, priorityDisplayLabel, esc })}
-
-      <!-- Row 3 (Compact): Seasonal Inspector Scrim Diorama & Visual Effects Toggles -->
-      ${(() => {
+        </section>`,
+    ...renderCouncilAndGuardrailsCard({ rolesConfig, workflow: wf, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor, priorityDisplayLabel, esc }),
+    'project-trust': renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: payload?.projects, manualPath, busy, esc }),
+    layout: renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, renderInfoTip, esc }),
+    appearance: (() => {
         const autoSeasonKey = detectClockSeason(new Date());
         const autoSeasonMeta = SEASON_META[autoSeasonKey] || SEASON_META.winter;
         const effectiveKey = resolveEffectiveSeason();
@@ -3359,10 +3385,11 @@ function renderSettingsView(usage, swarm, wf) {
           selected: paletteTheme === k,
         }));
         return `
-          <section class="hm-card hm-season-settings-card" aria-label="Appearance, Color Theme, Seasonal Scrim and Companions">
+          <section class="hm-card hm-season-settings-card" data-settings-section="appearance" aria-label="Appearance, Color Theme, Seasonal Scrim and Companions">
             <div class="hm-season-settings-row">
               <div style="min-width:0">
                 <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
+                  ${renderSettingsGrip('Appearance')}
                   <span>Color Theme</span>
                   <span class="hm-mini-chip teal">${esc(curPal.label)}</span>
                 </h2>
@@ -3400,7 +3427,15 @@ function renderSettingsView(usage, swarm, wf) {
 
             ${renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floatingQueenEnabled })}
           </section>`;
-      })()}
+    })(),
+  };
+  const order = uiPrefs.settingsSectionOrder;
+  const customized = order.some((id, index) => id !== DEFAULT_SETTINGS_SECTION_ORDER[index]);
+  return `
+    <div class="hm-stage hm-settings-stage" aria-busy="${busy}">
+      <div class="hm-settings-status" role="status">${esc(settingsOrderStatus)}</div>
+      ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout order</button>` : ''}
+      ${order.map((id) => sections[id]).join('')}
     </div>`;
 }
 
@@ -3737,6 +3772,10 @@ function render() {
     subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
     mainStageBodyHtml = renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries);
   }
+  if (openDropdownId && !dropdownRegistry.has(openDropdownId)) {
+    openDropdownId = null;
+    openDropdownAnchorKey = '';
+  }
 
   let drawerHtml = '';
   if (selectedBee) {
@@ -3825,8 +3864,8 @@ function render() {
     g1ThemeSlot.outerHTML = renderThemeMorphButton({ compact: true });
   }
   triggerThemeMorphIfNeeded();
-  positionFloatingDropdown();
   restoreRenderState(root, renderState);
+  positionFloatingDropdown();
 
   // Mount or pause the PixiJS WebGL2 Honeycomb Hive Graph cleanly (0% GPU/CPU when off Graph->Hive or disabled!)
   if (pixiHiveGraph) {
@@ -3911,12 +3950,12 @@ async function runTool(name, args = {}) {
 }
 
 async function pollSnapshot() {
-  if (inFlightPoll || busy || openDropdownId || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil) return;
+  if (inFlightPoll || busy || openDropdownId || settingsDrag || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil) return;
   inFlightPoll = true;
   const version = mutationVersion;
   try {
     const res = await app.callServerTool({ name: 'usage_swarm_snapshot', arguments: {} });
-    if (mutationVersion === version && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+    if (mutationVersion === version && !settingsDrag && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
       const nextPayload = res.structuredContent;
       // NEVER rebuild 200+ DOM rows via root.innerHTML while playing any arcade game (zero Flappy Bee pipe stutter!)
       if (scrimDiorama?.isArcadePlaying?.()) {
@@ -5437,7 +5476,47 @@ function saveCouncilReviewers(nextIds) {
   flushSave(clean);
 }
 
+async function saveSettingsSectionOrder(order, focusId) {
+  if (busy) return;
+  const previous = uiPrefs.settingsSectionOrder;
+  if (order.every((id, index) => id === previous[index])) return;
+  uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: order });
+  settingsOrderStatus = '';
+  const result = await runTool('app_set_ui_prefs', { patch: { settingsSectionOrder: order } });
+  if (!result.ok) {
+    uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: previous });
+    settingsOrderStatus = result.error || 'Could not save Settings layout order.';
+    render();
+  }
+  saveUiPrefsLocal(uiPrefs);
+  const focusGrip = document.querySelector(`[data-settings-section="${CSS.escape(focusId)}"] .hm-settings-grip`);
+  focusGrip?.focus({ preventScroll: true });
+  focusGrip?.scrollIntoView({ block: 'nearest' });
+}
+
 document.addEventListener('keydown', (e) => {
+  if (e.target.closest('.hm-settings-grip') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault();
+    const id = e.target.closest('[data-settings-section]').dataset.settingsSection;
+    const order = [...uiPrefs.settingsSectionOrder];
+    const from = order.indexOf(id);
+    const to = from + (e.key === 'ArrowUp' ? -1 : 1);
+    if (to >= 0 && to < order.length) {
+      [order[from], order[to]] = [order[to], order[from]];
+      void saveSettingsSectionOrder(order, id);
+    }
+    return;
+  }
+  const actionsMenu = e.target.closest('.hm-model-actions-menu');
+  if (actionsMenu && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+    e.preventDefault();
+    const buttons = [...actionsMenu.querySelectorAll('button')];
+    const current = buttons.indexOf(e.target);
+    const offset = e.key === 'ArrowUp' ? -1 : 1;
+    const next = e.key === 'Home' ? 0 : (e.key === 'End' ? buttons.length - 1 : (current + offset + buttons.length) % buttons.length);
+    buttons[next].focus();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     focusWorkerSearch();
@@ -5450,7 +5529,13 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    if (openDropdownId) { openDropdownId = null; openDropdownAnchorKey = ''; render(); return; }
+    if (openDropdownId) {
+      if (dropdownRegistry.get(openDropdownId)?.provider) findDropdownTrigger()?.focus({ preventScroll: true });
+      openDropdownId = null;
+      openDropdownAnchorKey = '';
+      render();
+      return;
+    }
     if (lightboxProof) { lightboxProof = null; render(); return; }
     if (selectedBeeId) { closeInspector(); return; }
     if (issuesDrawerOpen) { issuesDrawerOpen = false; render(); return; }
@@ -5484,9 +5569,19 @@ document.addEventListener('click', (e) => {
   activeTipTrigger = null;
   hideFloatingTooltip();
 
+  if (el.closest('.hm-model-actions-menu')) {
+    findDropdownTrigger()?.focus({ preventScroll: true });
+    openDropdownId = null;
+    openDropdownAnchorKey = '';
+  }
+  if (action === 'reset-settings-order') {
+    void saveSettingsSectionOrder(DEFAULT_SETTINGS_SECTION_ORDER, DEFAULT_SETTINGS_SECTION_ORDER[0]);
+    return;
+  }
   if (action === 'toggle-dropdown') {
     const id = el.dataset.ddId;
     const anchorKey = el.dataset.ddAnchor || '';
+    const isActions = Boolean(dropdownRegistry.get(id)?.provider);
     if (openDropdownId === id && openDropdownAnchorKey === anchorKey) {
       openDropdownId = null;
       openDropdownAnchorKey = '';
@@ -5497,6 +5592,9 @@ document.addEventListener('click', (e) => {
     queenMenuOpen = false;
     hideFloatingTooltip();
     render();
+    if (isActions && openDropdownId === id) {
+      document.querySelector('.hm-model-actions-menu button')?.focus({ preventScroll: true });
+    }
     return;
   }
   if (action === 'close-dropdown') {
@@ -6390,8 +6488,28 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// --- Gen 1 HTML5 Drag-and-Drop Priority Reordering ---
+// --- Settings and Gen 1 drag-and-drop ---
+function clearSettingsDropTarget() {
+  settingsDrag?.target?.removeAttribute('data-settings-drop');
+}
+
+function endSettingsDrag() {
+  clearSettingsDropTarget();
+  settingsDrag?.source?.classList.remove('is-settings-dragging');
+  settingsDrag = null;
+}
+
 document.addEventListener('dragstart', (e) => {
+  const grip = e.target.closest?.('.hm-settings-grip');
+  if (grip) {
+    if (busy) { e.preventDefault(); return; }
+    const source = grip.closest('[data-settings-section]');
+    settingsDrag = { source, target: null };
+    source.classList.add('is-settings-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', source.dataset.settingsSection);
+    return;
+  }
   const card = e.target.closest?.('[data-g1-drag-pid]');
   if (!card) return;
   g1DragPid = card.dataset.g1DragPid;
@@ -6403,6 +6521,19 @@ document.addEventListener('dragstart', (e) => {
 });
 
 document.addEventListener('dragover', (e) => {
+  if (settingsDrag) {
+    const target = e.target.closest?.('[data-settings-section]');
+    if (settingsDrag.target !== target) {
+      clearSettingsDropTarget();
+      settingsDrag.target = target;
+    }
+    if (!target || target === settingsDrag.source) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = target.getBoundingClientRect();
+    target.dataset.settingsDrop = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    return;
+  }
   if (!g1DragPid) return;
   const card = e.target.closest?.('[data-g1-drag-pid]');
   if (!card || card.dataset.g1DragPid === g1DragPid) return;
@@ -6416,11 +6547,25 @@ document.addEventListener('dragleave', (e) => {
 });
 
 document.addEventListener('dragend', () => {
+  endSettingsDrag();
   g1DragPid = null;
   document.querySelectorAll('.dragging, .drag-over').forEach((n) => n.classList.remove('dragging', 'drag-over'));
 });
 
 document.addEventListener('drop', (e) => {
+  if (settingsDrag) {
+    const { source, target } = settingsDrag;
+    const side = target?.dataset.settingsDrop;
+    endSettingsDrag();
+    if (!side || !target.contains(e.target)) return;
+    e.preventDefault();
+    const id = source.dataset.settingsSection;
+    const order = uiPrefs.settingsSectionOrder.filter((section) => section !== id);
+    const targetIndex = order.indexOf(target.dataset.settingsSection);
+    order.splice(targetIndex + (side === 'after' ? 1 : 0), 0, id);
+    void saveSettingsSectionOrder(order, id);
+    return;
+  }
   if (!g1DragPid) return;
   const target = e.target.closest?.('[data-g1-drag-pid]');
   if (!target) return;
