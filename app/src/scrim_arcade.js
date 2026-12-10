@@ -20,7 +20,7 @@ import { createFruitNinjaGame } from './games/game_fruit_ninja.js';
 export const ARCADE_MODES = [
   { id: 'diorama',  icon: '❄', name: 'Seasonal Diorama',  sub: '6-season snowpack & critters',      hint: 'Space · Critter Hop',                 hasScore: false, hideSnow: false },
   { id: 'wave',     icon: '〰', name: 'Topographic Wave',  sub: 'Pearl silk & contour ribbons',     hint: 'Click to shift the wave · Space Critter Hop', hasScore: false, hideSnow: true },
-  { id: 'milkdrop', icon: '✺', name: 'MilkDrop Visualizer', sub: 'Iridescent feedback & synthesized beats', hint: 'Move to shape the plasma', hasScore: false, hideSnow: true },
+  { id: 'milkdrop', icon: '✺', name: 'MilkDrop Visualizer', sub: 'MilkDrop 2 presets with beat-reactive visuals', hasScore: false, hideSnow: true },
   { id: 'hop',      icon: '🐇', name: 'Critter Hop',       sub: 'Jump & duck seasonal runner',       hint: 'Space/↑ Jump · ↓ Duck',               hasScore: true,  hideSnow: false },
   { id: 'pinball',  icon: '🚀', name: 'Space Cadet Pinball', sub: 'Deep-space S-P-A-C-E table',      hint: 'A/D or ←/→ Flippers · Space Launch',  hasScore: true,  hideSnow: true  },
   { id: 'breakout', icon: '⚡', name: 'Neon Brick Breaker', sub: 'Full-width Arkanoid & power-ups',  hint: 'Mouse / ←→ Paddle · Space Launch',    hasScore: true,  hideSnow: true  },

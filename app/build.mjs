@@ -1,19 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import * as esbuild from 'esbuild';
+import { buildMilkdropPresetModule } from './milkdrop_presets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(__dirname, 'src', 'panel.js');
 const cssPath = path.join(__dirname, 'src', 'panel.css');
 
-const result = esbuild.buildSync({
+const result = await esbuild.build({
   entryPoints: [entry],
   bundle: true,
   format: 'esm',
   charset: 'utf8',
   minify: true,
+  // Keep multiline shader strings escaped in the generated HTML.
+  supported: { 'template-literal': false },
   write: false,
+  plugins: [{
+    name: 'milkdrop-presets',
+    setup(build) {
+      build.onResolve({ filter: /^hivemind:milkdrop-presets$/ }, (args) => ({ path: args.path, namespace: 'hivemind' }));
+      build.onLoad({ filter: /.*/, namespace: 'hivemind' }, () => ({ contents: buildMilkdropPresetModule(), loader: 'js' }));
+    },
+  }],
 });
 
 const jsBundle = result.outputFiles?.[0]?.text;
@@ -22,6 +33,10 @@ if (!jsBundle) {
 }
 
 const css = fs.readFileSync(cssPath, 'utf8');
+const require = createRequire(import.meta.url);
+const notices = new Set(['butterchurn', 'butterchurn-presets'].map((name) =>
+  fs.readFileSync(path.join(path.dirname(require.resolve(`${name}/package.json`)), 'LICENSE'), 'utf8').trim(),
+));
 
 // Pre-paint theme & UI-pref resolver: defaults to system/OS preference until hostContext arrives
 // so there is zero flash of the wrong color scheme, palette, or typography.
@@ -30,6 +45,9 @@ const prePaintThemeScript = `(function(){try{var m=localStorage.getItem('hivemin
 const html = `<!doctype html>
 <html lang="en">
 <head>
+<!-- Butterchurn and Butterchurn Presets
+${[...notices].join('\n\n')}
+-->
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>HiveMind</title>
@@ -44,4 +62,4 @@ const html = `<!doctype html>
 
 fs.mkdirSync(path.join(__dirname, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(__dirname, 'dist', 'panel.html'), html, 'utf8');
-console.log(`Built HiveMind app/dist/panel.html (${Math.round(html.length / 1024)} KB)`);
+console.log(`Built HiveMind app/dist/panel.html (${Math.round(Buffer.byteLength(html) / 1024)} KiB)`);

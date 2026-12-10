@@ -173,7 +173,7 @@ function smoothstep(edge0, edge1, x) {
 
 export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen, playScrimPearlWave, stopScrimPearlWave, onArcadeStateChange }) {
   const pixiGpu = createPixiScrimGpu();
-  const visualizer = createScrimVisualizer();
+  const visualizer = createScrimVisualizer({ onMilkdropStateChange: updateHud });
   let hudEl = null;
   let hudRefs = null;
   let dropdownOpen = false;
@@ -291,6 +291,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   }
 
   function applyArcadeModeImmediate(valid, withOpeningHop = false) {
+    if (arcadeModeId === 'milkdrop' && valid !== 'milkdrop') visualizer.hide();
     arcadeModeId = valid;
     maxArcadeFrameDtMs = 0;
     arcadeWarmupFrames = 4;
@@ -303,6 +304,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       visualizer.hide();
       preparePixi();
     }
+    if (valid === 'milkdrop' && mode === 'open' && W > 0 && H > 0) visualizer.startMilkdrop(W, H, dpr);
     if (pixiGpu.isReady() && !isScrimVisualizer(valid)) {
       const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
       arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
@@ -332,6 +334,12 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     const changed = valid !== arcadeModeId;
     setDropdownOpen(false);
 
+    if (valid === 'milkdrop') {
+      // Keep audio initialization inside the mode button's user activation.
+      stopScrimPearlWave?.();
+      applyArcadeModeImmediate(valid);
+      return;
+    }
     if (changed && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
       playScrimPearlWave({
         w: W,
@@ -569,6 +577,14 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
             <span class="hm-scrim-dd-chev" aria-hidden="true">▾</span>
           </button>
         </div>
+        <div class="hm-milkdrop-controls" role="group" aria-label="MilkDrop controls" hidden>
+          <button type="button" data-scrim-action="milkdrop-prev" aria-label="Previous preset">‹</button>
+          <span class="hm-milkdrop-preset" aria-live="polite"></span>
+          <button type="button" data-scrim-action="milkdrop-next" aria-label="Next preset">›</button>
+          <button type="button" data-scrim-action="milkdrop-auto" aria-label="Auto-cycle presets" aria-pressed="true">Auto</button>
+          <button type="button" data-scrim-action="milkdrop-audio" aria-label="Mic / Audio" aria-pressed="false">Mic / Audio</button>
+        </div>
+        <span class="hm-milkdrop-status" role="status"></span>
         <span class="hm-scrim-hud-score mono" id="hm-scrim-hud-score" style="display:none"></span>
         <span class="hm-scrim-hud-hint" id="hm-scrim-hud-hint">Space · Critter Hop</span>`;
 
@@ -584,6 +600,13 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
           setDropdownOpen(!dropdownOpen);
         } else if (act === 'pick-mode') {
           selectArcadeMode(btn.dataset.modeId);
+          hudRefs.triggerBtn.focus({ preventScroll: true });
+        } else {
+          const milkdrop = visualizer.getMilkdrop();
+          if (act === 'milkdrop-prev') milkdrop?.stepPreset(-1);
+          if (act === 'milkdrop-next') milkdrop?.stepPreset(1);
+          if (act === 'milkdrop-auto') milkdrop?.toggleAuto();
+          if (act === 'milkdrop-audio') void milkdrop?.toggleAudio();
         }
       });
 
@@ -596,6 +619,11 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         menuItems: [...hudEl.querySelectorAll('[data-scrim-action="pick-mode"]')],
         scoreEl: hudEl.querySelector('#hm-scrim-hud-score'),
         hintEl: hudEl.querySelector('#hm-scrim-hud-hint'),
+        milkdropControls: hudEl.querySelector('.hm-milkdrop-controls'),
+        milkdropPreset: hudEl.querySelector('.hm-milkdrop-preset'),
+        milkdropStatus: hudEl.querySelector('.hm-milkdrop-status'),
+        milkdropAuto: hudEl.querySelector('[data-scrim-action="milkdrop-auto"]'),
+        milkdropAudio: hudEl.querySelector('[data-scrim-action="milkdrop-audio"]'),
       };
     }
     return true;
@@ -611,9 +639,22 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     hudEl.style.display = 'flex';
     hudEl.style.maxWidth = `${Math.max(220, W - 28)}px`;
     const isGameActive = arcade.isInteractiveMode();
-    const hudH = hudEl.offsetHeight || 48;
-    hudEl.style.setProperty('--hud-dock-y', `${Math.max(0, Math.round(H - hudH - 28))}px`);
     hudEl.classList.toggle('is-top-dock', isGameActive);
+    const isMilkdrop = arcadeModeId === 'milkdrop';
+    hudEl.classList.toggle('is-milkdrop', isMilkdrop);
+    const milkdrop = isMilkdrop ? visualizer.getMilkdrop()?.state() : null;
+    hudRefs.milkdropControls.hidden = !milkdrop;
+    if (hudRefs.milkdropStatus.textContent !== (milkdrop?.status || '')) {
+      hudRefs.milkdropStatus.textContent = milkdrop?.status || '';
+    }
+    if (milkdrop) {
+      if (hudRefs.milkdropPreset.textContent !== milkdrop.name) hudRefs.milkdropPreset.textContent = milkdrop.name;
+      hudRefs.milkdropAuto.textContent = milkdrop.auto ? 'Auto' : 'Lock';
+      hudRefs.milkdropAuto.setAttribute('aria-pressed', String(milkdrop.auto));
+      hudRefs.milkdropAudio.textContent = milkdrop.pending ? 'Connecting…' : milkdrop.live ? 'Mic Live' : 'Mic / Audio';
+      hudRefs.milkdropAudio.disabled = milkdrop.pending;
+      hudRefs.milkdropAudio.setAttribute('aria-pressed', String(milkdrop.live));
+    }
 
     const curMode = ARCADE_MODES.find((m) => m.id === arcadeModeId) || ARCADE_MODES[0];
     if (hudRefs.triggerIco) hudRefs.triggerIco.textContent = curMode.icon;
@@ -641,8 +682,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       hudRefs.hintEl.textContent = sm.gameOver ? 'Space · Play Again' : curMode.hint;
     } else {
       hudRefs.scoreEl.style.display = 'none';
-      hudRefs.hintEl.textContent = curMode.hint;
+      hudRefs.hintEl.textContent = milkdrop ? '' : isMilkdrop ? 'Canvas fallback' : curMode.hint;
     }
+    const hudH = hudEl.offsetHeight || 48;
+    hudEl.style.setProperty('--hud-dock-y', `${Math.max(0, Math.round(H - hudH - 28))}px`);
   }
 
   function ensurePixiWeatherPools() {
@@ -1444,6 +1487,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function pause() {
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+    visualizer.getMilkdrop()?.pause();
     lastTime = null;
     if (mode === 'open') savePackState();
   }
@@ -1452,6 +1496,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (mode !== 'idle' && isInspectorOpen() && !document.hidden && !isReducedMotion() && rafId === null) {
       lastWallMs = Date.now();
       lastTime = null;
+      visualizer.getMilkdrop()?.resume();
       rafId = requestAnimationFrame(tick);
     }
   }
@@ -1489,6 +1534,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       dropdownOpen,
       fps: measuredFps,
       frameCount: totalFrames,
+      milkdrop: visualizer.getMilkdrop()?.state() ?? null,
       avgJsMs: Number(avgJsMs.toFixed(2)),
       maxFrameDtMs: Number(maxArcadeFrameDtMs.toFixed(2)),
       showBgWave: arcadeModeId === 'wave',

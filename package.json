@@ -14,6 +14,8 @@
     "@modelcontextprotocol/ext-apps": "^1.0.1",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "@pixi/3d": "^0.1.0",
+    "butterchurn": "^2.6.7",
+    "butterchurn-presets": "^2.4.7",
     "pixi.js": "^8.23.0",
     "zod": "^3.25.0"
   },

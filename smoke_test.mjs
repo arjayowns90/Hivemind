@@ -256,13 +256,15 @@ try {
   assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { gemini: 'max' } } }), /Invalid/);
 
   const { renderGuardrailsCard, renderQuickDecisionStep, renderLayoutProfileCard, renderVisualEffectsToggles } = await import('./app/src/settings_unified.js');
-  const renderTestTip = (title) => `<button class="hm-info-tip" data-tip-title="${title}">ⓘ</button>`;
+  const tipAttrs = (title, body) => `data-tip-title="${title}" data-tip-body="${body}"`;
+  const renderTestTip = (title, body, attrs = '') =>
+    `<button class="hm-info-tip" ${tipAttrs(title, body)} ${attrs}>ⓘ</button>`;
   const renderTestDropdown = ({ id, options }) =>
     `<button data-dd-id="${id}">${options.map((option) => option.label).join(' / ')}</button>`;
   for (const [id, name] of [['gemini', 'Gemini 4 Neon'], ['codex', 'GPT-6.2-Astra']]) {
     const guardrails = renderGuardrailsCard({
       rolesConfig: efforts, providers: [{ id, name }], workflow: { roles: { queen: id } },
-      renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, modelDotColor: () => '#ddd', esc: String,
+      renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, tipAttrs, modelDotColor: () => '#ddd', esc: String,
     });
     assert.match(guardrails, /class="hm-codex-bolt is-default"[\s\S]*?aria-label="Codex CLI effort"/);
     assert.doesNotMatch(guardrails, /Codex Lightning|Quick Decision/);
@@ -276,6 +278,66 @@ try {
     for (const provider of ['codex', 'claude', 'gemini']) {
       assert.ok(guardrails.includes('swarmRoles.providerEfforts.' + provider));
     }
+    const effortHeader = guardrails.match(/class="hm-effort-header">([\s\S]*?)<\/div>/)?.[1];
+    assert.match(effortHeader, /Worker Effort by Provider[\s\S]*data-tip-title="Codex speed"[^>]*data-tip-codex-speed="default"/);
+    const effortRows = guardrails.slice(guardrails.indexOf('</div>', guardrails.indexOf('class="hm-effort-header"')));
+    assert.doesNotMatch(effortRows, /class="hm-info-tip"[^>]*data-tip-title="Codex speed"/);
+    const bolt = effortRows.match(/<button[^>]+class="hm-codex-bolt[^>]+>/)?.[0];
+    assert.match(bolt, /data-tip-codex-speed="default"/);
+    assert.doesNotMatch(bolt, /\stitle=/);
+    for (const chip of effortRows.matchAll(/<span class="hm-effort-source"[^>]*>/g)) {
+      assert.match(chip[0], /tabindex="0"[^>]*data-tip-body=/);
+      assert.doesNotMatch(chip[0], /\stitle=/);
+    }
+  }
+  console.log('[PASS] Guardrails put Codex speed info in the effort header and use custom bolt and source tooltips');
+
+  {
+    const { renderCodexSpeedTooltip } = await import('./app/src/codex_speed_tooltip.js');
+    const tiers = [
+      ['default', 'Normal', '1× speed · standard quota'],
+      ['priority', 'Fast', '2× speed · higher usage'],
+      ['ultrafast', 'Ultrafast', 'Fastest latency · peak usage'],
+    ];
+    for (const [active] of tiers) {
+      const tooltip = renderCodexSpeedTooltip(active);
+      const rows = [...tooltip.matchAll(/<li class="hm-speed-tip-row is-(\w+)( is-active)?">([\s\S]*?)<\/li>/g)];
+      assert.equal(rows.length, tiers.length);
+      for (const [index, row] of rows.entries()) {
+        const [id, label, description] = tiers[index];
+        assert.equal(row[1], id);
+        assert.equal(Boolean(row[2]), id === active);
+        assert.match(row[3], /<svg/);
+        assert.ok(row[3].includes(`<strong>${label}</strong>`));
+        assert.ok(row[3].includes(description));
+        assert.equal(row[3].includes('aria-label="Active tier"'), id === active);
+      }
+    }
+    console.log('[PASS] Rich Codex popover renders three distinct tiers, bolt icons, and one active check');
+  }
+
+  {
+    const { buildMilkdropPresetModule } = await import('./app/milkdrop_presets.mjs');
+    const upstream = (await import('butterchurn-presets')).default.getPresets();
+    const { milkdropPresets } = await import(`data:text/javascript;base64,${Buffer.from(buildMilkdropPresetModule()).toString('base64')}`);
+    assert.equal(milkdropPresets.length, 24);
+    assert.equal(new Set(milkdropPresets.map(({ name }) => name)).size, 24);
+    for (const { name, preset } of milkdropPresets) {
+      assert.deepEqual(preset.baseVals, upstream[name].baseVals);
+      assert.ok(Object.keys(preset.baseVals).length > 0);
+      assert.equal(typeof preset.init_eqs, 'function');
+      assert.equal(typeof preset.frame_eqs, 'function');
+      assert.equal(preset.warp, upstream[name].warp);
+      assert.equal(preset.comp, upstream[name].comp);
+    }
+    globalThis.window = {};
+    try {
+      const { default: engine } = (await import('butterchurn')).default;
+      assert.equal(typeof engine.createVisualizer, 'function');
+    } finally {
+      delete globalThis.window;
+    }
+    console.log('[PASS] Butterchurn engine and 24 upstream MilkDrop presets with precompiled equations');
   }
   const rendererArgs = {
     providers: [], renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, modelDotColor: () => '#ddd',
@@ -346,7 +408,7 @@ try {
       { capabilities: limited }), /Invalid/);
     const limitedCard = renderGuardrailsCard({
       rolesConfig: {}, providers: [], cliCapabilities: limited,
-      renderInfoTip: renderTestTip, modelDotColor: () => '#ddd', esc: String,
+      renderInfoTip: renderTestTip, tipAttrs, modelDotColor: () => '#ddd', esc: String,
     });
     assert.doesNotMatch(limitedCard, /data-val="(?:priority|ultrafast|ultra)"/);
     console.log('[PASS] Cached CLI capability discovery, provider-specific limits and dynamic controls');
