@@ -1,7 +1,7 @@
 // Unified Hivemind v1.1 — Unified Settings Sections
 // Provides Gen 2 / Gen 1 Profile Switcher, Granular UI & Visual/Arcade Toggles,
 // High Council / Quick Decision / Swarm Guardrails, and hive.md Folder & Trust UI.
-import { normalizeSettingsSectionOrder } from '../../lib/settings_sections.mjs';
+import { normalizeSettingsSectionOrder, normalizeSettingsCardWidths } from '../../lib/settings_sections.mjs';
 
 export const GEN2_DEFAULTS = {
   schemaVersion: 2,
@@ -89,13 +89,26 @@ export function normalizeUiPrefs(raw) {
     ...GEN2_DEFAULTS,
     ...(raw && typeof raw === 'object' ? raw : {}),
     settingsSectionOrder: normalizeSettingsSectionOrder(raw?.settingsSectionOrder),
+    settingsCardWidths: normalizeSettingsCardWidths(raw?.settingsCardWidths),
   };
 }
 
 export function renderSettingsGrip(label) {
   return `<button type="button" class="hm-settings-grip" draggable="true"
                   aria-label="Reorder ${label}" aria-keyshortcuts="ArrowUp ArrowDown"
-                  title="Drag or use the Up and Down arrow keys to reorder">⋮⋮</button>`;
+                  title="Drag to reorder or snap width · Arrow keys to move">⋮⋮</button>`;
+}
+
+export function renderCardWidthToggle(sectionId, currentWidth = 'half', busy = false) {
+  const isFull = currentWidth === 'full';
+  return `<div class="hm-snap-width-seg" role="group" aria-label="Snap width for ${sectionId}">
+    <button type="button" class="hm-snap-width-btn ${!isFull ? 'active' : ''}"
+            data-action="set-settings-card-width" data-section-id="${sectionId}" data-width="half"
+            aria-pressed="${!isFull}" title="Half width (½)" ${busy ? 'disabled' : ''}>½</button>
+    <button type="button" class="hm-snap-width-btn ${isFull ? 'active' : ''}"
+            data-action="set-settings-card-width" data-section-id="${sectionId}" data-width="full"
+            aria-pressed="${isFull}" title="Full width (1×)" ${busy ? 'disabled' : ''}>1×</button>
+  </div>`;
 }
 
 export function normalizeRolesConfig(raw) {
@@ -149,7 +162,7 @@ function findCouncilLabel(val, options) {
   return hit || { label: val || 'Select model', dotColor: 'var(--accent)' };
 }
 
-export function renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, renderInfoTip, esc }) {
+export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, renderCustomDropdown, renderInfoTip, esc }) {
   const prof = uiPrefs.layoutProfile || 'gen2';
   const usageLabels = { rail: 'Right Quota Rail', stacked: 'Stacked 7d/5h + Cards', minimal: 'Minimal' };
   const boardLabels = { table: 'Task Stream Table', cards: 'Compact Bee Cards' };
@@ -165,8 +178,8 @@ export function renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, r
   }));
 
   return `
-    <section class="hm-card hm-profile-section" data-settings-section="layout" aria-label="Layout Profiles and UI Controls">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <section class="hm-card hm-profile-section is-width-${cardWidth}" data-settings-section="layout" data-card-width="${cardWidth}" aria-label="Layout Profiles and UI Controls">
+      <div class="hm-settings-card-head">
         <div>
           <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
             ${renderSettingsGrip('Layout Profiles &amp; Workspace Style')}
@@ -175,9 +188,12 @@ export function renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, r
           </h2>
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px">One-click workspace presets plus granular independent layout controls</div>
         </div>
-        <span class="hm-mini-chip ${prof === 'gen1' ? 'amber' : (prof === 'custom' ? '' : 'teal')}">
-          ${prof === 'gen1' ? 'Gen 1 Active' : (prof === 'custom' ? 'Custom Mix' : 'Gen 2 Active')}
-        </span>
+        <div class="hm-settings-card-head-right">
+          <span class="hm-mini-chip ${prof === 'gen1' ? 'amber' : (prof === 'custom' ? '' : 'teal')}">
+            ${prof === 'gen1' ? 'Gen 1 Active' : (prof === 'custom' ? 'Custom Mix' : 'Gen 2 Active')}
+          </span>
+          ${renderCardWidthToggle('layout', cardWidth, busy)}
+        </div>
       </div>
 
       <div class="hm-profile-grid" role="radiogroup" aria-label="Workspace layout profile">
@@ -350,7 +366,7 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
     },
     {
       label: 'Inspector Scrim Diorama & Arcade',
-      desc: 'PixiJS WebGL2 3D wave + 8-mode Hive Arcade inside the dimmed Worker Inspector backdrop (static backdrop when off)',
+      desc: 'PixiJS WebGL2 3D Topographic Wave, Seasonal Diorama & Hive Arcade inside the dimmed Worker Inspector backdrop (static backdrop when off)',
       checked: uiPrefs.scrimDiorama !== false,
       action: 'toggle-ui-pref',
       extra: 'data-pref-key="scrimDiorama"',
@@ -412,35 +428,17 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
 
 export function renderCouncilAndGuardrailsCard({
   rolesConfig,
-  workflow,
   providers,
+  cardWidths = { council: 'half', guardrails: 'half' },
   busy,
   renderCustomDropdown,
   renderInfoTip,
   modelDotColor,
-  priorityDisplayLabel,
   esc,
 }) {
   const rc = normalizeRolesConfig(rolesConfig);
   const qd = rc.quickDecision;
   const sr = rc.swarmRoles;
-  const provList = Array.isArray(providers) ? providers : [];
-  const rawCouncil = Array.isArray(workflow?.roles?.councilReviewers) && workflow.roles.councilReviewers.length > 0
-    ? workflow.roles.councilReviewers
-    : [workflow?.roles?.secondReviewer || 'gemini_carbon'];
-  const councilSeats = rawCouncil.map((id, idx) => {
-    const prov = provList.find((p) => p.id === id);
-    return {
-      id,
-      idx,
-      name: prov?.name || id,
-      modelLabel: prov?.modelLabel || prov?.cliLabel || id,
-      dotColor: modelDotColor(prov?.name || id, prov?.vendor || id),
-      priority: prov?.priority || 'NORMAL',
-      isSave: prov?.priority === 'SAVE',
-    };
-  });
-  const prioText = (mode) => (typeof priorityDisplayLabel === 'function' ? priorityDisplayLabel(mode) : (mode === 'BURN' ? 'Priority' : (mode === 'SAVE' ? 'Save' : 'Auto')));
 
   const ddSeat = (id, path, val, ariaLabel) => {
     const options = buildCouncilOptions(val, providers, modelDotColor);
@@ -462,63 +460,26 @@ export function renderCouncilAndGuardrailsCard({
   const hardCapPct = Math.min(100, Math.max(85, Number(sr.hardQuotaCapPct ?? 98)));
   const effort = sr.defaultWorkerEffort || 'medium';
   const lightning = sr.codexLightning || 'queen_decides';
+  const councilWidth = cardWidths?.council === 'full' ? 'full' : 'half';
+  const guardWidth = cardWidths?.guardrails === 'full' ? 'full' : 'half';
 
   return {
     council: `
-      <section class="hm-card" data-settings-section="council" aria-label="High Council and Quick Decision Seats">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <section class="hm-card is-width-${councilWidth}" data-settings-section="council" data-card-width="${councilWidth}" aria-label="Quick Decision (1-Round Parallel)">
+        <div class="hm-settings-card-head">
           <div>
             <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
-              ${renderSettingsGrip('High Council &amp; Quick Decision')}
-              <span>High Council &amp; Quick Decision</span>
-              ${renderInfoTip('Unified Multi-Model Council', 'High Council seats stay 100% synced with Pipeline Workflow Step 3 (Review Council) — Seat #1 leads R1 & R3 synthesis while all remaining seats critique & score in parallel during R2. Quick Decision keeps its own fast 1-round parallel consensus seats.')}
+              ${renderSettingsGrip('Quick Decision (1-Round Parallel)')}
+              <span>Quick Decision (1-Round Parallel)</span>
+              ${renderInfoTip('Quick Decision Seats', 'Fast 1-round parallel tie-break seats across Claude, Codex, and Gemini. High Council 3-round seats stay automatically synced with Pipeline Step 3 (Review Council).')}
             </h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Unified Review Council seats &amp; 1-Round Quick Decision consensus</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Fast 1-round parallel consensus tie-breakers</div>
           </div>
-          <span class="hm-mini-chip teal">Synced · Step 3</span>
+          <div class="hm-settings-card-head-right">
+            ${renderCardWidthToggle('council', councilWidth, busy)}
+          </div>
         </div>
 
-        <div class="hm-council-sync-head">
-          <div class="hm-council-group-title" style="margin:0">High Council (${councilSeats.length} ${councilSeats.length === 1 ? 'Model' : 'Models'} · 3-Round Debate)</div>
-          <button type="button" class="hm-btn hm-council-sync-edit-btn"
-                  data-action="toggle-dropdown"
-                  data-dd-id="role-councilReviewers"
-                  data-dd-anchor="high-council-card"
-                  aria-label="Edit High Council models"
-                  ${busy ? 'disabled' : ''}>
-            <span>Edit Council</span>
-            <span aria-hidden="true">▾</span>
-          </button>
-        </div>
-        <div class="hm-council-list">
-          ${councilSeats.map((seat) => `
-            <div class="hm-council-row is-synced">
-              <div class="hm-council-sync-left">
-                <span class="hm-council-seat-tag ${seat.idx === 0 ? 'is-lead' : ''}">${seat.idx === 0 ? 'Lead · R1 & R3' : `Seat #${seat.idx + 1} · R2`}</span>
-                <span class="hm-dot" style="width:7px;height:7px;background:${seat.dotColor}"></span>
-                <div class="hm-ctrl-copy">
-                  <div class="hm-field-label">${esc(seat.name)}</div>
-                  <div class="hm-ctrl-sub">${esc(seat.modelLabel)}</div>
-                </div>
-              </div>
-              <div class="hm-council-sync-right">
-                <span class="hm-mini-chip ${seat.isSave ? 'red' : (seat.priority === 'BURN' ? 'amber' : 'teal')}">${esc(prioText(seat.priority))}</span>
-                ${councilSeats.length > 1 ? `
-                  <button type="button" class="hm-council-seat-remove"
-                          data-action="remove-council-seat"
-                          data-provider="${esc(seat.id)}"
-                          title="Remove ${esc(seat.name)} from Review Council"
-                          aria-label="Remove ${esc(seat.name)} from council">×</button>
-                ` : ''}
-              </div>
-            </div>
-          `).join('')}
-        </div>
-        <div style="font-size:11px;color:var(--muted);line-height:1.4">
-          Single source of truth with <strong>Pipeline Workflow → Step 3 (Review Council)</strong>. Toggle 1–${Math.max(5, provList.length)}+ models anytime.
-        </div>
-
-        <div class="hm-council-group-title" style="margin-top:6px">Quick Decision (1-Round Parallel)</div>
         <div class="hm-council-list">
           <div class="hm-council-row">
             <div class="hm-ctrl-copy"><div class="hm-field-label">Claude Seat</div></div>
@@ -533,12 +494,21 @@ export function renderCouncilAndGuardrailsCard({
             ${ddSeat('qd-gemini', 'quickDecision.geminiSeat', qd.geminiSeat, 'Quick Decision Gemini Seat')}
           </div>
         </div>
+
+        <div class="hm-council-sync-note">
+          High Council 3-round seats sync automatically from Pipeline Step 3 (Review Council).
+        </div>
       </section>`,
     guardrails: `
-      <section class="hm-card" data-settings-section="guardrails" aria-label="Swarm Guardrails">
-        <div>
-          <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Swarm Guardrails &amp; Effort Policy')} Swarm Guardrails &amp; Effort Policy</h2>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Worker effort, Codex Lightning tier, quota reserves &amp; automatic reset wakeups</div>
+      <section class="hm-card is-width-${guardWidth}" data-settings-section="guardrails" data-card-width="${guardWidth}" aria-label="Swarm Guardrails">
+        <div class="hm-settings-card-head">
+          <div>
+            <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Swarm Guardrails &amp; Effort Policy')} Swarm Guardrails &amp; Effort Policy</h2>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Worker effort, Codex Lightning tier, quota reserves &amp; automatic reset wakeups</div>
+          </div>
+          <div class="hm-settings-card-head-right">
+            ${renderCardWidthToggle('guardrails', guardWidth, busy)}
+          </div>
         </div>
 
         <div class="hm-threshold-block">
@@ -619,55 +589,35 @@ export function renderCouncilAndGuardrailsCard({
   };
 }
 
-export function renderProjectFolderAndTrustBox({ activeProject, projectsState, manualPath, busy, esc }) {
+export function renderProjectFolderAndTrustBox({ activeProject, projectsState, busy, esc }) {
   const diskProj = projectsState?.active || null;
   const folderPath = diskProj?.path || activeProject?.path || '';
   const cmds = Array.isArray(diskProj?.customCommands) ? diskProj.customCommands : [];
   const trusted = diskProj?.trustedCommands === true;
 
+  // Hide completely by default — ONLY appear contextually when active hive.md defines untrusted custom commands
+  if (trusted || cmds.length === 0) return '';
+
   return `
-    <section class="hm-card hm-settings-trust" data-settings-section="project-trust" aria-label="Project Folder and Command Trust">
-      <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Project Folder &amp; Command Trust')} Project Folder &amp; Command Trust</h2>
-      <div class="hm-trust-box">
+    <section class="hm-card hm-command-trust-banner" aria-label="Command Trust Approval" role="region">
       <div class="hm-trust-row">
         <div style="min-width:0;flex:1">
-          <div class="hm-field-label" style="font-size:11.5px">Active Project Folder (hive.md)</div>
-          <div class="mono" style="font-size:11px;color:var(--muted);overflow-wrap:anywhere">
-            ${folderPath ? esc(folderPath) : 'No disk folder linked yet — pick a folder to sync hive.md'}
+          <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:8px">
+            <span>Command Trust Approval</span>
+            <span class="hm-mini-chip amber">Untrusted · ${cmds.length} ${cmds.length === 1 ? 'command' : 'commands'}</span>
+          </h2>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:2px">
+            <code>hive.md</code> in <strong>${esc(activeProject?.name || 'Active Workspace')}</strong> defines custom commands awaiting review before execution.
           </div>
         </div>
-        <button type="button" class="hm-btn" data-action="pick-project-folder" ${busy ? 'disabled' : ''}>📁 Pick Folder</button>
+        <button type="button" class="hm-btn primary"
+                data-action="trust-project-commands" data-path="${esc(folderPath)}" data-trusted="1"
+                ${busy ? 'disabled' : ''}>
+          Trust Custom Commands
+        </button>
       </div>
-
-      ${manualPath ? `
-        <div class="hm-manual-path-box" style="margin-top:6px">
-          <div class="hm-manual-path-msg">${esc(manualPath.message || 'Folder picker unavailable — enter path manually.')}</div>
-          <div class="hm-manual-path-row">
-            <input type="text" id="hm-manual-proj-path" class="hm-search-input" value="${esc(manualPath.value || '')}" placeholder="/path/to/project" aria-label="Project folder path" spellcheck="false" autocomplete="off" />
-            <button type="button" class="hm-btn primary" data-action="manual-proj-open" ${busy ? 'disabled' : ''}>Open</button>
-            <button type="button" class="hm-btn" data-action="manual-proj-cancel">Cancel</button>
-          </div>
-        </div>
-      ` : ''}
-
-      ${cmds.length > 0 ? `
-        <div class="hm-trust-banner ${trusted ? 'is-trusted' : 'is-untrusted'}">
-          <div class="hm-trust-row">
-            <span style="font-size:11.5px">
-              <strong>hive.md Custom Commands</strong> ·
-              ${trusted ? '<span class="hm-mini-chip teal">Trusted ✓</span>' : '<span class="hm-mini-chip amber">Untrusted</span>'}
-            </span>
-            <button type="button" class="hm-btn ${trusted ? '' : 'primary'}"
-                    data-action="trust-project-commands" data-path="${esc(folderPath)}" data-trusted="${trusted ? '0' : '1'}"
-                    ${busy ? 'disabled' : ''}>
-              ${trusted ? 'Revoke Trust' : 'Trust Custom Commands'}
-            </button>
-          </div>
-          <ul class="hm-trust-cmds">
-            ${cmds.map((c) => `<li><code>${esc(c)}</code></li>`).join('')}
-          </ul>
-        </div>
-      ` : ''}
-      </div>
+      <ul class="hm-trust-cmds">
+        ${cmds.map((c) => `<li><code>${esc(c)}</code></li>`).join('')}
+      </ul>
     </section>`;
 }

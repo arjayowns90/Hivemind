@@ -111,7 +111,7 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
     invuln: 0,
     formX: 0,
     formDir: 1,
-    diveCd: 2.2,
+    diveCd: 3.1,
     enemies: [],
     bullets: [],
     ebullets: [],
@@ -145,7 +145,8 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
     inv.ebullets.length = 0;
     inv.formX = 0;
     inv.formDir = 1;
-    inv.diveCd = Math.max(0.9, 2.2 - waveNum * 0.14);
+    // Gentle Wave 1-2 ramp (3.1s -> 2.55s -> 2.0s), tightening to classic Galaga pace by Wave 4+
+    inv.diveCd = Math.max(0.85, 3.1 - (waveNum - 1) * 0.52);
 
     const cols = clamp(Math.floor((W - 140) / 52), 6, 10);
     const spacingX = Math.min(54, (W - 120) / cols);
@@ -256,16 +257,17 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
       }
     }
 
-    // Sway alien formation left/right
+    // Sway alien formation left/right (gentler 26px/s on Wave 1, ramping smoothly to intense classic pace by Wave 4+)
     const swayLimit = Math.max(24, W * 0.12);
-    inv.formX += inv.formDir * (38 + inv.wave * 6) * dt;
+    const swaySpd = Math.min(68, 26 + (inv.wave - 1) * 10);
+    inv.formX += inv.formDir * swaySpd * dt;
     if (inv.formX > swayLimit) { inv.formX = swayLimit; inv.formDir = -1; }
     if (inv.formX < -swayLimit) { inv.formX = -swayLimit; inv.formDir = 1; }
 
-    // Trigger Galaga swooping dive-bombers!
+    // Trigger Galaga swooping dive-bombers (Wave 1-2 ~30% gentler cadence, ramping cleanly by Wave 4+)
     inv.diveCd -= dt;
     if (inv.diveCd <= 0 && inv.enemies.length > 0) {
-      inv.diveCd = Math.max(0.85, 2.1 - inv.wave * 0.14);
+      inv.diveCd = Math.max(0.85, 3.1 - (inv.wave - 1) * 0.52);
       const candidates = inv.enemies.filter((e) => e.state === 'form');
       if (candidates.length > 0) {
         const diver = candidates[Math.floor(Math.random() * candidates.length)];
@@ -276,6 +278,13 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
         diver.diveTargetX = inv.shipX + (Math.random() - 0.5) * 90;
       }
     }
+
+    // Wave-scaled pacing parameters
+    const formFireChance = inv.wave <= 1 ? 0.042 : (inv.wave === 2 ? 0.062 : Math.min(0.16, 0.082 + (inv.wave - 3) * 0.016));
+    const maxEBullets = inv.wave <= 1 ? 3 : (inv.wave === 2 ? 4 : 6);
+    const formBoltVy = Math.min(340, 175 + (inv.wave - 1) * 32);
+    const diveRate = Math.min(0.68, 0.42 + (inv.wave - 1) * 0.085);
+    const diveBoltSpd = Math.min(320, 185 + (inv.wave - 1) * 32);
 
     // Update enemies
     for (const e of inv.enemies) {
@@ -289,18 +298,18 @@ export function createInvadersGame({ parent, textures, bakePixelTexture, onHudDi
       } else if (e.state === 'form') {
         e.x = tx;
         e.y = ty;
-        if (Math.random() < (0.08 + inv.wave * 0.015) * dt && inv.ebullets.length < 6) {
-          inv.ebullets.push({ x: e.x, y: e.y + 14, vx: (Math.random() - 0.5) * 28, vy: 250 + inv.wave * 18 });
+        if (Math.random() < formFireChance * dt && inv.ebullets.length < maxEBullets) {
+          inv.ebullets.push({ x: e.x, y: e.y + 14, vx: (Math.random() - 0.5) * 24, vy: formBoltVy });
         }
       } else {
         // Swooping sine-loop Galaga dive!
-        e.diveT += dt * 0.62;
+        e.diveT += dt * diveRate;
         const u = e.diveT;
         e.x = e.diveStartX + (e.diveTargetX - e.diveStartX) * Math.min(1, u * 1.15) + Math.sin(u * Math.PI * 2.4) * 74;
         e.y = e.diveStartY + u * (H - e.diveStartY + 46);
-        if (Math.abs(u - 0.42) < dt * 0.7 && inv.ebullets.length < 7) {
+        if (Math.abs(u - 0.42) < dt * 0.65 && inv.ebullets.length < maxEBullets + 1) {
           const ang = Math.atan2(sy - e.y, inv.shipX - e.x);
-          inv.ebullets.push({ x: e.x, y: e.y + 10, vx: Math.cos(ang) * 270, vy: Math.sin(ang) * 270 });
+          inv.ebullets.push({ x: e.x, y: e.y + 10, vx: Math.cos(ang) * diveBoltSpd, vy: Math.sin(ang) * diveBoltSpd });
         }
         if (Math.hypot(e.x - inv.shipX, e.y - sy) < 22) {
           hitPlayer();

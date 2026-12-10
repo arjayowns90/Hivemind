@@ -100,6 +100,7 @@ delete process.env.HIVEMIND_BROWSER_USAGE_PATH;
 
 const pathsMod = await import('./lib/paths.mjs');
 const probeMod = await import('./lib/platform_probe.mjs');
+const sectionsMod = await import('./lib/settings_sections.mjs');
 const settingsMod = await import('./lib/settings_store.mjs');
 const projectMod = await import('./lib/project_store.mjs');
 const usageMod = await import('./lib/usage_core.mjs');
@@ -187,10 +188,15 @@ try {
 
   const defaultSectionOrder = settingsMod.loadUiPrefs().settingsSectionOrder;
   assert.deepEqual(defaultSectionOrder, [
-    'pipeline', 'benchmarks', 'quality-gates', 'council', 'guardrails', 'project-trust', 'layout', 'appearance',
+    'pipeline', 'council', 'guardrails', 'layout', 'appearance',
   ]);
+  // Legacy saved order containing merged benchmarks / quality-gates / project-trust must normalize cleanly with zero duplicates
+  assert.deepEqual(
+    sectionsMod.normalizeSettingsSectionOrder(['benchmarks', 'quality-gates', 'project-trust', 'layout', 'council']),
+    ['pipeline', 'layout', 'council', 'guardrails', 'appearance'],
+  );
   const customSectionOrder = ['layout', ...defaultSectionOrder.filter((id) => id !== 'layout')];
-  for (const invalid of ['layout', null, ['unknown'], ['layout', 'layout'], [1]]) {
+  for (const invalid of ['layout', null, ['unknown'], ['benchmarks'], ['layout', 'layout'], [1]]) {
     assert.throws(() => settingsMod.patchUiPrefs({ settingsSectionOrder: invalid }), /Invalid uiPrefs\.settingsSectionOrder/);
   }
   const orderedUi = settingsMod.patchUiPrefs({ settingsSectionOrder: ['layout'] });
@@ -201,7 +207,24 @@ try {
   assert.deepEqual(settingsMod.applyUiProfile('gen2').settingsSectionOrder, customSectionOrder);
   settingsMod.patchUiPrefs({ settingsSectionOrder: [] });
   assert.deepEqual(settingsMod.loadUiPrefs().settingsSectionOrder, defaultSectionOrder);
-  console.log('[PASS] Settings section order defaults, validation, persistence, profile switches, and reset');
+
+  // Settings card width snap defaults, validation, persistence & reset
+  const defaultWidths = settingsMod.loadUiPrefs().settingsCardWidths;
+  assert.deepEqual(defaultWidths, {
+    pipeline: 'full', council: 'half', guardrails: 'half', layout: 'half', appearance: 'half',
+  });
+  const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', pipeline: 'half' } });
+  assert.equal(snappedUi.settingsCardWidths.council, 'full');
+  assert.equal(snappedUi.settingsCardWidths.pipeline, 'half');
+  assert.equal(snappedUi.settingsCardWidths.guardrails, 'half');
+  assert.equal(snappedUi.layoutProfile, 'gen2');
+  assert.equal(settingsMod.applyUiProfile('gen1').settingsCardWidths.council, 'full');
+  assert.equal(settingsMod.applyUiProfile('gen2').settingsCardWidths.council, 'full');
+  assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'wide' } }), /Invalid uiPrefs\.settingsCardWidths/);
+  assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { unknown: 'half' } }), /Invalid uiPrefs\.settingsCardWidths/);
+  const resetWidthsUi = settingsMod.patchUiPrefs({ settingsCardWidths: {} });
+  assert.deepEqual(resetWidthsUi.settingsCardWidths, defaultWidths);
+  console.log('[PASS] Settings section order, legacy merge normalization, and half/full card width snap persistence verified');
 
   const rolesDef = settingsMod.loadRolesConfig();
   assert.equal(rolesDef.highCouncil.lead, 'fable-5.2-high');
@@ -423,6 +446,14 @@ try {
     assert.ok(htmlText.includes('[data-theme="dark"]') && htmlText.includes('[data-theme="light"]'), 'Bundled HTML must ship both Light and Dark themes');
     assert.ok(!htmlText.includes('<select'), 'Bundled HTML must have ZERO native <select> elements');
     assert.ok(htmlText.includes('Review Council') && htmlText.includes('role-councilReviewers'), 'Bundled HTML must include multi-model Review Council pipeline editor');
+    assert.ok(htmlText.includes('Pipeline &amp; Quality Gates'), 'Bundled HTML must include unified Pipeline & Quality Gates section');
+    assert.ok(htmlText.includes('Quick Decision (1-Round Parallel)'), 'Bundled HTML must rename compact council card to Quick Decision (1-Round Parallel)');
+    assert.ok(!htmlText.includes('3-Round Debate'), 'Bundled HTML must NOT contain duplicate High Council 3-Round Debate card UI');
+    assert.ok(htmlText.includes('hm-snap-zone-bar') && htmlText.includes('set-settings-card-width'), 'Bundled HTML must include Windows-Snap bar and half/full width controls');
+    assert.ok(htmlText.includes('hm-council-scorecard') && htmlText.includes('toggle-inspector-stage'), 'Bundled HTML must include clickable Inspector per-seat Council Scorecard');
+    assert.ok(htmlText.includes('Topographic Wave') && htmlText.includes('Fruit Ninja'), 'Bundled HTML must register standalone Topographic Wave and Fruit Ninja arcade modes');
+    const settingsUnifiedSrc = fs.readFileSync(path.join(__dirname, 'app', 'src', 'settings_unified.js'), 'utf8');
+    assert.ok(!settingsUnifiedSrc.includes('Pick Folder'), 'Settings must NOT render Pick Folder button');
     assert.ok(htmlText.includes('hm-queen-holo-card') && htmlText.includes('hm-hive-pixi-canvas') && htmlText.includes('hm-scrim-diorama-canvas'), 'Bundled HTML must include 3D Queen Holo-Card, PixiJS Hive Graph, and WebGL2 Scrim Diorama');
     assert.ok(Buffer.byteLength(htmlText, 'utf8') <= 4500 * 1024, 'Bundled panel.html must stay lean (<= 4.5 MiB)');
     console.log(`[PASS] ui://hivemind/panel.html verified (${Math.round(htmlText.length / 1024)} KB)`);
@@ -499,7 +530,20 @@ try {
     arguments: { patch: { settingsSectionOrder: [] } },
   });
   assert.deepEqual(orderReset.structuredContent.uiPrefs.settingsSectionOrder, defaultSectionOrder);
-  console.log('[PASS] Settings section order round trip through the MCP server');
+  const widthPatch = await client.callTool({
+    name: 'app_set_ui_prefs',
+    arguments: { patch: { settingsCardWidths: { council: 'full', layout: 'full' } } },
+  });
+  assert.equal(widthPatch.structuredContent.uiPrefs.settingsCardWidths.council, 'full');
+  assert.equal(widthPatch.structuredContent.uiPrefs.settingsCardWidths.layout, 'full');
+  const widthSnap = await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} });
+  assert.equal(widthSnap.structuredContent.uiPrefs.settingsCardWidths.council, 'full');
+  const widthReset = await client.callTool({
+    name: 'app_set_ui_prefs',
+    arguments: { patch: { settingsCardWidths: {} } },
+  });
+  assert.deepEqual(widthReset.structuredContent.uiPrefs.settingsCardWidths, defaultWidths);
+  console.log('[PASS] Settings section order and half/full card widths round trip through the MCP server');
 
   const rolesMcp = (await client.callTool({ name: 'app_set_roles_config', arguments: { patch: { swarmRoles: { claudeQueenReservePct: 85, hardQuotaCapPct: 98 } } } })).structuredContent;
   assert.equal(rolesMcp.rolesConfig.swarmRoles.claudeQueenReservePct, 85);
@@ -919,6 +963,46 @@ try {
   })).structuredContent;
   assert.equal(appRevApprove.approved, true);
   assert.equal(appRevApprove.swarm.counts.awaitingNeonReview, 0);
+
+  // Per-seat Review Council scorecard + SELF_SCORE + composite average via hive_cli.mjs attempt & upsert
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'hive_cli.mjs'),
+    'upsert', '--id', 'r97-council-scorecard', '--title', 'Council Scorecard Verification',
+    '--model', 'GPT-6.2-Sol', '--provider', 'codex_sol', '--status', 'done',
+    '--summary', 'Implemented feature cleanly. SELF_SCORE: 9.4/10',
+  ], { env: sharedEnv });
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'hive_cli.mjs'),
+    'attempt', '--id', 'r97-council-scorecard',
+    '--council-model', 'gemini_carbon', '--council-score', '9.5', '--council-verdict', 'approved',
+    '--council-summary', 'Clean layout and accessible controls.',
+  ], { env: sharedEnv });
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'hive_cli.mjs'),
+    'attempt', '--id', 'r97-council-scorecard',
+    '--council-model', 'claude', '--council-score', '9.7', '--council-verdict', 'approved',
+    '--council-summary', 'Zero regressions and strong visual polish.',
+  ], { env: sharedEnv });
+  execFileSync(process.execPath, [
+    path.join(__dirname, 'hive_cli.mjs'),
+    'attempt', '--id', 'r97-council-scorecard',
+    '--council-model', 'codex', '--council-score', '9.6', '--council-verdict', 'pass',
+    '--council-summary', 'Edge cases covered by tests.',
+    '--verdict-status', 'approved', '--verdict-score', '9.8', '--verdict-summary', 'Shipped cleanly.',
+  ], { env: sharedEnv });
+
+  const councilTrail = (await client.callTool({ name: 'app_get_attempt_trail', arguments: { workerId: 'r97-council-scorecard' } })).structuredContent;
+  assert.equal(councilTrail.councilReviews.length, 3, 'Must record all 3 per-seat council reviews');
+  assert.equal(councilTrail.councilAvgScore, 9.6, 'Composite average of 9.5, 9.7, 9.6 must be 9.6');
+  assert.equal(councilTrail.solScore, 9.4, 'SELF_SCORE: 9.4/10 must parse cleanly for Iterator score');
+  const councilSnap = (await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} })).structuredContent;
+  const councilBee = councilSnap.swarm.finished.find((b) => b.id === 'r97-council-scorecard');
+  assert.ok(councilBee, 'Council scorecard bee must appear in snapshot');
+  assert.equal(councilBee.councilReviews.length, 3);
+  assert.equal(councilBee.councilAvgScore, 9.6);
+  assert.equal(councilBee.solScore, 9.4);
+  assert.equal(councilBee.neonScore, 9.8);
+  assert.equal(councilBee.historicalShipped, false, 'Current-round worker must NOT be flagged historicalShipped');
 
   // Clear fails + retry + Auto-tracked workspaces + poisoned scratch migration + stable ordering
   const cleared = (await client.callTool({ name: 'app_clear_fails', arguments: {} })).structuredContent;
