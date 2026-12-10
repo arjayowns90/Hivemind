@@ -1,4 +1,5 @@
 import { CODEX_SPEED_TIERS, normalizeSwarmRolePrefs, PROVIDER_EFFORTS } from '../../lib/swarm_role_prefs.mjs';
+import { CODEX_BOLT_ICON, CODEX_SPEED_LABELS } from './codex_speed_tooltip.js';
 // Unified Hivemind v1.1 — Unified Settings Sections
 // Provides Gen 2 / Gen 1 Profile Switcher, Granular UI & Visual/Arcade Toggles,
 // High Council / Quick Decision / Swarm Guardrails, and hive.md Folder & Trust UI.
@@ -484,6 +485,7 @@ export function renderGuardrailsCard({
   customized = false,
   busy,
   renderInfoTip,
+  tipAttrs,
   modelDotColor,
   esc,
 }) {
@@ -502,21 +504,17 @@ export function renderGuardrailsCard({
     swarm: ['Built-in', 'Effort levels provided by Gemini Swarm'],
     fallback: ['Defaults', 'Uses HiveMind’s built-in capability list'],
   };
-  const speedLabels = {
-    default: ['Normal', '1× speed and normal quota · CLI default'],
-    priority: ['Fast', '2× speed and higher usage · service_tier="priority"'],
-    ultrafast: ['Ultrafast', 'Fastest available responses · service_tier="ultrafast"'],
-  };
   const speeds = cliCapabilities?.codex?.speedTiers || CODEX_SPEED_TIERS;
   const speed = sr.codexSpeedTier;
   const nextSpeed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
-  const speedTip = speeds.map((tier) => speedLabels[tier].join(' — ')).join(' | ');
+  const speedTipData = `data-tip-codex-speed="${speed}"`;
+  const canChangeSpeed = !busy && speeds.length > 1;
   const speedControl = `
-    <button type="button" class="hm-codex-bolt is-${speed}" data-action="set-roles-seg" data-roles-path="swarmRoles.codexSpeedTier"
-            data-val="${nextSpeed}" title="${esc(`Codex ${speedLabels[speed][0]}. ${speedTip}`)}"
-            aria-label="${esc(`Codex speed: ${speedLabels[speed][0]}${speeds.length > 1 ? `. Switch to ${speedLabels[nextSpeed][0]}` : ''}`)}"
-            ${busy || speeds.length < 2 ? 'disabled' : ''}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9.4 1 3.2 9h4.2l-.8 6L13 6.7H8.7z"/></svg>
+    <button type="button" class="hm-codex-bolt is-${speed}" data-roles-path="swarmRoles.codexSpeedTier"
+            ${tipAttrs('Codex speed', '')} ${speedTipData}
+            aria-label="${esc(`Codex speed: ${CODEX_SPEED_LABELS[speed][0]}${canChangeSpeed ? `. Switch to ${CODEX_SPEED_LABELS[nextSpeed][0]}` : ''}`)}"
+            ${canChangeSpeed ? `data-action="set-roles-seg" data-val="${nextSpeed}"` : 'aria-disabled="true"'}>
+      ${CODEX_BOLT_ICON}
     </button>`;
 
   return `
@@ -532,13 +530,16 @@ export function renderGuardrailsCard({
         </div>
 
         <div class="hm-threshold-block hm-settings-effort">
-          <span class="hm-field-label">Worker Effort by Provider ${renderInfoTip("Worker Effort by Provider", "Set the default reasoning effort for each worker provider. Higher effort can use more time and quota.")}</span>
+          <div class="hm-effort-header">
+            <span class="hm-field-label">Worker Effort by Provider ${renderInfoTip("Worker Effort by Provider", "Set the default reasoning effort for each worker provider. Higher effort can use more time and quota.")}</span>
+            ${renderInfoTip('Codex speed', '', speedTipData)}
+          </div>
           ${Object.entries(PROVIDER_EFFORTS).map(([provider, defaults]) => {
             const tiers = cliCapabilities?.[provider]?.efforts || defaults;
             const [source, tip] = sources[cliCapabilities?.[provider]?.source] || sources.fallback;
             return `
             <div class="hm-threshold-head">
-              <span class="hm-effort-provider">${effortProviders[provider]} <span class="hm-effort-source" title="${tip}">${source}</span></span>
+              <span class="hm-effort-provider">${effortProviders[provider]} <span class="hm-effort-source" tabindex="0" ${tipAttrs('Effort levels · ' + source, tip)}>${source}</span></span>
               <div class="hm-effort-controls">
                 ${provider === 'codex' ? speedControl : ''}
                 <div class="hm-prio-seg" role="group" aria-label="${effortProviders[provider]} effort">
@@ -549,7 +550,6 @@ export function renderGuardrailsCard({
                               data-val="${tier}" aria-pressed="${selected}" ${busy ? 'disabled' : ''}>${effortLabels[tier]}</button>`;
                   }).join('')}
                 </div>
-                ${provider === 'codex' ? renderInfoTip('Codex speed', `Active: ${speedLabels[speed].join(' — ')}. ${speedTip}. ${sources[cliCapabilities?.codex?.speedSource]?.[1] ?? sources.fallback[1]}`) : ''}
               </div>
             </div>
           `; }).join('')}

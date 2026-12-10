@@ -1,5 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
+import { renderCodexSpeedTooltip } from './codex_speed_tooltip.js';
 import { createFloatingQueenBee } from './floating_queen_bee.js';
 import { arcadeBeeHue, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
 import { formatModelDisplayName, getBeeScore, getProjectStatus } from './bee_status.js';
@@ -890,8 +891,8 @@ function priorityDisplayLabel(mode) {
   return 'Auto';
 }
 
-function renderInfoTip(title, body) {
-  return `<button type="button" class="hm-info-tip" data-tip-title="${esc(title)}" data-tip-body="${esc(body)}" aria-label="Info: ${esc(title)}"><svg class="hm-info-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="4.95" r="0.9" fill="currentColor"/><path d="M8 7.3V11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
+function renderInfoTip(title, body, extraAttrs = '') {
+  return `<button type="button" class="hm-info-tip" ${tipAttrs(title, body)} ${extraAttrs} aria-label="Info: ${esc(title)}"><svg class="hm-info-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="4.95" r="0.9" fill="currentColor"/><path d="M8 7.3V11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
 }
 
 function tipAttrs(title, body) {
@@ -3475,7 +3476,7 @@ function renderProjectSettings(usage, swarm, wf) {
           ${renderGuardrailsCard({
             rolesConfig, providers, workflow: wf, usage, cliCapabilities: payload?.cliCapabilities || usage.cliCapabilities,
             customized: Boolean(rolesConfig.projectOverrides?.[activeProj.id]?.swarmRoles),
-            busy, renderInfoTip, modelDotColor, esc,
+            busy, renderInfoTip, tipAttrs, modelDotColor, esc,
           })}
           ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: { active: diskProject }, busy, renderInfoTip, esc })}
         </div>
@@ -5843,17 +5844,33 @@ function formatTooltipBodyHtml(body) {
   }).join('')}</div>`;
 }
 
+let describedTipTrigger = null;
+
+function describeTipTrigger(trigger) {
+  describedTipTrigger?.removeAttribute('aria-describedby');
+  trigger?.setAttribute('aria-describedby', 'hm-floating-tooltip');
+  describedTipTrigger = trigger;
+}
+
 function showFloatingTooltip(trigger) {
   const title = trigger.dataset.tipTitle || '';
   const body = trigger.dataset.tipBody || '';
   if (!title && !body) return;
   const pop = ensureFloatingTooltip();
-  pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}${formatTooltipBodyHtml(body)}`;
+  const speed = trigger.dataset.tipCodexSpeed;
+  const compact = Boolean(speed) || trigger.classList.contains('hm-effort-source');
+  pop.classList.toggle('hm-tooltip-compact', compact);
+  pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}
+    ${speed ? renderCodexSpeedTooltip(speed) : formatTooltipBodyHtml(body)}`;
+  describeTipTrigger(compact ? trigger : null);
+  positionFloatingTooltip(pop, trigger.getBoundingClientRect());
+}
+
+function positionFloatingTooltip(pop, tRect) {
   pop.classList.remove('visible');
   pop.style.left = '0px';
   pop.style.top = '0px';
 
-  const tRect = trigger.getBoundingClientRect();
   const pRect = pop.getBoundingClientRect();
   const pad = 10;
   const gap = 8;
@@ -5877,6 +5894,8 @@ function showFloatingTooltip(trigger) {
 function showFloatingTooltipAt(clientX, clientY, title, body) {
   if (!title && !body) return;
   const pop = ensureFloatingTooltip();
+  describeTipTrigger(null);
+  pop.classList.remove('hm-tooltip-compact');
   pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}${formatTooltipBodyHtml(body)}`;
   pop.classList.remove('visible');
   pop.style.left = '0px';
@@ -5900,6 +5919,7 @@ function showFloatingTooltipAt(clientX, clientY, title, body) {
 }
 
 function hideFloatingTooltip() {
+  describeTipTrigger(null);
   if (floatingTipEl) floatingTipEl.classList.remove('visible');
 }
 
@@ -5943,7 +5963,20 @@ document.addEventListener('focusout', (e) => {
   }
 });
 
-window.addEventListener('scroll', hideFloatingTooltip, true);
+function updateFloatingTooltipPosition() {
+  if (describedTipTrigger && describedTipTrigger === document.activeElement) {
+    const rect = describedTipTrigger.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < window.innerHeight) {
+      positionFloatingTooltip(floatingTipEl, rect);
+      return;
+    }
+  }
+  activeTipTrigger = null;
+  hideFloatingTooltip();
+}
+
+window.addEventListener('scroll', updateFloatingTooltipPosition, true);
+window.addEventListener('resize', updateFloatingTooltipPosition);
 
 // --- Event Wiring ---
 document.addEventListener('input', (e) => {
@@ -6150,6 +6183,11 @@ async function saveSettingsSectionOrder(order, focusId) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && floatingTipEl?.matches('.hm-tooltip-compact.visible')) {
+    activeTipTrigger = null;
+    hideFloatingTooltip();
+    return;
+  }
   if (e.target.matches?.('.hm-retry-input') && e.key === 'Enter') {
     e.preventDefault();
     e.target.blur();
