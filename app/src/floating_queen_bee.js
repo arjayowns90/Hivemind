@@ -1,11 +1,4 @@
-// HiveMind v3.5.1 / v3.6 — Halo Cortana-Style `@pixi/3d` Holo-Projector Queen Bee + Detachable 3D Companion
-// - At Rest (default docked): Queen Bee lives cleanly as a calm flat 2D icon inside the `Queen Bee · Standby / Active`
-//   status bar (ZERO floating bottom-right orb clutter, 0% 3D GPU overhead!).
-// - On Hover over that Queen Bee bar icon: rises as a sleek Halo Cortana-style Holo-Projector Hover Card featuring a
-//   REAL `@pixi/3d` View3D sculpted PBR 3D Queen Bee hovering & flapping right above glowing concentric holo-emitter rings,
-//   with centered `Queen Bee (Orchestrator)` title + description beneath and a `Drag out ↗` grab handle!
-// - On Grab & Drag: detaches smoothly into a free-floating draggable 3D companion node anywhere over the UI
-//   (`localStorage`-persisted, single-click quick controls + `Dock back to bar`, double-click snaps back to bar!).
+// Queen Bee status cards and the live WebGL companion.
 
 import './pixi3d_csp_bridge.js';
 import { Container, WebGLRenderer } from 'pixi.js';
@@ -24,11 +17,10 @@ import {
 } from '@pixi/3d';
 
 const ORB_POS_KEY = 'hivemind_queen_orb_pos_v2';
-const ORB_DETACHED_KEY = 'hivemind_queen_orb_detached_v2';
 const ORB_SIZE = 54;
 const HOLO_W = 248;
 const HOLO_H = 148;
-const DETACH_STAGE = 114;
+const DETACH_STAGE = ORB_SIZE;
 const MARGIN = 16;
 const DEG2RAD = Math.PI / 180;
 
@@ -60,20 +52,7 @@ function savePos(x, y) {
   } catch { /* ignore */ }
 }
 
-function readSavedDetached() {
-  try {
-    return window.localStorage?.getItem(ORB_DETACHED_KEY) === '1';
-  } catch { return false; }
-}
-
-function saveDetached(val) {
-  try {
-    if (val) window.localStorage?.setItem(ORB_DETACHED_KEY, '1');
-    else window.localStorage?.removeItem(ORB_DETACHED_KEY);
-  } catch { /* ignore */ }
-}
-
-// Calm flat 2D Queen Bee icon (used inside bar & detached orb at rest — 0% idle GPU!)
+// Compact Queen Bee icon for the status bar.
 export function renderCalm2DQueenSvg(size = 24) {
   return `
     <svg class="hm-qorb-2d-svg" viewBox="0 0 40 40" width="${size}" height="${size}" fill="none" aria-hidden="true">
@@ -130,7 +109,7 @@ function createPixi3DQueenRig() {
 
     initPromise = (async () => {
       try {
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const dpr = w === DETACH_STAGE ? 2 : Math.min(2, window.devicePixelRatio || 1);
         curW = w;
         curH = h;
         const r = new WebGLRenderer();
@@ -589,7 +568,7 @@ function createPixi3DQueenRig() {
         ready = true;
         return true;
       } catch (err) {
-        console.warn('[HiveMind] @pixi/3d Queen Bee fallback:', err?.message || err);
+        console.warn('[HiveMind] Queen Bee WebGL unavailable:', err?.message || err);
         failed = true;
         return false;
       }
@@ -610,33 +589,22 @@ function createPixi3DQueenRig() {
     view3d.setSize(w, h);
   }
 
-  function renderFrame({ pitch, yaw, roll, t, morph, swoop = 1, dragging, activeBuzz, showPedestal }) {
+  function renderFrame({ pitch, yaw, roll, t, swoop = 1, dragging, activeBuzz, showPedestal }) {
     if (!ready || !renderer || !stage2d || !beeRoot || !view3d) return;
 
-    // 480ms Top-Down Aerial (84° matching 2D icon!) -> Dramatic 3/4 Hero Camera Swoop (16° elevation, 32° azimuth)!
     const sw = clamp(swoop, 0, 1);
-    const ease = 1 - Math.pow(1 - sw, 3); // cubicOut
-
-    if (showPedestal) {
-      const elevDeg = clamp(84 + (16 - 84) * ease + pitch * 0.38 * ease, 8, 86);
-      // Azimuth sweeps smoothly from 176° (overhead top-down with head/crown pointing UP!) -> 34° (sleek 3/4 hero angle!)
-      const azimDeg = 176 + (34 - 176) * ease + yaw * 0.55 * ease + Math.sin(t * 0.85) * 6.5 * ease;
-      const dist = 5.35 + (4.25 - 5.35) * ease;
-      const lookY = -0.08 + (0.06 - (-0.08)) * ease;
-      const elRad = elevDeg * DEG2RAD;
-      const azRad = azimDeg * DEG2RAD;
-      const horiz = dist * Math.cos(elRad);
-      view3d.camera.position.set(
-        horiz * Math.sin(azRad),
-        lookY + dist * Math.sin(elRad),
-        horiz * Math.cos(azRad),
-      );
-      view3d.camera.lookAt({ x: 0, y: lookY, z: 0 });
-    } else {
-      // Free-floating detached orb: crisp 3/4 hero view responding directly to drag/hover
-      view3d.camera.position.set(1.95, 1.05, 3.95);
-      view3d.camera.lookAt({ x: 0, y: 0.04, z: 0 });
-    }
+    const ease = sw * sw * (3 - 2 * sw);
+    const elev = (84 + (16 - 84) * ease + pitch * 0.38 * ease) * DEG2RAD;
+    const azim = (180 + (34 - 180) * ease + yaw * 0.55 * ease) * DEG2RAD;
+    const dist = showPedestal ? 5.35 - 1.10 * ease : 5.15 - 0.60 * ease;
+    const lookY = showPedestal ? -0.08 + 0.14 * ease : 0.16;
+    const horiz = dist * Math.cos(elev);
+    view3d.camera.position.set(
+      horiz * Math.sin(azim),
+      lookY + dist * Math.sin(elev),
+      horiz * Math.cos(azim),
+    );
+    view3d.camera.lookAt({ x: 0, y: lookY, z: 0 });
 
     if (holoPedestal) {
       holoPedestal.visible = Boolean(showPedestal);
@@ -653,13 +621,13 @@ function createPixi3DQueenRig() {
 
     // Lift smoothly up from the glowing Cortana emitter ring during the 480ms aerial -> 3/4 hero swoop!
     const baseY = showPedestal ? (-0.12 + 0.42 * ease) : 0.04;
-    const s = (showPedestal ? (0.86 + 0.20 * ease) : (0.64 + 0.48 * morph)) * (dragging ? 1.06 : 1.0);
+    const s = (showPedestal ? (0.86 + 0.20 * ease) : (0.93 - 0.04 * ease)) * (dragging ? 1.06 : 1.0);
     beeRoot.scale.set(s, s, s);
     beeRoot.position.set(0, baseY + Math.sin(t * 2.7) * 0.068 * ease, 0);
     beeRoot.rotation.set(
-      (showPedestal ? (pitch * 0.22 * ease - 4 * ease) : (pitch - 5)) * DEG2RAD,
-      (showPedestal ? (yaw * 0.25 * ease) : (yaw + Math.sin(t * 1.1) * 12 * morph)) * DEG2RAD,
-      (roll * (showPedestal ? ease : 1)) * DEG2RAD,
+      (showPedestal ? (pitch * 0.22 * ease - 4 * ease) : ((pitch - 5) * ease)) * DEG2RAD,
+      (showPedestal ? (yaw * 0.25 * ease) : ((yaw * 0.25 + Math.sin(t * 1.1) * 6) * ease)) * DEG2RAD,
+      (roll * ease) * DEG2RAD,
     );
 
     if (crownGroup) {
@@ -711,21 +679,20 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
   let holoCard = null;
   let holoStageMount = null;
   let orbHost = null;
-  let orb2dEl = null;
   let orb3dMount = null;
   let orbPopover = null;
   let trailLayer = null;
 
-  const pixi3d = createPixi3DQueenRig();
+  const holoRig = createPixi3DQueenRig();
+  const orbRig = createPixi3DQueenRig();
 
-  let detached = readSavedDetached();
+  let detached = isEnabled();
   let posX = 0;
   let posY = 0;
   let holoOpen = false;
   let holoCloseTimer = null;
   let holoAnchorEl = null;
 
-  let orbHovered = false;
   let dragging = false;
   let dragMoved = false;
   let dragStartClientX = 0;
@@ -737,9 +704,11 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
   let lastClientY = 0;
   let lastTrailAt = 0;
   let orbPopoverOpen = false;
+  let orbPinned = false;
+  let orbCloseTimer = null;
 
   // Smooth spring 3D state + 480ms Top-Down Aerial (84°) -> 3/4 Hero (16°) Camera Swoop state
-  let morph = 0;
+  let orbSwoop = 0;
   let holoSwoop = 0;
   let curPitch = 0;
   let curYaw = 0;
@@ -784,31 +753,21 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     if (orbPopoverOpen) positionOrbPopover();
   }
 
-  function mountCanvasInto(targetMount, w, h) {
-    if (!targetMount || !pixi3d.isReady()) return;
-    const canvas = pixi3d.getCanvas();
-    if (!canvas) return;
-    pixi3d.resize(w, h);
-    if (canvas.parentElement !== targetMount) {
-      targetMount.innerHTML = '';
-      targetMount.appendChild(canvas);
+  function wake3DEngine(target) {
+    const isHolo = target === 'holo';
+    const rig = isHolo ? holoRig : orbRig;
+    const mount = isHolo ? holoStageMount : orb3dMount;
+    const w = isHolo ? HOLO_W : DETACH_STAGE;
+    const h = isHolo ? HOLO_H : DETACH_STAGE;
+    if (rig.isReady() || rig.isFailed()) {
+      startLoop();
+      return;
     }
-  }
-
-  function wake3DEngine(targetMode) {
-    const w = targetMode === 'holo' ? HOLO_W : DETACH_STAGE;
-    const h = targetMode === 'holo' ? HOLO_H : DETACH_STAGE;
-    if (!pixi3d.isReady() && !pixi3d.isFailed()) {
-      void pixi3d.ensureInit(w, h).then((ok) => {
-        if (!ok) return;
-        if (holoOpen && holoStageMount) mountCanvasInto(holoStageMount, HOLO_W, HOLO_H);
-        else if (detached && orb3dMount) mountCanvasInto(orb3dMount, DETACH_STAGE, DETACH_STAGE);
-      });
-    } else if (pixi3d.isReady()) {
-      if (targetMode === 'holo' && holoStageMount) mountCanvasInto(holoStageMount, HOLO_W, HOLO_H);
-      else if (detached && orb3dMount) mountCanvasInto(orb3dMount, DETACH_STAGE, DETACH_STAGE);
-    }
-    startLoop();
+    void rig.ensureInit(w, h).then((ok) => {
+      if (!ok) return;
+      mount.appendChild(rig.getCanvas());
+      startLoop();
+    });
   }
 
   function spawnPollenMote(cx, cy) {
@@ -834,98 +793,49 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
 
   function startLoop() {
     if (rafId !== null || document.hidden) return;
-    if (!holoOpen && (!isEnabled() || !detached)) return;
+    if (!holoOpen && !orbVisible()) return;
     lastFrameT = null;
     rafId = requestAnimationFrame(tick);
   }
 
-  function syncDetachedVisuals() {
-    if (orb2dEl) {
-      const restVis = Math.max(0, 1 - morph * 1.35);
-      orb2dEl.style.opacity = restVis.toFixed(3);
-      orb2dEl.style.transform = `scale(${(1 - morph * 0.20).toFixed(3)})`;
-    }
-    if (orb3dMount) {
-      const vis3d = Math.min(1, morph * 1.25);
-      orb3dMount.style.opacity = vis3d.toFixed(3);
-      orb3dMount.style.visibility = (detached && morph > 0.01) ? 'visible' : 'hidden';
-    }
-    if (orbHost) {
-      orbHost.classList.toggle('is-3d-active', detached && morph > 0.08);
-    }
+  function orbVisible() {
+    return detached && isEnabled();
   }
 
   function tick(now) {
     rafId = null;
-    if (document.hidden) return;
-    if (!holoOpen && (!isEnabled() || !detached) && morph <= 0.004 && holoSwoop <= 0.004) return;
-    if (lastFrameT === null) lastFrameT = now;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameT) / 1000));
+    const visible = orbVisible();
+    if (document.hidden || (!holoOpen && !visible)) return;
+    const dt = lastFrameT === null ? 0 : clamp((now - lastFrameT) / 1000, 0.001, 0.05);
     lastFrameT = now;
-    simTime += dt;
+    const reduced = isReducedMotion();
+    if (!reduced) simTime += dt;
 
-    const want3D = !isReducedMotion() && (holoOpen || (isEnabled() && detached && (orbHovered || dragging)));
-    const targetMorph = want3D ? 1 : 0;
-    const morphRate = targetMorph > morph ? 9.2 : 6.8;
-    morph += (targetMorph - morph) * Math.min(1, dt * morphRate);
-    if (Math.abs(targetMorph - morph) < 0.004) morph = targetMorph;
-
-    // Linear 0..1 ramp over 480ms AFTER WebGL is ready so frame 0 ALWAYS starts at 84° top-down aerial!
-    if (holoOpen && !isReducedMotion()) {
-      if (pixi3d.isReady()) holoSwoop = Math.min(1, holoSwoop + dt / 0.48);
-    } else {
-      holoSwoop = Math.max(0, holoSwoop - dt / 0.28);
-    }
-
+    const hero = orbPopoverOpen || dragging;
+    orbSwoop = reduced ? 0 : clamp(orbSwoop + (hero ? dt / 0.48 : -dt / 0.32), 0, 1);
+    if (!reduced && holoOpen && holoRig.isReady()) holoSwoop = Math.min(1, holoSwoop + dt / 0.48);
+    if (!hero && !holoOpen) tgtPitch = tgtYaw = tgtRoll = 0;
+    if (dragging) tgtRoll *= Math.pow(0.06, dt);
     const ease = Math.min(1, dt * 11);
     curPitch += (tgtPitch - curPitch) * ease;
     curYaw += (tgtYaw - curYaw) * ease;
     curRoll += (tgtRoll - curRoll) * ease;
-    if (!want3D) {
-      tgtPitch = 0;
-      tgtYaw = 0;
-      tgtRoll = 0;
-    } else if (dragging) {
-      tgtRoll *= Math.pow(0.06, dt);
-    }
+    const pose = {
+      pitch: curPitch,
+      yaw: curYaw,
+      roll: curRoll,
+      t: simTime,
+      activeBuzz: data.activeWorkers > 0,
+    };
 
-    if (detached) syncDetachedVisuals();
-
-    if (morph > 0.005 || holoSwoop > 0.004) {
-      if (pixi3d.isReady()) {
-        if ((holoOpen || holoSwoop > 0.004) && holoStageMount) {
-          mountCanvasInto(holoStageMount, HOLO_W, HOLO_H);
-          pixi3d.renderFrame({
-            pitch: curPitch,
-            yaw: curYaw,
-            roll: curRoll,
-            t: simTime,
-            morph,
-            swoop: holoSwoop,
-            dragging: false,
-            activeBuzz: data.activeWorkers > 0,
-            showPedestal: true,
-          });
-        } else if (detached && orb3dMount) {
-          mountCanvasInto(orb3dMount, DETACH_STAGE, DETACH_STAGE);
-          pixi3d.renderFrame({
-            pitch: curPitch,
-            yaw: curYaw,
-            roll: curRoll,
-            t: simTime,
-            morph,
-            swoop: 1,
-            dragging,
-            activeBuzz: data.activeWorkers > 0,
-            showPedestal: false,
-          });
-        }
-      }
-      rafId = requestAnimationFrame(tick);
-    } else {
-      // Settled cleanly -> 0% idle GPU/CPU!
-      if (detached) syncDetachedVisuals();
+    if (visible && orbRig.isReady()) {
+      orbHost.classList.toggle('is-3d-active', hero);
+      orbRig.renderFrame({ ...pose, swoop: orbSwoop, dragging, showPedestal: false });
     }
+    if (holoOpen && holoRig.isReady()) {
+      holoRig.renderFrame({ ...pose, swoop: holoSwoop, dragging: false, showPedestal: true });
+    }
+    rafId = requestAnimationFrame(tick);
   }
 
   // --- Halo Cortana Holo-Projector Hover Card ---
@@ -950,12 +860,9 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       clearTimeout(holoCloseTimer);
       holoCloseTimer = null;
     }
-    const wasClosed = !holoOpen;
     holoAnchorEl = anchor;
+    if (!holoOpen) holoSwoop = 0;
     holoOpen = true;
-    if (wasClosed && holoSwoop < 0.05) {
-      holoSwoop = 0; // Fresh hover starts directly overhead at 84° aerial matching our 2D Queen Bee icon!
-    }
     if (holoCard) {
       const stEl = holoCard.querySelector('.hm-holo-status-chip');
       if (stEl) {
@@ -978,7 +885,7 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       holoCloseTimer = null;
       holoOpen = false;
       if (holoCard) holoCard.classList.remove('visible');
-      startLoop(); // smoothly ease morph -> 0 and stop ticker!
+      if (!orbVisible()) stopLoop();
     }, delay);
   }
 
@@ -987,7 +894,6 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     holoOpen = false;
     if (holoCard) holoCard.classList.remove('visible');
     detached = true;
-    saveDetached(true);
     const next = clampPos(clientX - ORB_SIZE * 0.5, clientY - ORB_SIZE * 0.5);
     posX = next.x;
     posY = next.y;
@@ -995,7 +901,6 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     applyOrbPos();
     if (orbHost) orbHost.style.display = 'flex';
     if (trailLayer) trailLayer.style.display = 'block';
-    orbHovered = true;
     wake3DEngine('orb');
     if (startPointerEvent && orbHost) {
       pointerId = startPointerEvent.pointerId;
@@ -1015,13 +920,11 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
   function dockBackToBar() {
     closeOrbPopover();
     detached = false;
-    saveDetached(false);
-    orbHovered = false;
     dragging = false;
-    morph = 0;
-    syncDetachedVisuals();
+    orbSwoop = 0;
     if (orbHost) orbHost.style.display = 'none';
-    stopLoop();
+    if (trailLayer) trailLayer.style.display = 'none';
+    if (!holoOpen) stopLoop();
   }
 
   function renderOrbPopoverContent() {
@@ -1054,30 +957,54 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
   function positionOrbPopover() {
     if (!orbPopover) return;
     const pw = 258;
-    const ph = orbPopover.offsetHeight || 176;
     const pad = 12;
+    orbPopover.style.width = `${pw}px`;
+    const ph = orbPopover.offsetHeight || 176;
     let left = posX + ORB_SIZE - pw;
     if (left < pad) left = posX;
     left = clamp(left, pad, Math.max(pad, window.innerWidth - pw - pad));
     let top = posY - ph - 10;
     if (top < pad + 48) top = posY + ORB_SIZE + 10;
     top = clamp(top, pad + 48, Math.max(pad + 48, window.innerHeight - ph - pad));
-    orbPopover.style.width = `${pw}px`;
     orbPopover.style.left = `${Math.round(left)}px`;
     orbPopover.style.top = `${Math.round(top)}px`;
   }
 
   function openOrbPopover() {
     if (!orbPopover) return;
+    cancelOrbClose();
+    if (orbPopoverOpen) return;
     orbPopoverOpen = true;
+    orbHost?.setAttribute('aria-expanded', 'true');
     renderOrbPopoverContent();
     orbPopover.style.display = 'flex';
     positionOrbPopover();
   }
 
   function closeOrbPopover() {
+    cancelOrbClose();
+    orbPinned = false;
     orbPopoverOpen = false;
+    orbHost?.setAttribute('aria-expanded', 'false');
     if (orbPopover) orbPopover.style.display = 'none';
+  }
+
+  function cancelOrbClose() {
+    clearTimeout(orbCloseTimer);
+    orbCloseTimer = null;
+  }
+
+  function scheduleOrbClose() {
+    cancelOrbClose();
+    if (!orbPinned && !dragging) orbCloseTimer = setTimeout(closeOrbPopover, 220);
+  }
+
+  function toggleOrbPin() {
+    if (orbPinned) closeOrbPopover();
+    else {
+      orbPinned = true;
+      openOrbPopover();
+    }
   }
 
   function mountDom() {
@@ -1139,26 +1066,22 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       }
     });
 
-    // 2. Detachable Free-Floating 3D Companion Orb (hidden unless user explicitly drags Queen Bee out!)
+    // Floating companion with a dedicated WebGL canvas.
     orbHost = document.createElement('div');
     orbHost.id = 'hm-queen-orb';
     orbHost.className = 'hm-qorb';
     orbHost.style.display = detached ? 'flex' : 'none';
     orbHost.setAttribute('role', 'button');
     orbHost.setAttribute('tabindex', '0');
+    orbHost.setAttribute('aria-controls', 'hm-queen-orb-popover');
+    orbHost.setAttribute('aria-expanded', 'false');
     orbHost.setAttribute('aria-label', 'Floating Queen Bee — drag to move, click for controls, double-click to dock back to bar');
     orbHost.innerHTML = `
       <span class="hm-qorb-halo" aria-hidden="true"></span>
-      <span class="hm-qorb-2d" aria-hidden="true">${renderCalm2DQueenSvg(32)}</span>
       <span class="hm-qorb-3d-mount" aria-hidden="true"></span>
       <span class="hm-qorb-badge-dot ${escHtml(data.statusCls)}" aria-hidden="true"></span>`;
 
-    orb2dEl = orbHost.querySelector('.hm-qorb-2d');
     orb3dMount = orbHost.querySelector('.hm-qorb-3d-mount');
-    if (orb3dMount) {
-      orb3dMount.style.opacity = '0';
-      orb3dMount.style.visibility = 'hidden';
-    }
     document.body.appendChild(orbHost);
 
     orbPopover = document.createElement('div');
@@ -1174,28 +1097,25 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     posY = clamped.y;
     applyOrbPos();
 
-    orbHost.addEventListener('pointerenter', () => {
-      orbHovered = true;
-      tgtPitch = 6;
-      tgtYaw = -12;
-      wake3DEngine('orb');
+    orbHost.addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'touch' && !dragging) openOrbPopover();
     });
-
-    orbHost.addEventListener('pointermove', (e) => {
-      if (dragging) return;
-      orbHovered = true;
-      const rect = orbHost.getBoundingClientRect();
-      const nx = clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
-      const ny = clamp(((e.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
-      tgtYaw = nx * 36;
-      tgtPitch = -ny * 24;
-      tgtRoll = nx * 10;
-      wake3DEngine('orb');
+    orbHost.addEventListener('pointerleave', scheduleOrbClose);
+    orbHost.addEventListener('focus', openOrbPopover);
+    orbHost.addEventListener('blur', (event) => {
+      if (!orbPopover.contains(event.relatedTarget)) scheduleOrbClose();
     });
-
-    orbHost.addEventListener('pointerleave', () => {
-      orbHovered = false;
-      if (!dragging) startLoop();
+    orbHost.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        if (!event.repeat) toggleOrbPin();
+      } else if (event.key === 'Escape') closeOrbPopover();
+    });
+    orbPopover.addEventListener('pointerenter', cancelOrbClose);
+    orbPopover.addEventListener('pointerleave', scheduleOrbClose);
+    orbPopover.addEventListener('focusin', cancelOrbClose);
+    orbPopover.addEventListener('focusout', (event) => {
+      if (!orbPopover.contains(event.relatedTarget)) scheduleOrbClose();
     });
 
     orbHost.addEventListener('dblclick', (e) => {
@@ -1252,12 +1172,8 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       try { orbHost.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
       pointerId = null;
 
-      if (dragMoved) {
-        savePos(posX, posY);
-      } else {
-        if (orbPopoverOpen) closeOrbPopover();
-        else openOrbPopover();
-      }
+      if (dragMoved) savePos(posX, posY);
+      else if (e.type === 'pointerup') toggleOrbPin();
       startLoop();
     };
     orbHost.addEventListener('pointerup', endDrag);
@@ -1312,8 +1228,9 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
 
     window.addEventListener('resize', () => {
       if (holoOpen && holoAnchorEl) positionHoloCard(holoAnchorEl);
-      if (orbHost) {
-        const c = clampPos(posX, posY);
+      if (orbVisible() && !dragging) {
+        const saved = readSavedPos() || defaultPos();
+        const c = clampPos(saved.x, saved.y);
         posX = c.x;
         posY = c.y;
         applyOrbPos();
@@ -1323,30 +1240,29 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
 
   function setEnabled(enabled) {
     mountDom();
-    if (enabled) {
-      detached = true;
-      saveDetached(true);
-      if (orbHost) orbHost.style.display = 'flex';
-      if (trailLayer) trailLayer.style.display = 'block';
-    } else {
+    detached = enabled;
+    if (!enabled) {
       closeOrbPopover();
-      detached = false;
-      saveDetached(false);
-      orbHovered = false;
       dragging = false;
-      if (orbHost) orbHost.style.display = 'none';
-      if (trailLayer) trailLayer.style.display = 'none';
-      if (!holoOpen) {
-        morph = 0;
-        stopLoop();
-      }
+      orbSwoop = 0;
+      if (!holoOpen) stopLoop();
+    }
+    orbHost.style.display = enabled ? 'flex' : 'none';
+    trailLayer.style.display = enabled ? 'block' : 'none';
+    if (enabled) {
+      const saved = readSavedPos() || defaultPos();
+      const next = clampPos(saved.x, saved.y);
+      posX = next.x;
+      posY = next.y;
+      applyOrbPos();
+      wake3DEngine('orb');
     }
   }
 
   function updateData(next) {
     data = { ...data, ...next };
     mountDom();
-    const orbOn = Boolean(isEnabled());
+    const orbOn = orbVisible();
     if (orbHost) {
       orbHost.style.display = orbOn ? 'flex' : 'none';
       orbHost.classList.toggle('is-buzzing', data.activeWorkers > 0);
@@ -1354,13 +1270,17 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       if (dot) dot.className = `hm-qorb-badge-dot ${data.statusCls || 'is-idle'}`;
     }
     if (trailLayer) trailLayer.style.display = orbOn ? 'block' : 'none';
-    if (orbPopoverOpen) renderOrbPopoverContent();
+    if (orbOn && !orbRig.isReady() && !orbRig.isFailed()) wake3DEngine('orb');
+    if (orbPopoverOpen && !orbPopover.contains(document.activeElement)) {
+      renderOrbPopoverContent();
+      positionOrbPopover();
+    }
   }
 
   function onVisibilityChange() {
     if (document.hidden) {
       stopLoop();
-    } else if (holoOpen || (isEnabled() && (orbHovered || dragging || morph > 0.005))) {
+    } else if (holoOpen || orbVisible()) {
       startLoop();
     }
   }
@@ -1376,6 +1296,6 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     },
     showHoloCard,
     dockBackToBar,
-    getRendererType: () => (pixi3d.isReady() ? 'pixi3d-webgl2' : (pixi3d.isFailed() ? 'canvas2d-fallback' : 'idle-2d')),
+    getRendererType: () => (orbRig.isReady() || holoRig.isReady() ? 'pixi3d-webgl2' : 'unavailable'),
   };
 }

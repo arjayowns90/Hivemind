@@ -160,6 +160,7 @@ try {
   const uiDef = settingsMod.loadUiPrefs();
   assert.equal(uiDef.schemaVersion, 2);
   assert.equal(uiDef.layoutProfile, 'gen2');
+  assert.equal(uiDef.palette, 'sandstone');
   assert.equal(uiDef.showLeftSidebar, true);
   assert.equal(uiDef.usageDisplay, 'rail');
   assert.equal(uiDef.queenHoloCard, true);
@@ -168,6 +169,7 @@ try {
 
   const gen1 = settingsMod.applyUiProfile('gen1');
   assert.equal(gen1.layoutProfile, 'gen1');
+  assert.equal(gen1.palette, 'sandstone');
   assert.equal(gen1.showLeftSidebar, false);
   assert.equal(gen1.usageDisplay, 'stacked');
   assert.equal(gen1.workerBoardStyle, 'cards');
@@ -188,12 +190,12 @@ try {
 
   const defaultSectionOrder = settingsMod.loadUiPrefs().settingsSectionOrder;
   assert.deepEqual(defaultSectionOrder, [
-    'pipeline', 'council', 'guardrails', 'layout', 'appearance',
+    'appearance', 'layout', 'guardrails', 'council',
   ]);
   // Legacy saved order containing merged benchmarks / quality-gates / project-trust must normalize cleanly with zero duplicates
   assert.deepEqual(
-    sectionsMod.normalizeSettingsSectionOrder(['benchmarks', 'quality-gates', 'project-trust', 'layout', 'council']),
-    ['pipeline', 'layout', 'council', 'guardrails', 'appearance'],
+    sectionsMod.normalizeSettingsSectionOrder(['pipeline', 'benchmarks', 'quality-gates', 'project-trust', 'layout', 'council']),
+    ['layout', 'council', 'appearance', 'guardrails'],
   );
   const customSectionOrder = ['layout', ...defaultSectionOrder.filter((id) => id !== 'layout')];
   for (const invalid of ['layout', null, ['unknown'], ['benchmarks'], ['layout', 'layout'], [1]]) {
@@ -211,11 +213,13 @@ try {
   // Settings card width snap defaults, validation, persistence & reset
   const defaultWidths = settingsMod.loadUiPrefs().settingsCardWidths;
   assert.deepEqual(defaultWidths, {
-    pipeline: 'full', council: 'half', guardrails: 'half', layout: 'half', appearance: 'half',
+    council: 'half', guardrails: 'half', layout: 'half', appearance: 'half',
   });
-  const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', pipeline: 'half' } });
+  const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', appearance: 'half' } });
   assert.equal(snappedUi.settingsCardWidths.council, 'full');
-  assert.equal(snappedUi.settingsCardWidths.pipeline, 'half');
+  assert.equal(snappedUi.settingsCardWidths.appearance, 'half');
+  assert.deepEqual(sectionsMod.normalizeSettingsCardWidths({ pipeline: 'full', benchmarks: 'full', council: 'full' }),
+    { ...defaultWidths, council: 'full' });
   assert.equal(snappedUi.settingsCardWidths.guardrails, 'half');
   assert.equal(snappedUi.layoutProfile, 'gen2');
   assert.equal(settingsMod.applyUiProfile('gen1').settingsCardWidths.council, 'full');
@@ -224,7 +228,7 @@ try {
   assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { unknown: 'half' } }), /Invalid uiPrefs\.settingsCardWidths/);
   const resetWidthsUi = settingsMod.patchUiPrefs({ settingsCardWidths: {} });
   assert.deepEqual(resetWidthsUi.settingsCardWidths, defaultWidths);
-  console.log('[PASS] Settings section order, legacy merge normalization, and half/full card width snap persistence verified');
+  console.log('[PASS] Settings section order, legacy project-section filtering, and half/full card width snap persistence verified');
 
   const rolesDef = settingsMod.loadRolesConfig();
   assert.equal(rolesDef.highCouncil.lead, 'fable-5.2-high');
@@ -235,6 +239,29 @@ try {
     pipeline: { secondOpinion: true, maxSelfLoopTries: 5, targetQualityScore: 9.5 },
   });
   assert.equal(rolesNext.swarmRoles.claudeQueenReservePct, 75);
+  assert.equal(rolesNext.swarmRoles.queenReservePct, 75);
+  assert.deepEqual(rolesDef.swarmRoles.providerEfforts, { codex: 'medium', claude: 'medium', gemini: 'medium' });
+  settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: 'low', gemini: 'high' } } });
+  const efforts = settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { claude: 'max' }, queenReservePct: 75 } });
+  assert.deepEqual(settingsMod.loadRolesConfig().swarmRoles.providerEfforts, { codex: 'low', claude: 'max', gemini: 'high' });
+  assert.equal(efforts.swarmRoles.defaultWorkerEffort, 'xhigh');
+  assert.equal(efforts.swarmRoles.claudeQueenReservePct, 75);
+  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: 'max' } } }), /Invalid/);
+  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { claude: 'xhigh' } } }), /Invalid/);
+
+  const { renderCouncilAndGuardrailsCard } = await import('./app/src/settings_unified.js');
+  for (const [id, name] of [['gemini', 'Gemini 4 Neon'], ['codex', 'GPT-6.2-Astra']]) {
+    const { guardrails } = renderCouncilAndGuardrailsCard({
+      rolesConfig: efforts, providers: [{ id, name }], workflow: { roles: { queen: id } },
+      renderCustomDropdown: () => '', renderInfoTip: () => '', modelDotColor: () => '#ddd', esc: String,
+    });
+    assert.match(guardrails, /Queen Bee 5h Quota Reserve/);
+    assert.ok(guardrails.includes('top 25% of ' + name));
+    assert.ok(!guardrails.includes(['Claude', '5h Queen Reserve'].join(' ')));
+    for (const provider of ['codex', 'claude', 'gemini']) {
+      assert.ok(guardrails.includes('swarmRoles.providerEfforts.' + provider));
+    }
+  }
   assert.equal(rolesNext.swarmRoles.hardQuotaCapPct, 95);
   assert.equal(rolesNext.pipeline.secondOpinion, true);
   assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { claudeQueenReservePct: 40 } }), /50\.\.95/);
@@ -400,6 +427,7 @@ try {
   // B3. Verify ALL unified MCP tools (Gerbzz + Rob) & frontend tool-call parity
   const toolList = await client.listTools();
   const toolNames = new Set(toolList.tools.map((t) => t.name));
+  assert.equal(toolNames.size, 44);
   for (const expected of [
     // Public tools
     'usage_panel', 'hivemind_panel',
@@ -446,7 +474,14 @@ try {
     assert.ok(htmlText.includes('[data-theme="dark"]') && htmlText.includes('[data-theme="light"]'), 'Bundled HTML must ship both Light and Dark themes');
     assert.ok(!htmlText.includes('<select'), 'Bundled HTML must have ZERO native <select> elements');
     assert.ok(htmlText.includes('Review Council') && htmlText.includes('role-councilReviewers'), 'Bundled HTML must include multi-model Review Council pipeline editor');
-    assert.ok(htmlText.includes('Pipeline &amp; Quality Gates'), 'Bundled HTML must include unified Pipeline & Quality Gates section');
+    assert.ok(htmlText.includes('Warm Sandstone'), 'Bundled HTML must include Warm Sandstone');
+    assert.ok(htmlText.includes('hm-proj-item') && htmlText.includes('data-action="open-project-settings"'));
+    for (const control of ['project-settings-modal', 'Pipeline Workflow', 'Project Quality Benchmarks', 'Quality Gate Thresholds']) {
+      assert.ok(htmlText.includes(control), 'Missing Project Settings control: ' + control);
+    }
+    assert.ok(!htmlText.includes('data-settings-section="pipeline"'), 'Pipeline belongs in Project Settings');
+    assert.ok(htmlText.includes('Open Project Pipeline'));
+    assert.ok(htmlText.includes('hm-qorb-3d-mount') && !htmlText.includes('class="hm-qorb-2d"'));
     assert.ok(htmlText.includes('Quick Decision (1-Round Parallel)'), 'Bundled HTML must rename compact council card to Quick Decision (1-Round Parallel)');
     assert.ok(!htmlText.includes('3-Round Debate'), 'Bundled HTML must NOT contain duplicate High Council 3-Round Debate card UI');
     assert.ok(htmlText.includes('hm-snap-zone-bar') && htmlText.includes('set-settings-card-width'), 'Bundled HTML must include Windows-Snap bar and half/full width controls');
@@ -1094,7 +1129,28 @@ try {
   assert.ok(fs.existsSync(path.join(projBetaDir, 'hive.md')), 'app_set_project_benchmarks must mirror into hive.md when project has a disk path');
 
   const orderBeforeSwitch = benchRes.swarm.projects.map((p) => p.id);
+  const betaId = benchRes.swarm.activeProjectId;
+  const previousScore = benchRes.usage.workflow.targetQualityScore;
+  const projectScore = previousScore === 9.5 ? 8.5 : 9.5;
+  const scoped = await client.callTool({ name: 'app_update_workflow_settings', arguments: {
+    projectId: betaId, targetQualityScore: projectScore, roles: { councilReviewers: ['gemini', 'codex'] },
+  } });
+  assert.ok(!scoped.isError, scoped.content?.[0]?.text);
+  assert.equal(scoped.structuredContent.usage.workflow.targetQualityScore, projectScore);
+  assert.deepEqual(scoped.structuredContent.rolesConfig.highCouncil.members, ['gemini-4-neon-high', 'gpt-6.2-astra-high']);
+
   const switchedBack = (await client.callTool({ name: 'app_switch_project', arguments: { projectId: origProjectId } })).structuredContent;
+  assert.equal(switchedBack.usage.workflow.targetQualityScore, previousScore);
+  assert.deepEqual(switchedBack.rolesConfig.highCouncil, benchRes.rolesConfig.highCouncil);
+  const stale = await client.callTool({ name: 'app_update_workflow_settings', arguments: {
+    projectId: betaId, targetQualityScore: 7,
+  } });
+  assert.equal(stale.isError, true);
+  const reopened = (await client.callTool({ name: 'app_switch_project', arguments: { projectId: betaId } })).structuredContent;
+  assert.equal(reopened.usage.workflow.targetQualityScore, projectScore);
+  assert.deepEqual(reopened.usage.workflow.roles.councilReviewers, ['gemini', 'codex']);
+  await client.callTool({ name: 'app_switch_project', arguments: { projectId: origProjectId } });
+  console.log('[PASS] Project workflow and Council persist across switches and reject stale edits');
   assert.equal(switchedBack.swarm.activeProjectId, origProjectId);
   assert.deepEqual(switchedBack.swarm.projects.map((p) => p.id), orderBeforeSwitch, 'switchProject must preserve exact list ordering');
   console.log('[PASS] Bee Board, Attempt Trails, Proof Images, Reviews, Auto-Tracked Workspaces, Scratch Migration & Stable Order verified');

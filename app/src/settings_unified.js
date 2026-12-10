@@ -1,3 +1,4 @@
+import { normalizeSwarmRolePrefs, PROVIDER_EFFORTS } from '../../lib/swarm_role_prefs.mjs';
 // Unified Hivemind v1.1 — Unified Settings Sections
 // Provides Gen 2 / Gen 1 Profile Switcher, Granular UI & Visual/Arcade Toggles,
 // High Council / Quick Decision / Swarm Guardrails, and hive.md Folder & Trust UI.
@@ -7,7 +8,7 @@ export const GEN2_DEFAULTS = {
   schemaVersion: 2,
   layoutProfile: 'gen2',
   themeMode: 'system',
-  palette: 'amber',
+  palette: 'sandstone',
   showLeftSidebar: true,
   usageDisplay: 'rail',
   workerBoardStyle: 'table',
@@ -31,7 +32,7 @@ export const GEN1_PRESET = {
   schemaVersion: 2,
   layoutProfile: 'gen1',
   themeMode: 'dark',
-  palette: 'amber',
+  palette: 'sandstone',
   showLeftSidebar: false,
   usageDisplay: 'stacked',
   workerBoardStyle: 'cards',
@@ -122,7 +123,7 @@ export function normalizeRolesConfig(raw) {
       ...(Array.isArray(hcRaw.members) ? { members: hcRaw.members.filter((m) => typeof m === 'string' && m.trim()) } : {}),
     },
     quickDecision: { ...ROLES_DEFAULTS.quickDecision, ...(src.quickDecision || {}) },
-    swarmRoles: { ...ROLES_DEFAULTS.swarmRoles, ...(src.swarmRoles || {}) },
+    swarmRoles: normalizeSwarmRolePrefs({ ...ROLES_DEFAULTS.swarmRoles, ...src.swarmRoles }),
   };
 }
 
@@ -214,7 +215,7 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
             <span class="hm-profile-title">Gen 1 · Classic Compact</span>
             <span class="hm-mini-chip amber">Compact</span>
           </div>
-          <div class="hm-profile-desc">Stacked 7d/5h charts, draggable priority cards, shortcut bar &amp; classic 4-mode protocol bar — retains Graph, 3D Queen Holo-Card, Board/Members, Local Models &amp; Scrim Arcade.</div>
+          <div class="hm-profile-desc">Stacked 7d/5h usage, compact cards and classic protocol bar.</div>
         </button>
       </div>
 
@@ -222,7 +223,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Usage Display</div>
-            <div class="hm-ctrl-sub">Right quota rail, stacked 7d/5h charts, or minimal tracks</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-usageDisplay',
@@ -239,7 +239,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Left Projects Sidebar</div>
-            <div class="hm-ctrl-sub">Show left navigation rail or use top compact utility bar</div>
           </div>
           <button type="button" class="hm-toggle ${uiPrefs.showLeftSidebar ? 'on' : ''}" role="switch"
                   aria-checked="${Boolean(uiPrefs.showLeftSidebar)}" aria-label="Toggle Left Projects Sidebar"
@@ -251,7 +250,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Worker Board</div>
-            <div class="hm-ctrl-sub">Structured table rows or compact bee status cards</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-workerBoardStyle',
@@ -268,7 +266,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Protocol Bar</div>
-            <div class="hm-ctrl-sub">Compact topbar controls or Classic 4-Mode bar + START WORK</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-protocolBarStyle',
@@ -285,7 +282,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Slash Shortcut Bar</div>
-            <div class="hm-ctrl-sub">Show /hive /g /o /a /f /n /q /low /med /high /extra key strip</div>
           </div>
           <button type="button" class="hm-toggle ${uiPrefs.showShortcutBar ? 'on' : ''}" role="switch"
                   aria-checked="${Boolean(uiPrefs.showShortcutBar)}" aria-label="Toggle Slash Shortcut Bar"
@@ -297,7 +293,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Density</div>
-            <div class="hm-ctrl-sub">Tight packing vs balanced vs airy spacing</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-density',
@@ -314,7 +309,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Typography</div>
-            <div class="hm-ctrl-sub">Clean UI sans or technical monospace accents</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-typography',
@@ -331,7 +325,6 @@ export function renderLayoutProfileCard({ uiPrefs, cardWidth = 'half', busy, ren
         <div class="hm-ctrl-item">
           <div class="hm-ctrl-copy">
             <div class="hm-field-label">Corner Radius</div>
-            <div class="hm-ctrl-sub">Sharp technical edges, medium, or rounded cards</div>
           </div>
           ${renderCustomDropdown({
             id: 'uipref-radius',
@@ -359,7 +352,7 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
     },
     {
       label: 'Floating 3D Queen Bee',
-      desc: 'Optional standalone draggable @pixi/3d Queen Bee orb (off by default — hover card stays active on bar)',
+      desc: 'Drag to move · hover for status · click to pin',
       checked: Boolean(floatingQueenEnabled),
       action: 'toggle-floating-queen',
       extra: '',
@@ -411,10 +404,9 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
   return `
     <div class="hm-season-toggles">
       ${items.map((it) => `
-        <div class="hm-season-toggle-item">
+        <div class="hm-season-toggle-item" title="${it.desc}">
           <div style="min-width:0">
             <div class="hm-field-label">${it.label}</div>
-            <div style="font-size:11px;color:var(--muted)">${it.desc}</div>
           </div>
           <button type="button" class="hm-toggle ${it.checked ? 'on' : ''}" role="switch"
                   aria-checked="${it.checked}" aria-label="Toggle ${it.label}"
@@ -429,6 +421,9 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
 export function renderCouncilAndGuardrailsCard({
   rolesConfig,
   providers,
+  workflow,
+  usage,
+  projectId,
   cardWidths = { council: 'half', guardrails: 'half' },
   busy,
   renderCustomDropdown,
@@ -458,7 +453,12 @@ export function renderCouncilAndGuardrailsCard({
 
   const reservePct = Math.min(95, Math.max(50, Number(sr.claudeQueenReservePct ?? 85)));
   const hardCapPct = Math.min(100, Math.max(85, Number(sr.hardQuotaCapPct ?? 98)));
-  const effort = sr.defaultWorkerEffort || 'medium';
+  const queenId = workflow?.roles?.queen || usage?.queen?.providerId;
+  const queen = providers.find((provider) => provider.id === queenId);
+  const queenName = queen?.name || (usage?.queen?.providerId === queenId ? usage?.queen?.name : queenId);
+  const queenProvider = queen?.cliLabel || queen?.vendor;
+  const effortLabels = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'Extra', max: 'Max' };
+  const effortProviders = { codex: 'Codex CLI', claude: 'Claude CLI', gemini: 'Gemini Swarm' };
   const lightning = sr.codexLightning || 'queen_decides';
   const councilWidth = cardWidths?.council === 'full' ? 'full' : 'half';
   const guardWidth = cardWidths?.guardrails === 'full' ? 'full' : 'half';
@@ -496,8 +496,10 @@ export function renderCouncilAndGuardrailsCard({
         </div>
 
         <div class="hm-council-sync-note">
-          High Council 3-round seats sync automatically from Pipeline Step 3 (Review Council).
+          High Council seats sync with the active project’s Review Council.
         </div>
+        ${projectId ? `<button type="button" class="hm-btn hm-project-pipeline-link" data-action="open-project-settings"
+          data-project-id="${esc(projectId)}" ${busy ? 'disabled' : ''}>Open Project Pipeline →</button>` : ''}
       </section>`,
     guardrails: `
       <section class="hm-card is-width-${guardWidth}" data-settings-section="guardrails" data-card-width="${guardWidth}" aria-label="Swarm Guardrails">
@@ -511,23 +513,35 @@ export function renderCouncilAndGuardrailsCard({
           </div>
         </div>
 
-        <div class="hm-threshold-block">
-          <div class="hm-threshold-head">
-            <span class="hm-field-label">Default Worker Effort</span>
-            <div class="hm-prio-seg" role="group" aria-label="Default worker effort">
-              ${[
-                ['low', 'Low'],
-                ['medium', 'Med'],
-                ['high', 'High'],
-                ['xhigh', 'Extra'],
-              ].map(([val, lbl]) => `
-                <button type="button" class="hm-prio-btn ${effort === val ? 'active' : ''}"
-                        data-action="set-roles-seg" data-roles-path="swarmRoles.defaultWorkerEffort" data-val="${val}"
-                        aria-pressed="${effort === val}" ${busy ? 'disabled' : ''}>${lbl}</button>
-              `).join('')}
+        <div class="hm-threshold-block hm-settings-effort">
+          <span class="hm-field-label">Worker Effort by Provider</span>
+          ${Object.entries(PROVIDER_EFFORTS).map(([provider, tiers]) => `
+            <div class="hm-threshold-head">
+              <span>${effortProviders[provider]}</span>
+              <div class="hm-prio-seg" role="group" aria-label="${effortProviders[provider]} effort">
+                ${tiers.map((tier) => {
+                  const selected = sr.providerEfforts[provider] === tier;
+                  return `<button type="button" class="hm-prio-btn ${selected ? 'active' : ''}"
+                            data-action="set-roles-seg" data-roles-path="swarmRoles.providerEfforts.${provider}"
+                            data-val="${tier}" aria-pressed="${selected}" ${busy ? 'disabled' : ''}>${effortLabels[tier]}</button>`;
+                }).join('')}
+              </div>
             </div>
+          `).join('')}
+        </div>
+
+        <div class="hm-threshold-block hm-settings-reserve">
+          <div class="hm-threshold-head">
+            <span class="hm-field-label">Queen Bee 5h Quota Reserve</span>
+            ${queenName ? `<span class="hm-mini-chip hm-settings-queen-pill" title="${esc(queenProvider || queenName)}"><i class="hm-dot" style="background:${modelDotColor(queenName, queen?.vendor || queenId)}"></i>${esc(queenName)}</span>` : ''}
+            <span class="hm-threshold-val">${reservePct}% (reserves ${100 - reservePct}%)</span>
           </div>
-          <div style="font-size:11px;color:var(--muted)">Default effort for autonomous workers (override per chat with /low, /med, /high, /extra).</div>
+          <div class="hm-range-row">
+            <input class="hm-range" type="range" min="50" max="95" step="1" value="${reservePct}"
+                   data-action="range-roles" data-roles-path="swarmRoles.queenReservePct"
+                   aria-label="Queen Bee 5h Quota Reserve">
+          </div>
+          <div style="font-size:11px;color:var(--muted)">${queenName ? `Reserves the top ${100 - reservePct}% of ${esc(queenName)}’s 5h window for Queen Bee sign-off.` : 'Reserve sign-off headroom for the active Queen Bee.'}</div>
         </div>
 
         <div class="hm-threshold-block">
@@ -546,19 +560,6 @@ export function renderCouncilAndGuardrailsCard({
             </div>
           </div>
           <div style="font-size:11px;color:var(--muted)">Controls priority service tier on Codex workers for heavy tasks or BURN headroom.</div>
-        </div>
-
-        <div class="hm-threshold-block">
-          <div class="hm-threshold-head">
-            <span class="hm-field-label">Claude 5h Queen Reserve</span>
-            <span class="hm-threshold-val">${reservePct}% (reserves ${100 - reservePct}%)</span>
-          </div>
-          <div class="hm-range-row">
-            <input class="hm-range" type="range" min="50" max="95" step="1" value="${reservePct}"
-                   data-action="range-roles" data-roles-path="swarmRoles.claudeQueenReservePct"
-                   aria-label="Claude 5h Queen Reserve">
-          </div>
-          <div style="font-size:11px;color:var(--muted)">Stops routing Claude CLI workers at ${reservePct}% so Queen Bee review headroom stays open.</div>
         </div>
 
         <div class="hm-threshold-block">
@@ -599,11 +600,11 @@ export function renderProjectFolderAndTrustBox({ activeProject, projectsState, b
   if (trusted || cmds.length === 0) return '';
 
   return `
-    <section class="hm-card hm-command-trust-banner" aria-label="Command Trust Approval" role="region">
+    <section class="hm-card hm-command-trust-banner" aria-label="Project Command Trust" role="region">
       <div class="hm-trust-row">
         <div style="min-width:0;flex:1">
           <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:8px">
-            <span>Command Trust Approval</span>
+            <span>Project Command Trust</span>
             <span class="hm-mini-chip amber">Untrusted · ${cmds.length} ${cmds.length === 1 ? 'command' : 'commands'}</span>
           </h2>
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px">

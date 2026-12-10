@@ -90,13 +90,23 @@ const APP_ONLY_META = {
   'ui/resourceUri': APP_URI,
 };
 
+function councilRolesFromMembers(members) {
+  const [lead, pushbackA = lead, pushbackB = pushbackA] = members;
+  return { members, lead, pushbackA, pushbackB };
+}
+
 function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
   const platform = probePlatform({ force: forcePlatform });
   const rolesConfig = loadRolesConfig();
   const uiPrefs = loadUiPrefs();
   const projects = getProjectsSnapshot();
-  const usage = buildUsageSnapshot(Date.now(), { rolesConfig });
   const swarm = buildSwarmSnapshot({ projectsStore: projects });
+  const usage = buildUsageSnapshot(Date.now(), { rolesConfig });
+  if (usage.workflowProjectId) {
+    const byId = new Map(usage.providers.map((provider) => [provider.id, provider]));
+    const members = usage.workflow.roles.councilReviewers.map((id) => providerIdToCouncilSlug(byId.get(id), id));
+    rolesConfig.highCouncil = councilRolesFromMembers(members);
+  }
   const cliProbe = getCliProbeStatus(usage.nowMs);
   const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe };
   return extra ? { ...base, ...extra } : base;
@@ -837,16 +847,7 @@ server.registerTool(
   },
   async ({ projectId, benchmarks }) => {
     try {
-      const res = setProjectBenchmarks(projectId, benchmarks);
-      if (res.path && fs.existsSync(res.path)) {
-        try {
-          const items = String(benchmarks || '')
-            .split(/\r?\n/)
-            .map((s) => s.replace(/^\s*[-*+]\s+/, '').trim())
-            .filter(Boolean);
-          saveBenchmarks(res.path, items);
-        } catch { /* non-fatal mirror */ }
-      }
+      setProjectBenchmarks(projectId, benchmarks, { persistHive: true });
       const payload = buildCombinedPayload({ benchmarksUpdated: true });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
@@ -861,6 +862,7 @@ server.registerTool(
     title: 'App Update HiveMind Workflow Settings',
     description: 'App-only action updating active pipeline stages, model role assignments (including multi-model Review Council synced with High Council), max self-loop tries, and target quality score.',
     inputSchema: {
+      projectId: z.string().min(1).optional(),
       maxSelfLoopTries: z.number().min(1).max(5).optional(),
       maxEscalationTries: z.number().min(1).max(5).optional(),
       queenFallback: z.enum(['orchestrate_only', 'take_over']).optional(),
@@ -888,19 +890,12 @@ server.registerTool(
   async (patch) => {
     try {
       const nextState = updateWorkflowSettings(patch);
-      if (patch?.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
+      if (!patch.projectId && patch.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
         const ids = nextState.workflow?.roles?.councilReviewers || [];
         if (ids.length > 0) {
           const slugs = ids.map((id) => providerIdToCouncilSlug(nextState.providers?.[id], id));
           try {
-            patchRolesConfig({
-              highCouncil: {
-                lead: slugs[0],
-                pushbackA: slugs[1] || slugs[0],
-                pushbackB: slugs[2] || slugs[1] || slugs[0],
-                members: slugs,
-              },
-            });
+            patchRolesConfig({ highCouncil: councilRolesFromMembers(slugs) });
           } catch { /* non-fatal mirror to roles_config.json */ }
         }
       }
