@@ -24,6 +24,7 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
 
   // Layer 0: Smooth pre-baked twilight gradient sky (80% translucent so HiveMind subtly breathes behind!)
   const skySprite = new Sprite(textures.twilightSky);
+  skySprite.roundPixels = false;
   const sunOuter = new Sprite(textures.softDot);
   const sunMid = new Sprite(textures.softDot);
   const sunCore = new Sprite(textures.softDot);
@@ -93,6 +94,9 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     lastGapY: 260,
     maxPipeDeltaY: 0,
     pipesSpawned: 0,
+    dtSamplesMs: [],
+    pipeRateSamples: [],
+    lastLeadPipeX: null,
   };
 
   function seedClouds() {
@@ -157,9 +161,12 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     flp.vy = 0;
     flp.pillars.length = 0;
     flp.pollen.length = 0;
-    flp.spawnDist = 240;
+    flp.spawnDist = 110;
     flp.maxPipeDeltaY = 0;
     flp.pipesSpawned = 0;
+    flp.dtSamplesMs.length = 0;
+    flp.pipeRateSamples.length = 0;
+    flp.lastLeadPipeX = null;
     popups.clear();
     banner.hide();
     if (flp.clouds.length === 0) seedClouds();
@@ -226,6 +233,9 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     if (flp.dead) return;
 
     const speed = Math.min(265, 174 + flp.score * 2.6);
+    const dtMs = dt * 1000;
+    flp.dtSamplesMs.push(dtMs);
+    if (flp.dtSamplesMs.length > 260) flp.dtSamplesMs.shift();
     flp.scrollX += speed * dt;
     flp.vy += 900 * dt;
     flp.beeY += flp.vy * dt;
@@ -319,6 +329,18 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
       }
 
       if (pil.x + pil.w < -64) flp.pillars.splice(i, 1);
+    }
+
+    if (flp.pillars.length > 0) {
+      const lead = flp.pillars[0];
+      if (flp.lastLeadPipeX !== null && lead.x < flp.lastLeadPipeX && dtMs > 0.5) {
+        const rate = (flp.lastLeadPipeX - lead.x) / dtMs;
+        flp.pipeRateSamples.push(rate);
+        if (flp.pipeRateSamples.length > 260) flp.pipeRateSamples.shift();
+      }
+      flp.lastLeadPipeX = lead.x;
+    } else {
+      flp.lastLeadPipeX = null;
     }
   }
 
@@ -453,12 +475,30 @@ export function createFlappyGame({ parent, textures, onHudDirty }) {
     onPointerUp() {},
     onPointerMove() {},
     getScoreMeta: () => ({ score: flp.score, hi: flp.hi, gameOver: flp.dead }),
-    getStats: () => ({
-      pipeGraphicsRebuilds: 0,
-      maxPipeDeltaY: Math.round(flp.maxPipeDeltaY),
-      pipesSpawned: flp.pipesSpawned,
-      score: flp.score,
-      dead: flp.dead,
-    }),
+    getStats: () => {
+      const dts = flp.dtSamplesMs;
+      const meanDt = dts.length ? dts.reduce((a, b) => a + b, 0) / dts.length : 16.67;
+      const jitterMs = dts.length > 2
+        ? Math.sqrt(dts.reduce((a, b) => a + (b - meanDt) ** 2, 0) / dts.length)
+        : 0;
+      const rates = flp.pipeRateSamples;
+      const meanRate = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : 0;
+      const rateStd = rates.length > 2
+        ? Math.sqrt(rates.reduce((a, b) => a + (b - meanRate) ** 2, 0) / rates.length)
+        : 0;
+      return {
+        pipeGraphicsRebuilds: 0,
+        maxPipeDeltaY: Math.round(flp.maxPipeDeltaY),
+        pipesSpawned: flp.pipesSpawned,
+        score: flp.score,
+        dead: flp.dead,
+        beeY: Math.round(flp.beeY),
+        nextGapY: flp.pillars.length ? Math.round(flp.pillars[0].gapY) : Math.round(H * 0.44),
+        sampleCount: dts.length,
+        meanDtMs: Number(meanDt.toFixed(2)),
+        jitterMs: Number(jitterMs.toFixed(3)),
+        pipeRateVariance: Number(rateStd.toFixed(4)),
+      };
+    },
   };
 }

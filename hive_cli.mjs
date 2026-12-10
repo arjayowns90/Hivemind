@@ -100,7 +100,9 @@ try {
     const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : undefined);
     const pidVal = flags.pid !== undefined ? Number(flags.pid) : undefined;
     const scoreVal = flags.score !== undefined ? Number(flags.score) : undefined;
-    const solScoreVal = flags['sol-score'] !== undefined ? Number(flags['sol-score']) : undefined;
+    const solScoreVal = flags['sol-score'] !== undefined
+      ? Number(flags['sol-score'])
+      : (flags['iterator-score'] !== undefined ? Number(flags['iterator-score']) : undefined);
     const carbonScoreVal = flags['carbon-score'] !== undefined ? Number(flags['carbon-score']) : undefined;
     const neonScoreVal = flags['neon-score'] !== undefined ? Number(flags['neon-score']) : undefined;
     const solAttemptsVal = flags['sol-attempts'] !== undefined ? Number(flags['sol-attempts']) : undefined;
@@ -110,6 +112,13 @@ try {
     const proofImagesVal = typeof flags['proof-images'] === 'string'
       ? flags['proof-images'].split(',').map((s) => s.trim()).filter(Boolean)
       : undefined;
+    let councilReviewsVal;
+    if (typeof flags['council-reviews'] === 'string' && flags['council-reviews'].trim()) {
+      try {
+        const parsed = JSON.parse(flags['council-reviews']);
+        if (Array.isArray(parsed)) councilReviewsVal = parsed;
+      } catch { /* ignore invalid JSON */ }
+    }
     upsertBee({
       id,
       title: flags.title ?? flags.name,
@@ -125,6 +134,7 @@ try {
       solScore: Number.isNaN(solScoreVal) ? undefined : solScoreVal,
       carbonScore: Number.isNaN(carbonScoreVal) ? undefined : carbonScoreVal,
       neonScore: Number.isNaN(neonScoreVal) ? undefined : neonScoreVal,
+      councilReviews: councilReviewsVal,
       solAttempts: Number.isNaN(solAttemptsVal) ? undefined : solAttemptsVal,
       maxSolAttempts: Number.isNaN(maxSolAttemptsVal) ? undefined : maxSolAttemptsVal,
       escalationAttempts: Number.isNaN(escAttemptsVal) ? undefined : escAttemptsVal,
@@ -152,6 +162,21 @@ try {
       if (flags['audit-model']) data.audit.model = String(flags['audit-model']);
       if (flags['audit-score'] !== undefined) data.audit.score = Number(flags['audit-score']);
       if (flags['audit-summary']) data.audit.summary = String(flags['audit-summary']);
+    }
+    if (flags['council-model'] || flags['council-score'] !== undefined || flags['council-verdict'] || flags['council-summary']) {
+      data.councilReview = {
+        model: flags['council-model'] ? String(flags['council-model']) : (flags['council-provider'] ? String(flags['council-provider']) : undefined),
+        provider: flags['council-provider'] ? String(flags['council-provider']) : undefined,
+        name: flags['council-name'] ? String(flags['council-name']) : undefined,
+        score: flags['council-score'] !== undefined ? Number(flags['council-score']) : undefined,
+        verdict: flags['council-verdict'] ? String(flags['council-verdict']) : undefined,
+        summary: flags['council-summary'] ? String(flags['council-summary']) : undefined,
+        blockers: flags['council-blockers'] ? String(flags['council-blockers']) : undefined,
+      };
+    }
+    const iterScoreRaw = flags['sol-score'] !== undefined ? flags['sol-score'] : flags['iterator-score'];
+    if (iterScoreRaw !== undefined && Number.isFinite(Number(iterScoreRaw))) {
+      data.solScore = Number(iterScoreRaw);
     }
     if (flags.note || flags.status) {
       data.attempt = {
@@ -248,7 +273,7 @@ try {
     '  headless-sync [--force] | refresh-usage | headless-login',
     '  set-header --title "..." --subtitle "..." --badge "..."',
     '  upsert --id <id> [--title ...] [--model ...] [--provider ...] [--role worker|queen] [--status working|queued|done|failed|stopped] [--pid <n>] [--log <path>] [--summary "..."]',
-    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--verdict-summary "..."] [--note "..."]',
+    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--sol-score <n> | --iterator-score <n>] [--note "..."]',
     '  sol-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--neon-signoff pending|approved|rejected] [--escalated-astra true|false] [--summary "..."]',
     '  carbon-review --id <id> --score <0-10> [--summary "..."]',
     '  neon-review --id <id> --score <0-10> [--verdict approve|rework] [--summary "..."]',

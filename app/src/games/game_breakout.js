@@ -6,7 +6,7 @@
 //   - Catchable falling power-up capsules: MULTI (3-ball), WIDE, LASER (auto-fire twin plasma), FIRE (piercing fireball!)
 //   - GPU shatter particle pool + micro screen-shake + combo multiplier!
 
-import { Container, Graphics, Text } from 'pixi.js';
+import { CanvasSource, Container, Graphics, Text, Texture } from 'pixi.js';
 import {
   clamp,
   createOverlayBanner,
@@ -26,12 +26,187 @@ const ROW_THEMES = [
   { col: 0xec4899, hi: 0xf9a8d4 }, // Magenta
 ];
 
-const CAPSULE_META = {
-  multi: { label: 'MULTI', col: 0x38bdf8 },
-  wide:  { label: 'WIDE',  col: 0x4ade80 },
-  laser: { label: 'LASER', col: 0xf43f5e },
-  fire:  { label: 'FIRE',  col: 0xfb923c },
+const POWERUP_META = {
+  multi: { col: 0x38bdf8, hex: '#38bdf8', hi: '#bae6fd', dark: '#082032' },
+  wide:  { col: 0x4ade80, hex: '#4ade80', hi: '#bbf7d0', dark: '#072414' },
+  laser: { col: 0xf43f5e, hex: '#f43f5e', hi: '#fda4af', dark: '#2a0914' },
+  fire:  { col: 0xfb923c, hex: '#fb923c', hi: '#fef08a', dark: '#2b1206' },
 };
+
+// Pre-bake 2.3x supersampled 64x64 stylized WebGL2 icon orb textures (rendered crisply at 28x28px!)
+function bakePowerupOrbTextures() {
+  const mkOrb = (kind, drawIcon) => {
+    const meta = POWERUP_META[kind];
+    const size = 64;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    if (g) {
+      const cx = size * 0.5;
+      const cy = size * 0.5;
+      // Soft outer radiant glow
+      const glow = g.createRadialGradient(cx, cy, 12, cx, cy, 31);
+      glow.addColorStop(0.0, `${meta.hex}66`);
+      glow.addColorStop(0.62, `${meta.hex}2e`);
+      glow.addColorStop(1.0, `${meta.hex}00`);
+      g.fillStyle = glow;
+      g.fillRect(0, 0, size, size);
+
+      // Metallic bevel rim
+      const rim = g.createLinearGradient(10, 8, 54, 56);
+      rim.addColorStop(0.0, '#ffffff');
+      rim.addColorStop(0.28, meta.hi);
+      rim.addColorStop(0.62, meta.hex);
+      rim.addColorStop(1.0, '#1e293b');
+      g.fillStyle = rim;
+      g.beginPath();
+      g.arc(cx, cy, 24.5, 0, Math.PI * 2);
+      g.fill();
+
+      // Dark jewel core
+      const core = g.createRadialGradient(cx - 5, cy - 6, 2, cx, cy, 20.5);
+      core.addColorStop(0.0, '#1e293b');
+      core.addColorStop(0.6, meta.dark);
+      core.addColorStop(1.0, '#040711');
+      g.fillStyle = core;
+      g.beginPath();
+      g.arc(cx, cy, 20.2, 0, Math.PI * 2);
+      g.fill();
+
+      // Inner crisp energy ring
+      g.strokeStyle = `${meta.hi}cc`;
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.arc(cx, cy, 19.2, 0, Math.PI * 2);
+      g.stroke();
+
+      // Top glass specular arc
+      g.fillStyle = 'rgba(255,255,255,0.16)';
+      g.beginPath();
+      g.ellipse(cx, cy - 10, 12.5, 5.2, 0, 0, Math.PI * 2);
+      g.fill();
+
+      // Custom stylized vector emblem inside core
+      g.save();
+      g.translate(cx, cy);
+      drawIcon(g, meta);
+      g.restore();
+    }
+    const src = new CanvasSource({ resource: c, resolution: 1, autoDensity: false, scaleMode: 'linear' });
+    return new Texture({ source: src });
+  };
+
+  return {
+    // Multi-Ball (Cyan): 3 glowing triad orbs in triangle formation with orbital connector lines
+    multi: mkOrb('multi', (g, m) => {
+      const pts = [
+        { x: 0, y: -8.5 },
+        { x: -8.2, y: 6.2 },
+        { x: 8.2, y: 6.2 },
+      ];
+      g.strokeStyle = m.hi;
+      g.lineWidth = 2.0;
+      g.globalAlpha = 0.72;
+      g.beginPath();
+      g.moveTo(pts[0].x, pts[0].y);
+      g.lineTo(pts[1].x, pts[1].y);
+      g.lineTo(pts[2].x, pts[2].y);
+      g.closePath();
+      g.stroke();
+      g.globalAlpha = 1;
+      for (const p of pts) {
+        g.fillStyle = m.hex;
+        g.beginPath();
+        g.arc(p.x, p.y, 5.2, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(p.x - 1.4, p.y - 1.4, 2.0, 0, Math.PI * 2);
+        g.fill();
+      }
+    }),
+    // Wide Paddle (Emerald): bold horizontal double-headed expand arrows (◄━━►) inside capsule bar
+    wide: mkOrb('wide', (g, m) => {
+      g.fillStyle = 'rgba(74, 222, 128, 0.24)';
+      g.strokeStyle = m.hex;
+      g.lineWidth = 2.0;
+      g.beginPath();
+      g.roundRect(-14.5, -5.8, 29, 11.6, 5.8);
+      g.fill();
+      g.stroke();
+      // Center beam
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 2.6;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(-8.5, 0);
+      g.lineTo(8.5, 0);
+      g.stroke();
+      // Left & right bold arrowheads
+      g.fillStyle = '#ffffff';
+      g.beginPath();
+      g.moveTo(-13.2, 0); g.lineTo(-7.0, -4.4); g.lineTo(-7.0, 4.4); g.closePath();
+      g.moveTo(13.2, 0);  g.lineTo(7.0, -4.4);  g.lineTo(7.0, 4.4);  g.closePath();
+      g.fill();
+    }),
+    // Twin Lasers (Ruby/Magenta): twin parallel upward energy bolts with muzzle flare
+    laser: mkOrb('laser', (g, m) => {
+      for (const ox of [-6.0, 6.0]) {
+        // Muzzle base flare
+        g.fillStyle = m.hi;
+        g.beginPath();
+        g.arc(ox, 9.5, 3.6, 0, Math.PI * 2);
+        g.fill();
+        // Outer crimson beam
+        g.fillStyle = m.hex;
+        g.beginPath();
+        g.roundRect(ox - 2.6, -11.5, 5.2, 20.5, 2.6);
+        g.fill();
+        // Bright white-hot core + pointed tip
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.moveTo(ox, -13.2);
+        g.lineTo(ox + 1.9, -8.5);
+        g.lineTo(ox + 1.2, 8.2);
+        g.lineTo(ox - 1.2, 8.2);
+        g.lineTo(ox - 1.9, -8.5);
+        g.closePath();
+        g.fill();
+      }
+    }),
+    // Fireball (Solar Orange): stylized layered flame emblem with white-hot core
+    fire: mkOrb('fire', (g, m) => {
+      // Outer orange flame silhouette
+      g.fillStyle = m.hex;
+      g.beginPath();
+      g.moveTo(0, -13.5);
+      g.bezierCurveTo(6.5, -7.5, 11.5, -1.5, 10.2, 5.2);
+      g.bezierCurveTo(9.0, 11.0, 4.5, 13.4, 0, 13.4);
+      g.bezierCurveTo(-4.8, 13.4, -9.8, 10.6, -10.4, 4.8);
+      g.bezierCurveTo(-11.0, -0.8, -6.4, -5.8, -4.2, -9.0);
+      g.bezierCurveTo(-3.2, -6.2, -2.0, -5.2, -1.0, -6.5);
+      g.bezierCurveTo(-0.4, -9.2, -0.2, -11.5, 0, -13.5);
+      g.closePath();
+      g.fill();
+      // Mid golden inner flame
+      g.fillStyle = '#fde047';
+      g.beginPath();
+      g.moveTo(0.4, -6.2);
+      g.bezierCurveTo(4.8, -1.5, 6.6, 2.5, 5.6, 6.6);
+      g.bezierCurveTo(4.6, 10.2, 2.2, 11.4, 0, 11.4);
+      g.bezierCurveTo(-2.8, 11.4, -5.4, 9.5, -5.6, 6.0);
+      g.bezierCurveTo(-5.8, 2.2, -2.6, -2.2, 0.4, -6.2);
+      g.closePath();
+      g.fill();
+      // White-hot inner heart
+      g.fillStyle = '#fffbeb';
+      g.beginPath();
+      g.ellipse(0, 6.6, 2.8, 4.0, 0, 0, Math.PI * 2);
+      g.fill();
+    }),
+  };
+}
 
 export function createBreakoutGame({ parent, textures, onHudDirty }) {
   const root = new Container();
@@ -53,7 +228,9 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
   shakeWrap.addChild(gridGfx, dynGfx, fxLayer, textLayer);
   root.addChild(shakeWrap);
 
+  const orbTextures = bakePowerupOrbTextures();
   const ballPool = createSpritePool(fxLayer, textures.ball, 12);
+  const orbPool = createSpritePool(fxLayer, orbTextures.multi, 10);
   const trailPool = createSpritePool(fxLayer, textures.softDot, 96);
   const sparkPool = createSpritePool(fxLayer, textures.softDot, 160);
   const popups = createPopupPool(textLayer, 16);
@@ -72,22 +249,10 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
   hudPromptTxt.anchor.set(0.5);
   textLayer.addChild(hudLeftTxt, hudPromptTxt);
 
-  // Pooled capsule labels
-  const capLabels = [];
-  for (let i = 0; i < 8; i++) {
-    const t = new Text({
-      text: '',
-      style: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 8.5, fontWeight: '800', fill: '#ffffff' },
-    });
-    t.anchor.set(0.5);
-    t.visible = false;
-    textLayer.addChild(t);
-    capLabels.push(t);
-  }
-
   let W = 0;
   let H = 0;
   let gridSig = '';
+  let simT = 0;
   const keys = { left: false, right: false };
   const ptr = { x: 0, inside: false };
 
@@ -243,11 +408,11 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
         }
       }
 
-      // Drop catchable power-up capsules (~20% rate)
-      if (Math.random() < 0.20 && brk.powerups.length < 5) {
+      // Drop catchable glowing icon power-up orbs (~22% rate)
+      if (Math.random() < 0.22 && brk.powerups.length < 6) {
         const kinds = ['multi', 'wide', 'laser', 'fire'];
         const kind = kinds[Math.floor(Math.random() * kinds.length)];
-        brk.powerups.push({ x: cx, y: cy, vy: 155, kind });
+        brk.powerups.push({ x: cx, y: cy, vy: 148, kind, phase: Math.random() * 6.28 });
       }
       onHudDirty?.();
     } else {
@@ -270,6 +435,7 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
   }
 
   function step(dt) {
+    simT += dt;
     const baseW = clamp(Math.round(W * 0.145), 94, 144);
     brk.wideTimer = Math.max(0, brk.wideTimer - dt);
     brk.laserTimer = Math.max(0, brk.laserTimer - dt);
@@ -327,11 +493,11 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
       if (hit) brk.lasers.splice(i, 1);
     }
 
-    // Falling power-up capsules
+    // Falling power-up orbs (generous 28x28px catch hitbox!)
     for (let i = brk.powerups.length - 1; i >= 0; i--) {
       const p = brk.powerups[i];
       p.y += p.vy * dt;
-      if (Math.abs(p.y - py) < 15 && Math.abs(p.x - brk.paddleX) < brk.paddleW * 0.5 + 22) {
+      if (Math.abs(p.y - py) < 19 && Math.abs(p.x - brk.paddleX) < brk.paddleW * 0.5 + 18) {
         if (p.kind === 'wide') {
           brk.wideTimer = 11;
           popups.spawn(p.x, py - 18, 'WIDE PADDLE!', 0x4ade80);
@@ -486,23 +652,18 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
         .fill({ color: 0xf43f5e, alpha: 0.96 });
     }
 
-    // Power-up capsules
-    for (let i = 0; i < capLabels.length; i++) {
-      const lbl = capLabels[i];
-      if (i < brk.powerups.length) {
-        const p = brk.powerups[i];
-        const meta = CAPSULE_META[p.kind];
-        dynGfx.roundRect(p.x - 24, p.y - 9, 48, 18, 9)
-          .fill({ color: 0x0b1120, alpha: 0.92 })
-          .stroke({ color: meta.col, width: 1.8, alpha: 0.96 });
-        if (lbl.text !== meta.label) lbl.text = meta.label;
-        lbl.tint = meta.col;
-        lbl.position.set(p.x, p.y);
-        lbl.visible = true;
-      } else {
-        lbl.visible = false;
-      }
+    // Luminous stylized WebGL2 icon power-up orbs (28x28px glowing pods with pulsing outer aura ring!)
+    orbPool.begin();
+    for (const p of brk.powerups) {
+      const meta = POWERUP_META[p.kind] || POWERUP_META.multi;
+      const pulse = 0.5 + 0.5 * Math.sin(simT * 6.8 + (p.phase || 0));
+      const auraR = 15.5 + pulse * 3.8;
+      dynGfx.circle(p.x, p.y, auraR)
+        .stroke({ color: meta.col, width: 1.8, alpha: 0.45 + pulse * 0.42 });
+      const orbScale = 0.47 + pulse * 0.035; // 64px * 0.48 ~= 30px crisp jewel orb
+      orbPool.alloc(p.x, p.y, orbScale, orbScale, 0xffffff, 1, 0, orbTextures[p.kind] || orbTextures.multi);
     }
+    orbPool.end();
 
     // Sleek Wide Energy Paddle
     const py = paddleY();
@@ -588,5 +749,16 @@ export function createBreakoutGame({ parent, textures, onHudDirty }) {
     onPointerUp() {},
     onPointerMove(x, _y, inside) { ptr.x = x; ptr.inside = inside; },
     getScoreMeta: () => ({ score: brk.score, hi: brk.hi, gameOver: brk.gameOver }),
+    spawnDemoOrbs() {
+      const kinds = ['multi', 'wide', 'laser', 'fire'];
+      const baseY = Math.max(240, H * 0.54);
+      brk.powerups = kinds.map((kind, i) => ({
+        x: W * (0.24 + i * 0.175),
+        y: baseY + (i % 2 === 0 ? -12 : 14),
+        vy: 36,
+        kind,
+        phase: i * 1.4,
+      }));
+    },
   };
 }

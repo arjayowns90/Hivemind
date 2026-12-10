@@ -54,6 +54,7 @@ export function createSpritePool(parent, texture, initialCap = 32) {
     while (pool.length < to) {
       const sp = new Sprite(texture);
       sp.anchor.set(0.5);
+      sp.roundPixels = false;
       sp.visible = false;
       parent.addChild(sp);
       pool.push(sp);

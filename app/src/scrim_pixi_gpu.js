@@ -552,6 +552,9 @@ function bakeCoreTextures() {
     }
   });
 
+  skylineTile.source.addressMode = 'repeat';
+  groundStrip.source.addressMode = 'repeat';
+
   return {
     softDot, crispDot, leaf, ball, nectarRing, beeUp, beeDown,
     twilightSky, honeyPipeBody, honeyPipeCap, skylineTile, groundStrip,
@@ -627,6 +630,7 @@ export function createPixiScrimGpu() {
           autoDensity: true,
           backgroundAlpha: 0,
           antialias: true,
+          roundPixels: false,
           powerPreference: 'high-performance',
           hello: false,
         });
@@ -640,6 +644,7 @@ export function createPixiScrimGpu() {
         document.body.appendChild(canvas);
 
         stage = new Container();
+        stage.roundPixels = false;
 
         // Layer 0: GPU Atmospheric Bloom Shader Quad
         bloomUniforms = new UniformGroup({

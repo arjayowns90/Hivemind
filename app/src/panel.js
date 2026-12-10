@@ -2,7 +2,11 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextp
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
 import { createFloatingQueenBee, renderCalm2DQueenSvg } from './floating_queen_bee.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
-import { DEFAULT_SETTINGS_SECTION_ORDER } from '../../lib/settings_sections.mjs';
+import {
+  DEFAULT_SETTINGS_SECTION_ORDER,
+  DEFAULT_SETTINGS_CARD_WIDTHS,
+  normalizeSettingsCardWidths,
+} from '../../lib/settings_sections.mjs';
 import {
   renderCompactTopStrip,
   renderShortcutStrip,
@@ -16,6 +20,7 @@ import {
   normalizeUiPrefs,
   normalizeRolesConfig,
   renderSettingsGrip,
+  renderCardWidthToggle,
   renderLayoutProfileCard,
   renderVisualEffectsToggles,
   renderCouncilAndGuardrailsCard,
@@ -469,6 +474,7 @@ let openedInspectorFromIssues = false;
 
 let selectedBeeId = null;
 let selectedBeeLog = null;
+let expandedInspectorStages = new Set();
 let logRequest = 0;
 let logStatus = '';
 let logPathStatus = '';
@@ -809,8 +815,25 @@ function fmtShortClock(iso) {
   catch { return 'Idle'; }
 }
 
+function formatScoreNum(score) {
+  if (score === null || score === undefined || score === '') return null;
+  const n = Number(score);
+  if (!Number.isFinite(n)) return null;
+  const rounded = Math.round(n * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 function scoreLabel(score, fallback = '—') {
-  return Number.isFinite(score) ? `${score}/10` : fallback;
+  const fmt = formatScoreNum(score);
+  return fmt !== null ? `${fmt}/10` : fallback;
+}
+
+function scorePillClass(score, targetScore = 9) {
+  const n = score === null || score === undefined || score === '' ? NaN : Number(score);
+  if (!Number.isFinite(n)) return 'is-muted';
+  if (n >= targetScore) return 'is-pass';
+  if (n >= targetScore - 1.5) return 'is-warn';
+  return 'is-fail';
 }
 
 function priorityDisplayLabel(mode) {
@@ -3073,19 +3096,27 @@ function renderSettingsView(usage, swarm, wf) {
     return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
   }).join('');
 
+  const cardWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
+  const pipeWidth = cardWidths.pipeline;
+  const appWidth = cardWidths.appearance;
+  const trustBannerHtml = renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: payload?.projects, busy, esc });
+
   const sections = {
     pipeline: `
-      <section class="hm-card" data-settings-section="pipeline" aria-label="Pipeline Workflow">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <section class="hm-card hm-pipeline-unified is-width-${pipeWidth}" data-settings-section="pipeline" data-card-width="${pipeWidth}" aria-label="Pipeline and Quality Gates">
+        <div class="hm-settings-card-head">
           <div>
             <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
-              ${renderSettingsGrip('Pipeline Workflow')}
-              <span>Pipeline Workflow</span>
-              ${renderInfoTip('4-Step Autonomous Pipeline', 'Every task flows through Iterator → Auto-Escalator → Review Council → Queen Bee Sign-Off. Hover any stage name to see its exact role, swap single-model steps inline, or multi-select any number of models in Step 3 Review Council.')}
+              ${renderSettingsGrip('Pipeline &amp; Quality Gates')}
+              <span>Pipeline &amp; Quality Gates</span>
+              ${renderInfoTip('4-Step Autonomous Pipeline & Gates', 'Every task flows through Iterator → Auto-Escalator → Review Council → Queen Bee Sign-Off, graded 0–10 against your Project Quality Benchmarks and Quality Gate Thresholds below.')}
             </h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Swap any step's model or edit the multi-model Review Council inline — synced live with High Council, Graph &amp; Overview</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">4-step workflow, multi-model Review Council, project benchmarks &amp; retry ceilings in one unified card</div>
           </div>
-          ${settingsStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(settingsStatus)}</span>` : ''}
+          <div class="hm-settings-card-head-right">
+            ${settingsStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(settingsStatus)}</span>` : ''}
+            ${renderCardWidthToggle('pipeline', pipeWidth, busy)}
+          </div>
         </div>
 
         <div class="hm-wf-list">
@@ -3248,114 +3279,116 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
           </div>
         </div>
-      </section>`,
-    benchmarks: `
-        <section class="hm-card hm-bench-card" data-settings-section="benchmarks" aria-label="Project Quality Benchmarks">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <div>
-              <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
-                ${renderSettingsGrip('Project Quality Benchmarks')}
-                <span>Project Quality Benchmarks</span>
-                ${renderInfoTip('Project Quality Benchmarks', 'Anchors every reviewer\'s 0–10 score against real external reference products, specs, or benchmarks you want to match — stored separately per project.')}
-              </h2>
-              <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Define the external bar reviewers grade 0–10 against</div>
+
+        <!-- Unified Sub-Grid: Project Quality Benchmarks (left) + Quality Gate Thresholds (right) -->
+        <div class="hm-pipeline-subgrid">
+          <div class="hm-pipeline-subpane hm-bench-pane" aria-label="Project Quality Benchmarks">
+            <div class="hm-subpane-head">
+              <div>
+                <h3 class="hm-subpane-title">
+                  <span>Project Quality Benchmarks</span>
+                  ${renderInfoTip('Project Quality Benchmarks', 'Anchors every reviewer\'s 0–10 score against real external reference products, specs, or benchmarks you want to match — stored separately per project.')}
+                </h3>
+                <div class="hm-subpane-sub">External reference bar reviewers grade 0–10 against</div>
+              </div>
+              <span class="hm-mini-chip amber">${esc(activeProj.name)}</span>
             </div>
-            <span class="hm-mini-chip amber">${esc(activeProj.name)}</span>
-          </div>
 
-          <div class="hm-bench-guide">
-            <strong>What are we scoring against?</strong> Agents deliver far stronger results when they grade against real external products, specs, or benchmarks you're trying to match — not against your own earlier drafts (unless preserving an existing baseline is the goal).
-          </div>
-
-          <textarea id="settings-benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <span style="font-size:11px;color:var(--muted)">Scoped to <b>${esc(activeProj.name)}</b></span>
-            <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
-          </div>
-
-        </section>`,
-    'quality-gates': `
-        <section class="hm-card" data-settings-section="quality-gates" aria-label="Quality Gate Thresholds">
-          <div>
-            <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Quality Gate Thresholds')} Quality Gate Thresholds</h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Retry ceilings and minimum shipping bar against your benchmarks</div>
-          </div>
-
-          <div class="hm-threshold-block" ${tipAttrs('Max Iterator Tries', 'Maximum fast iteration passes Step 1 (Iterator) may attempt before HiveMind automatically escalates the task with full failure history to Step 2 (Auto-Escalator).')}>
-            <div class="hm-threshold-head">
-              <span class="hm-field-label">Max Iterator Tries</span>
-              <span class="hm-threshold-val">${wf.maxSelfLoopTries} ${wf.maxSelfLoopTries === 1 ? 'try' : 'tries'}</span>
+            <div class="hm-bench-guide">
+              <strong>What are we scoring against?</strong> Agents deliver far stronger results when they grade against real external products, specs, or benchmarks you're trying to match — not against your own earlier drafts.
             </div>
-            <div class="hm-range-row">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="-1" ${busy || wf.maxSelfLoopTries <= 1 ? 'disabled' : ''} aria-label="Decrease max iterator tries">−</button>
-              <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxSelfLoopTries}" data-action="range-workflow" data-field="maxSelfLoopTries" aria-label="Max iterator tries">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="1" ${busy || wf.maxSelfLoopTries >= 5 ? 'disabled' : ''} aria-label="Increase max iterator tries">+</button>
+
+            <textarea id="settings-benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto">
+              <span style="font-size:11px;color:var(--muted)">Scoped to <b>${esc(activeProj.name)}</b></span>
+              <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
             </div>
-            <div style="font-size:11px;color:var(--muted)">Step 1 (Iterator) escalates automatically after ${wf.maxSelfLoopTries} iterator tries.</div>
           </div>
 
-          <div class="hm-threshold-block" ${tipAttrs('Max Auto-Escalator Tries', 'Hard ceiling on how many times Step 2 (Auto-Escalator) may retry an escalated task before stopping cleanly — preventing runaway loops.')}>
-            <div class="hm-threshold-head">
-              <span class="hm-field-label">Max Auto-Escalator Tries</span>
-              <span class="hm-threshold-val">${wf.maxEscalationTries} ${wf.maxEscalationTries === 1 ? 'try' : 'tries'}</span>
-            </div>
-            <div class="hm-range-row">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="-1" ${busy || wf.maxEscalationTries <= 1 ? 'disabled' : ''} aria-label="Decrease max auto-escalator tries">−</button>
-              <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxEscalationTries}" data-action="range-workflow" data-field="maxEscalationTries" aria-label="Max auto-escalator tries">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="1" ${busy || wf.maxEscalationTries >= 5 ? 'disabled' : ''} aria-label="Increase max auto-escalator tries">+</button>
-            </div>
-            <div style="font-size:11px;color:var(--muted)">Caps Step 2 (Auto-Escalator) passes at ${wf.maxEscalationTries} tries (e.g. Auto-Escalator Try 1/${wf.maxEscalationTries}).</div>
-          </div>
-
-          <div class="hm-threshold-block">
-            <div class="hm-threshold-head">
-              <span class="hm-field-label" ${tipAttrs('Queen Bee Fallback', 'Controls what happens if BOTH Step 1 (Iterator) and Step 2 (Auto-Escalator) exhaust their max tries without hitting Target Quality Score.')}>Queen Bee Fallback</span>
-              <div class="hm-prio-seg" role="group" aria-label="Queen Bee fallback mode">
-                <button class="hm-prio-btn ${wf.queenFallback === 'orchestrate_only' ? 'active' : ''}"
-                        data-action="set-queen-fallback" data-fallback="orchestrate_only"
-                        ${tipAttrs('Orchestrate Only (Default)', 'If both Iterator and Auto-Escalator exhaust their max tries, flag cleanly for review/user rather than having the Queen code directly.')}
-                        aria-pressed="${wf.queenFallback === 'orchestrate_only'}" ${busy ? 'disabled' : ''}>Orchestrate Only</button>
-                <button class="hm-prio-btn ${wf.queenFallback === 'take_over' ? 'active' : ''}"
-                        data-action="set-queen-fallback" data-fallback="take_over"
-                        ${tipAttrs('Step In & Take Over', 'If both Iterator and Auto-Escalator exhaust their tries without hitting target quality, Queen Bee steps in directly to finish it.')}
-                        aria-pressed="${wf.queenFallback === 'take_over'}" ${busy ? 'disabled' : ''}>Step In &amp; Take Over</button>
+          <div class="hm-pipeline-subpane hm-gates-pane" aria-label="Quality Gate Thresholds">
+            <div class="hm-subpane-head">
+              <div>
+                <h3 class="hm-subpane-title">Quality Gate Thresholds</h3>
+                <div class="hm-subpane-sub">Retry ceilings and minimum shipping bar</div>
               </div>
             </div>
-            <div style="font-size:11px;color:var(--muted)">${wf.queenFallback === 'take_over' ? `If both Iterator and Auto-Escalator exhaust their tries, Queen Bee steps in directly (up to ${wf.maxQueenTries} tries).` : 'Default — if both Iterator and Auto-Escalator exhaust their tries, flag cleanly for review/user.'}</div>
-          </div>
 
-          ${wf.queenFallback === 'take_over' ? `
-            <div class="hm-threshold-block" ${tipAttrs('Max Queen Tries', 'Maximum direct implementation passes the Queen Bee may run when Step In & Take Over is enabled (1–3 tries) before stopping cleanly.')}>
+            <div class="hm-threshold-block" ${tipAttrs('Max Iterator Tries', 'Maximum fast iteration passes Step 1 (Iterator) may attempt before HiveMind automatically escalates the task with full failure history to Step 2 (Auto-Escalator).')}>
               <div class="hm-threshold-head">
-                <span class="hm-field-label">Max Queen Tries</span>
-                <span class="hm-threshold-val">${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}</span>
+                <span class="hm-field-label">Max Iterator Tries</span>
+                <span class="hm-threshold-val">${wf.maxSelfLoopTries} ${wf.maxSelfLoopTries === 1 ? 'try' : 'tries'}</span>
               </div>
               <div class="hm-range-row">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="-1" ${busy || wf.maxQueenTries <= 1 ? 'disabled' : ''} aria-label="Decrease max queen tries">−</button>
-                <input class="hm-range" type="range" min="1" max="3" step="1" value="${wf.maxQueenTries}" data-action="range-workflow" data-field="maxQueenTries" aria-label="Max queen tries">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="1" ${busy || wf.maxQueenTries >= 3 ? 'disabled' : ''} aria-label="Increase max queen tries">+</button>
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="-1" ${busy || wf.maxSelfLoopTries <= 1 ? 'disabled' : ''} aria-label="Decrease max iterator tries">−</button>
+                <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxSelfLoopTries}" data-action="range-workflow" data-field="maxSelfLoopTries" aria-label="Max iterator tries">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="1" ${busy || wf.maxSelfLoopTries >= 5 ? 'disabled' : ''} aria-label="Increase max iterator tries">+</button>
               </div>
-              <div style="font-size:11px;color:var(--muted)">Caps direct Queen Bee takeover attempts at ${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}.</div>
+              <div style="font-size:11px;color:var(--muted)">Step 1 escalates automatically after ${wf.maxSelfLoopTries} iterator tries.</div>
             </div>
-          ` : ''}
 
-          <div class="hm-threshold-block" ${tipAttrs('Target Quality Score', 'Minimum score against your Project Quality Benchmarks on the left required to pass sign-off. Anything lower bounces automatically back into rework.')}>
-            <div class="hm-threshold-head">
-              <span class="hm-field-label">Target Quality Score</span>
-              <span class="hm-threshold-val">≥ ${Number(wf.targetQualityScore).toFixed(1)} / 10</span>
+            <div class="hm-threshold-block" ${tipAttrs('Max Auto-Escalator Tries', 'Hard ceiling on how many times Step 2 (Auto-Escalator) may retry an escalated task before stopping cleanly — preventing runaway loops.')}>
+              <div class="hm-threshold-head">
+                <span class="hm-field-label">Max Auto-Escalator Tries</span>
+                <span class="hm-threshold-val">${wf.maxEscalationTries} ${wf.maxEscalationTries === 1 ? 'try' : 'tries'}</span>
+              </div>
+              <div class="hm-range-row">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="-1" ${busy || wf.maxEscalationTries <= 1 ? 'disabled' : ''} aria-label="Decrease max auto-escalator tries">−</button>
+                <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxEscalationTries}" data-action="range-workflow" data-field="maxEscalationTries" aria-label="Max auto-escalator tries">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="1" ${busy || wf.maxEscalationTries >= 5 ? 'disabled' : ''} aria-label="Increase max auto-escalator tries">+</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">Caps Step 2 passes at ${wf.maxEscalationTries} tries.</div>
             </div>
-            <div class="hm-range-row">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="-0.5" ${busy || wf.targetQualityScore <= 7 ? 'disabled' : ''} aria-label="Decrease target score">−</button>
-              <input class="hm-range" type="range" min="7" max="10" step="0.5" value="${wf.targetQualityScore}" data-action="range-workflow" data-field="targetQualityScore" aria-label="Target quality score">
-              <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="0.5" ${busy || wf.targetQualityScore >= 10 ? 'disabled' : ''} aria-label="Increase target score">+</button>
+
+            <div class="hm-threshold-block">
+              <div class="hm-threshold-head">
+                <span class="hm-field-label" ${tipAttrs('Queen Bee Fallback', 'Controls what happens if BOTH Step 1 (Iterator) and Step 2 (Auto-Escalator) exhaust their max tries without hitting Target Quality Score.')}>Queen Bee Fallback</span>
+                <div class="hm-prio-seg" role="group" aria-label="Queen Bee fallback mode">
+                  <button class="hm-prio-btn ${wf.queenFallback === 'orchestrate_only' ? 'active' : ''}"
+                          data-action="set-queen-fallback" data-fallback="orchestrate_only"
+                          ${tipAttrs('Orchestrate Only (Default)', 'If both Iterator and Auto-Escalator exhaust their max tries, flag cleanly for review/user rather than having the Queen code directly.')}
+                          aria-pressed="${wf.queenFallback === 'orchestrate_only'}" ${busy ? 'disabled' : ''}>Orchestrate Only</button>
+                  <button class="hm-prio-btn ${wf.queenFallback === 'take_over' ? 'active' : ''}"
+                          data-action="set-queen-fallback" data-fallback="take_over"
+                          ${tipAttrs('Step In & Take Over', 'If both Iterator and Auto-Escalator exhaust their tries without hitting target quality, Queen Bee steps in directly to finish it.')}
+                          aria-pressed="${wf.queenFallback === 'take_over'}" ${busy ? 'disabled' : ''}>Step In &amp; Take Over</button>
+                </div>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">${wf.queenFallback === 'take_over' ? `Queen Bee steps in directly after escalation caps (up to ${wf.maxQueenTries} tries).` : 'Default — flags cleanly for user review if both stages cap out.'}</div>
             </div>
-            <div style="font-size:11px;color:var(--muted)">Minimum score against your Project Quality Benchmarks on the left required to pass sign-off.</div>
+
+            ${wf.queenFallback === 'take_over' ? `
+              <div class="hm-threshold-block" ${tipAttrs('Max Queen Tries', 'Maximum direct implementation passes the Queen Bee may run when Step In & Take Over is enabled (1–3 tries) before stopping cleanly.')}>
+                <div class="hm-threshold-head">
+                  <span class="hm-field-label">Max Queen Tries</span>
+                  <span class="hm-threshold-val">${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}</span>
+                </div>
+                <div class="hm-range-row">
+                  <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="-1" ${busy || wf.maxQueenTries <= 1 ? 'disabled' : ''} aria-label="Decrease max queen tries">−</button>
+                  <input class="hm-range" type="range" min="1" max="3" step="1" value="${wf.maxQueenTries}" data-action="range-workflow" data-field="maxQueenTries" aria-label="Max queen tries">
+                  <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="1" ${busy || wf.maxQueenTries >= 3 ? 'disabled' : ''} aria-label="Increase max queen tries">+</button>
+                </div>
+                <div style="font-size:11px;color:var(--muted)">Caps direct Queen Bee takeover attempts at ${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}.</div>
+              </div>
+            ` : ''}
+
+            <div class="hm-threshold-block" ${tipAttrs('Target Quality Score', 'Minimum score against your Project Quality Benchmarks required to pass sign-off. Anything lower bounces automatically back into rework.')}>
+              <div class="hm-threshold-head">
+                <span class="hm-field-label">Target Quality Score</span>
+                <span class="hm-threshold-val">≥ ${Number(wf.targetQualityScore).toFixed(1)} / 10</span>
+              </div>
+              <div class="hm-range-row">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="-0.5" ${busy || wf.targetQualityScore <= 7 ? 'disabled' : ''} aria-label="Decrease target score">−</button>
+                <input class="hm-range" type="range" min="7" max="10" step="0.5" value="${wf.targetQualityScore}" data-action="range-workflow" data-field="targetQualityScore" aria-label="Target quality score">
+                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="0.5" ${busy || wf.targetQualityScore >= 10 ? 'disabled' : ''} aria-label="Increase target score">+</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">Minimum score against Project Benchmarks required to pass sign-off.</div>
+            </div>
           </div>
-        </section>`,
-    ...renderCouncilAndGuardrailsCard({ rolesConfig, workflow: wf, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor, priorityDisplayLabel, esc }),
-    'project-trust': renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: payload?.projects, manualPath, busy, esc }),
-    layout: renderLayoutProfileCard({ uiPrefs, busy, renderCustomDropdown, renderInfoTip, esc }),
+        </div>
+      </section>`,
+    ...renderCouncilAndGuardrailsCard({ rolesConfig, providers, cardWidths, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
+    layout: renderLayoutProfileCard({ uiPrefs, cardWidth: cardWidths.layout, busy, renderCustomDropdown, renderInfoTip, esc }),
     appearance: (() => {
         const autoSeasonKey = detectClockSeason(new Date());
         const autoSeasonMeta = SEASON_META[autoSeasonKey] || SEASON_META.winter;
@@ -3391,15 +3424,25 @@ function renderSettingsView(usage, swarm, wf) {
           selected: paletteTheme === k,
         }));
         return `
-          <section class="hm-card hm-season-settings-card" data-settings-section="appearance" aria-label="Appearance, Color Theme, Seasonal Scrim and Companions">
-            <div class="hm-season-settings-row">
+          <section class="hm-card hm-season-settings-card is-width-${appWidth}" data-settings-section="appearance" data-card-width="${appWidth}" aria-label="Appearance, Color Theme, Seasonal Scrim and Companions">
+            <div class="hm-settings-card-head">
               <div style="min-width:0">
                 <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
-                  ${renderSettingsGrip('Appearance')}
-                  <span>Color Theme</span>
+                  ${renderSettingsGrip('Appearance &amp; Visual Effects')}
+                  <span>Appearance &amp; Visual Effects</span>
                   <span class="hm-mini-chip teal">${esc(curPal.label)}</span>
                 </h2>
-                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Switch accent &amp; surface palette cleanly across both Light and Dark modes</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Color palette, seasonal scrim ambience &amp; GPU visual effects</div>
+              </div>
+              <div class="hm-settings-card-head-right">
+                ${renderCardWidthToggle('appearance', appWidth, busy)}
+              </div>
+            </div>
+
+            <div class="hm-season-settings-row">
+              <div style="min-width:0">
+                <div class="hm-field-label">Color Theme</div>
+                <div style="font-size:11px;color:var(--muted);margin-top:2px">Switch accent &amp; surface palette across Light and Dark modes</div>
               </div>
               ${renderCustomDropdown({
                 id: 'palette-theme',
@@ -3414,11 +3457,11 @@ function renderSettingsView(usage, swarm, wf) {
 
             <div class="hm-season-settings-row" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
               <div style="min-width:0">
-                <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
+                <div class="hm-field-label" style="display:inline-flex;align-items:center;gap:6px">
                   <span>Seasonal Scrim</span>
                   <span class="hm-mini-chip ${effectiveKey === 'off' ? '' : 'teal'}">${esc(effectiveMeta.label)}</span>
-                </h2>
-                <div style="font-size:11.5px;color:var(--muted);margin-top:2px">PixiJS WebGL2 3D wave + Hive Arcade games exclusively inside the dimmed Worker Inspector scrim · 0% CPU when closed</div>
+                </div>
+                <div style="font-size:11px;color:var(--muted);margin-top:2px">PixiJS WebGL2 Topographic Wave, Seasonal Diorama &amp; Arcade · 0% CPU when closed</div>
               </div>
               ${renderCustomDropdown({
                 id: 'seasonal-mode',
@@ -3436,12 +3479,33 @@ function renderSettingsView(usage, swarm, wf) {
     })(),
   };
   const order = uiPrefs.settingsSectionOrder;
-  const customized = order.some((id, index) => id !== DEFAULT_SETTINGS_SECTION_ORDER[index]);
+  const orderCustomized = order.some((id, index) => id !== DEFAULT_SETTINGS_SECTION_ORDER[index]);
+  const widthCustomized = DEFAULT_SETTINGS_SECTION_ORDER.some((id) => cardWidths[id] !== DEFAULT_SETTINGS_CARD_WIDTHS[id]);
+  const customized = orderCustomized || widthCustomized;
   return `
     <div class="hm-stage hm-settings-stage" aria-busy="${busy}">
-      <div class="hm-settings-status" role="status">${esc(settingsOrderStatus)}</div>
-      ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout order</button>` : ''}
-      ${order.map((id) => sections[id]).join('')}
+      <div class="hm-settings-toolbar">
+        <div class="hm-settings-status" role="status">${esc(settingsOrderStatus)}</div>
+        ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout</button>` : ''}
+      </div>
+      <div class="hm-snap-zone-bar" aria-label="Windows Snap layout drop zones">
+        <div class="hm-snap-pill" data-snap-zone="full">
+          <span class="hm-snap-icon is-full" aria-hidden="true"><span></span></span>
+          <span>Snap Full Width (1×)</span>
+        </div>
+        <div class="hm-snap-pill" data-snap-zone="left">
+          <span class="hm-snap-icon is-left" aria-hidden="true"><span></span><span></span></span>
+          <span>Snap Left Half (½)</span>
+        </div>
+        <div class="hm-snap-pill" data-snap-zone="right">
+          <span class="hm-snap-icon is-right" aria-hidden="true"><span></span><span></span></span>
+          <span>Snap Right Half (½)</span>
+        </div>
+      </div>
+      ${trustBannerHtml}
+      <div class="hm-settings-grid">
+        ${order.map((id) => sections[id] || '').join('')}
+      </div>
     </div>`;
 }
 
@@ -3599,18 +3663,35 @@ function renderIterationPicker({ beeId, providers, selected }) {
 
 // --- Slide-Over Worker & Review Inspector Drawer ---
 function renderInspectorDrawer(bee, wf) {
+  const providers = payload?.usage?.providers || [];
   const [gate, verdict] = neonGate(bee, wf.targetQualityScore);
   const reports = selectedBeeLog?.reports || [];
   const lastReport = reports.filter((r) => r.text).at(-1);
   const solReport = reports.filter((r) => !r.escalated && r.text).at(-1);
   const astraReport = reports.filter((r) => r.escalated && r.text).at(-1);
-  const reportScore = (r) => r?.text.match(/^\s*SELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*\/\s*10\s*$/im)?.[1];
-  const solScore = bee.escalatedToAstra ? Number(reportScore(solReport)) : bee.solScore;
-  const astraScore = Number(reportScore(astraReport));
+  const parseSelfScore = (text) => {
+    if (!text || typeof text !== 'string') return null;
+    const m = text.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/i);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n * 10) / 10 : null;
+  };
+  const reportScore = (r) => r?.text?.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/im)?.[1];
+  const parsedSolReportScore = parseSelfScore(solReport?.text);
+  const parsedSummarySolScore = parseSelfScore(bee.summary);
+  const solScore = bee.escalatedToAstra
+    ? (parsedSolReportScore ?? (Number.isFinite(bee.solScore) ? bee.solScore : null))
+    : (Number.isFinite(bee.solScore) ? bee.solScore : (parsedSolReportScore ?? parsedSummarySolScore));
+  const astraScore = parseSelfScore(astraReport?.text);
+  const queenScore = Number.isFinite(bee.neonScore)
+    ? bee.neonScore
+    : (Number.isFinite(Number(bee.verdict?.score)) && bee.verdict?.score !== null
+      ? Math.round(Number(bee.verdict.score) * 10) / 10
+      : (Number.isFinite(bee.score) ? bee.score : null));
 
   const summary = bee.summary || '';
   const carbonNote = /^CARBON 2ND-OPINION\b/i.test(summary) ? summary : '';
-  const neonNote = /^NEON (APPROVED|REJECTED)\b/i.test(summary) ? summary : '';
+  const neonNote = /^NEON (APPROVED|REJECTED)\b/i.test(summary) ? summary : (bee.verdict?.summary || '');
   const isTerminal = ['done', 'stopped', 'failed'].includes(bee.status);
   const completion = isTerminal || ['waiting', 'rework'].includes(gate) ? lastReport?.text : '';
 
@@ -3627,7 +3708,7 @@ function renderInspectorDrawer(bee, wf) {
   const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
   const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
   const firstTry = bee.status === 'done' && !(bee.solAttempts > 1);
-  const skippedOnFirstTry = firstTry && !(bee.solAttempts > 0);
+  const skippedOnFirstTry = firstTry && !bee.escalatedToAstra && !(bee.solAttempts > 1);
   const initialIteratorStates = {
     done: `1/${builderMax} · First try`,
     working: `Try 1/${builderMax} · Running`,
@@ -3640,18 +3721,96 @@ function renderInspectorDrawer(bee, wf) {
     : initialIteratorStates[bee.status];
   const escalatorState = bee.escalatedToAstra
     ? `Auto-Escalator tries ${escCount}/${escMax}`
-    : skippedOnFirstTry ? 'Skipped · First try' : (solScore >= wf.targetQualityScore ? 'Skipped · Passed' : 'Standby');
+    : (Number.isFinite(solScore) && solScore >= wf.targetQualityScore
+      ? 'Skipped · Passed'
+      : (skippedOnFirstTry ? 'Skipped · First try' : 'Standby'));
 
-  // Stage 03 status follows the Review Council policy.
+  // Normalize per-seat Review Council reviews + composite average
+  const recordedCouncil = Array.isArray(bee.councilReviews) ? bee.councilReviews.filter((r) => r && typeof r === 'object') : [];
+  const councilIds = wf.roles?.councilReviewers || [wf.roles?.secondReviewer || 'gemini_carbon'];
+  const matchedRecorded = new Set();
+  const findRecordedForSeat = (provId, prov) => {
+    const pLow = String(provId || '').toLowerCase();
+    const mLow = String(prov?.modelId || '').toLowerCase();
+    const nLow = String(prov?.name || '').toLowerCase();
+    for (let i = 0; i < recordedCouncil.length; i++) {
+      if (matchedRecorded.has(i)) continue;
+      const r = recordedCouncil[i];
+      const rp = String(r.provider || '').toLowerCase();
+      const rm = String(r.model || '').toLowerCase();
+      const rn = String(r.name || '').toLowerCase();
+      if ((rp && rp === pLow) || (rm && (rm === pLow || (mLow && rm === mLow))) || (rn && nLow && rn === nLow)) {
+        matchedRecorded.add(i);
+        return r;
+      }
+    }
+    return null;
+  };
+  const councilSeatRows = [];
+  councilIds.forEach((pid, idx) => {
+    const prov = providers.find((p) => p.id === pid);
+    const rec = findRecordedForSeat(pid, prov);
+    const name = rec?.name || prov?.name || cleanModelName(pid, pid);
+    const modelSub = rec?.model || prov?.modelId || pid;
+    const score = rec && rec.score !== null && rec.score !== undefined && Number.isFinite(Number(rec.score))
+      ? Math.round(Number(rec.score) * 10) / 10
+      : null;
+    councilSeatRows.push({
+      seatTag: idx === 0 ? 'Lead' : `Seat #${idx + 1}`,
+      isLead: idx === 0,
+      provider: rec?.provider || pid,
+      model: modelSub,
+      name,
+      dotColor: modelDotColor(name, rec?.provider || prov?.vendor || pid),
+      score,
+      verdict: rec?.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : (gate === 'approved' ? 'pass' : 'pending')),
+      summary: rec?.summary || '',
+      blockers: Array.isArray(rec?.blockers) ? rec.blockers : [],
+      hasRecord: Boolean(rec),
+    });
+  });
+  recordedCouncil.forEach((r, idx) => {
+    if (matchedRecorded.has(idx)) return;
+    const score = r.score !== null && r.score !== undefined && Number.isFinite(Number(r.score))
+      ? Math.round(Number(r.score) * 10) / 10
+      : null;
+    const name = r.name || cleanModelName(r.model, r.provider);
+    councilSeatRows.push({
+      seatTag: councilSeatRows.length === 0 ? 'Lead' : `Seat #${councilSeatRows.length + 1}`,
+      isLead: councilSeatRows.length === 0,
+      provider: r.provider || '',
+      model: r.model || '',
+      name,
+      dotColor: modelDotColor(name, r.provider || r.model),
+      score,
+      verdict: r.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : 'pending'),
+      summary: r.summary || '',
+      blockers: Array.isArray(r.blockers) ? r.blockers : [],
+      hasRecord: true,
+    });
+  });
+
+  const scoredSeats = councilSeatRows.filter((s) => Number.isFinite(s.score));
+  const computedAvg = scoredSeats.length > 0
+    ? Math.round((scoredSeats.reduce((acc, s) => acc + s.score, 0) / scoredSeats.length) * 10) / 10
+    : null;
+  const councilAvgScore = Number.isFinite(bee.councilAvgScore)
+    ? bee.councilAvgScore
+    : (computedAvg ?? (Number.isFinite(bee.carbonScore) ? bee.carbonScore : null));
+
+  // Stage 03 status follows the Review Council policy & live per-seat scores.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
   let secondStageState = 'Required · Pending';
   let secondStageCls = 'waiting';
   if (secondPolicy === 'off') {
     secondStageState = 'Off (Disabled in Settings)';
     secondStageCls = 'neutral';
-  } else if (Number.isFinite(bee.carbonScore)) {
-    secondStageState = secondPolicy === 'mandatory' ? `Required · ${bee.carbonScore}/10` : `Optional · ${bee.carbonScore}/10`;
-    secondStageCls = bee.carbonScore >= wf.targetQualityScore ? 'approved' : 'waiting';
+  } else if (Number.isFinite(councilAvgScore)) {
+    const loggedN = scoredSeats.length;
+    secondStageState = loggedN > 1
+      ? `${loggedN}/${councilSeatRows.length} seats · Avg`
+      : (secondPolicy === 'mandatory' ? 'Required · Scored' : 'Optional · Scored');
+    secondStageCls = councilAvgScore >= wf.targetQualityScore ? 'approved' : 'waiting';
   } else if (secondPolicy === 'optional') {
     secondStageState = 'Optional · Standby';
     secondStageCls = 'neutral';
@@ -3660,13 +3819,118 @@ function renderInspectorDrawer(bee, wf) {
     secondStageCls = 'approved';
   }
 
-  const councilIds = wf.roles?.councilReviewers || [wf.roles?.secondReviewer || 'gemini_carbon'];
-  const councilStageLabel = councilIds.length > 1 ? `Review Council (${councilIds.length})` : 'Review Council';
+  const councilSeatCount = Math.max(councilIds.length, councilSeatRows.length);
+  const councilStageLabel = councilSeatCount > 1 ? `Review Council (${councilSeatCount})` : 'Review Council';
+  const verdictMeta = (v) => {
+    const low = String(v || '').toLowerCase();
+    if (low === 'approved' || low === 'approve') return ['approved', 'Approved'];
+    if (low === 'pass' || low === 'passed' || low === 'cleared') return ['approved', 'Pass'];
+    if (low === 'rework' || low === 'reject' || low === 'denied') return ['rework', 'Rework'];
+    return ['neutral', 'Pending'];
+  };
+
+  const renderStageDetail = (idx) => {
+    if (idx === '01') {
+      const iterModel = cleanModelName(bee.model, bee.provider);
+      const iterNote = cleanSummaryText(solReport?.text || (!bee.escalatedToAstra ? (completion || (!carbonNote && !neonNote ? summary : '')) : ''))
+        || (bee.historicalShipped ? 'Shipped in earlier round.' : 'Completed fast implementation pass.');
+      return `
+        <div class="hm-stage-detail-panel">
+          <div class="hm-stage-detail-meta">
+            <span class="hm-stage-detail-model">
+              <span class="hm-dot" style="background:${modelDotColor(bee.model, bee.provider)}"></span>
+              <span>${esc(iterModel)}</span>
+            </span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted)">${esc(iteratorState)}</span>
+          </div>
+          <p class="hm-stage-detail-text">${esc(iterNote.slice(0, 420))}${iterNote.length > 420 ? '…' : ''}</p>
+        </div>`;
+    }
+    if (idx === '02') {
+      const escModel = providers.find((p) => p.id === wf.roles.escalation)?.name || 'Auto-Escalator';
+      const escNote = bee.escalatedToAstra
+        ? (cleanSummaryText(astraReport?.text || summary) || `Escalated for ${escCount}/${escMax} specialist pass${escCount === 1 ? '' : 'es'}.`)
+        : 'Not needed — Step 1 Iterator cleared without hitting the escalation ceiling.';
+      return `
+        <div class="hm-stage-detail-panel">
+          <div class="hm-stage-detail-meta">
+            <span class="hm-stage-detail-model">
+              <span class="hm-dot" style="background:${modelDotColor(escModel, wf.roles.escalation)}"></span>
+              <span>${esc(escModel)}</span>
+            </span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted)">${esc(escalatorState)}</span>
+          </div>
+          <p class="hm-stage-detail-text">${esc(escNote.slice(0, 420))}${escNote.length > 420 ? '…' : ''}</p>
+        </div>`;
+    }
+    if (idx === '03') {
+      return `
+        <div class="hm-council-scorecard" aria-label="Per-seat Review Council scorecard">
+          <div class="hm-council-sc-head">
+            <span class="hm-council-sc-title">${councilSeatRows.length} Council ${councilSeatRows.length === 1 ? 'Seat' : 'Seats'}</span>
+            ${Number.isFinite(councilAvgScore)
+              ? `<span class="hm-council-sc-avg">Composite avg <strong class="hm-gate-score-pill ${scorePillClass(councilAvgScore, wf.targetQualityScore)}">${esc(scoreLabel(councilAvgScore))}</strong></span>`
+              : `<span class="mono" style="font-size:10.5px;color:var(--muted)">${bee.historicalShipped ? 'Shipped in earlier round' : 'No individual score logged'}</span>`}
+          </div>
+          <div class="hm-council-sc-list">
+            ${councilSeatRows.map((seat) => {
+              const [vCls, vLbl] = verdictMeta(seat.verdict);
+              const seatScoreCls = scorePillClass(seat.score, wf.targetQualityScore);
+              const fallbackNote = seat.hasRecord
+                ? 'Audit recorded with no additional written notes.'
+                : (bee.historicalShipped
+                  ? 'Shipped in earlier round.'
+                  : (gate === 'approved' ? 'Approved autonomously · no individual council score logged yet.' : 'Awaiting seat review.'));
+              return `
+                <div class="hm-council-sc-row ${seat.hasRecord ? 'is-logged' : ''}">
+                  <div class="hm-council-sc-top">
+                    <div class="hm-council-sc-seat">
+                      <span class="hm-council-seat-tag ${seat.isLead ? 'is-lead' : ''}">${esc(seat.seatTag)}</span>
+                      <span class="hm-dot" style="width:7px;height:7px;background:${seat.dotColor}"></span>
+                      <span class="hm-council-sc-name">${esc(seat.name)}</span>
+                    </div>
+                    <div class="hm-council-sc-badges">
+                      <span class="hm-gate ${vCls}">${esc(vLbl)}</span>
+                      <span class="hm-gate-score-pill ${seatScoreCls}">${esc(scoreLabel(seat.score))}</span>
+                    </div>
+                  </div>
+                  <p class="hm-council-sc-note">${esc(cleanSummaryText(seat.summary) || fallbackNote)}</p>
+                  ${seat.blockers.length > 0 ? `
+                    <ul class="hm-council-sc-blockers">
+                      ${seat.blockers.map((blk) => `<li>${esc(blk)}</li>`).join('')}
+                    </ul>` : ''}
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+    const qProv = providers.find((p) => p.id === (wf.roles.queen || payload?.usage?.queen?.providerId));
+    const qName = qProv?.name || 'Queen Bee';
+    const qSummary = cleanSummaryText(neonNote) || (bee.historicalShipped
+      ? 'Shipped in earlier round.'
+      : (verdict === 'Reviewing'
+        ? 'Queued for autonomous Queen Bee verification — no manual approval required.'
+        : (verdict === 'Approved'
+          ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.')
+          : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.'))));
+    return `
+      <div class="hm-stage-detail-panel">
+        <div class="hm-stage-detail-meta">
+          <span class="hm-stage-detail-model">
+            <span class="hm-dot" style="background:${modelDotColor(qName, qProv?.vendor || wf.roles.queen)}"></span>
+            <span>${esc(qName)}</span>
+          </span>
+          <span class="hm-gate ${gate}">${esc(verdict)}</span>
+        </div>
+        <p class="hm-stage-detail-text">${esc(qSummary)}</p>
+      </div>`;
+  };
+
   const stages = [
-    ['01', 'Iterator', iteratorState, scoreLabel(solScore), firstTry ? 'approved' : 'neutral'],
-    ['02', 'Auto-Escalator', escalatorState, scoreLabel(astraScore), bee.escalatedToAstra ? 'escalated' : (skippedOnFirstTry ? 'approved' : 'neutral')],
-    ['03', councilStageLabel, secondStageState, scoreLabel(bee.carbonScore), secondStageCls],
-    ['04', 'Queen Bee Sign-Off', verdict, scoreLabel(bee.neonScore), gate],
+    ['01', 'Iterator', iteratorState, solScore, firstTry ? 'approved' : 'neutral'],
+    ['02', 'Auto-Escalator', escalatorState, astraScore, bee.escalatedToAstra ? 'escalated' : (skippedOnFirstTry ? 'approved' : 'neutral')],
+    ['03', councilStageLabel, secondStageState, councilAvgScore, secondStageCls],
+    ['04', 'Queen Bee Sign-Off', verdict, queenScore, gate],
   ];
 
   // Proof images discovered from bee.proofImages + log/report extraction
@@ -3676,6 +3940,24 @@ function renderInspectorDrawer(bee, wf) {
 
   const openCls = inspectorJustOpenedId === bee.id ? 'is-opening' : '';
   const closeCls = inspectorClosing ? 'is-closing' : '';
+
+  const councilCardBody = (() => {
+    if (recordedCouncil.length > 0) {
+      const lines = recordedCouncil.map((r) => {
+        const nm = r.name || cleanModelName(r.model, r.provider);
+        const sc = Number.isFinite(Number(r.score)) ? ` (${scoreLabel(r.score)})` : '';
+        return `${nm}${sc}${r.summary ? `: ${cleanSummaryText(r.summary)}` : ''}`;
+      });
+      return lines.join(' · ');
+    }
+    if (carbonNote) return cleanSummaryText(carbonNote);
+    if (Number.isFinite(councilAvgScore)) return `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
+    if (secondPolicy === 'off') return 'Review Council disabled in Settings.';
+    if (bee.historicalShipped) return 'Shipped in earlier round.';
+    if (gate === 'approved') return 'Approved autonomously · no individual council score logged yet.';
+    if (secondPolicy === 'mandatory') return 'Required multi-model council audit pending before final sign-off.';
+    return 'Optional review. No score recorded.';
+  })();
 
   return `
     <div class="hm-drawer-scrim ${openCls} ${closeCls}" data-action="close-inspect-backdrop"></div>
@@ -3719,16 +4001,28 @@ function renderInspectorDrawer(bee, wf) {
 
         <div class="hm-drawer-body" data-scroll="inspector">
           <ol class="hm-gate-steps" aria-label="Four-stage quality gate">
-            ${stages.map(([idx, name, state, score, badgeCls]) => `
-              <li>
-                <span class="hm-gate-idx">${idx}</span>
-                <div class="hm-gate-info">
-                  <b>${esc(name)}</b>
-                  <span class="hm-gate ${badgeCls}">${esc(state)}</span>
-                </div>
-                <strong class="hm-gate-score">${esc(score)}</strong>
-              </li>
-            `).join('')}
+            ${stages.map(([idx, name, state, rawScore, badgeCls]) => {
+              const isOpen = expandedInspectorStages.has(idx);
+              const scoreTxt = scoreLabel(rawScore);
+              const pillCls = scorePillClass(rawScore, wf.targetQualityScore);
+              return `
+                <li class="hm-gate-step-item ${isOpen ? 'is-expanded' : ''}" data-stage-item="${idx}">
+                  <button type="button" class="hm-gate-stage-btn"
+                          data-action="toggle-inspector-stage" data-stage-idx="${idx}"
+                          aria-expanded="${isOpen}">
+                    <span class="hm-gate-idx">${idx}</span>
+                    <div class="hm-gate-info">
+                      <b>${esc(name)}</b>
+                      <span class="hm-gate ${badgeCls}">${esc(state)}</span>
+                    </div>
+                    <span class="hm-gate-right">
+                      <strong class="hm-gate-score hm-gate-score-pill ${pillCls}">${esc(scoreTxt)}</strong>
+                      <span class="hm-gate-chev" aria-hidden="true">${isOpen ? '▾' : '▸'}</span>
+                    </span>
+                  </button>
+                  ${isOpen ? renderStageDetail(idx) : ''}
+                </li>`;
+            }).join('')}
           </ol>
 
           <!-- Verification Proofs Thumbnail Gallery -->
@@ -3760,7 +4054,7 @@ function renderInspectorDrawer(bee, wf) {
               <h4>Queen Bee Autonomous Verdict</h4>
               <span class="hm-gate ${gate}">${esc(verdict)}</span>
             </div>
-            <p class="hm-note-text">${esc(cleanSummaryText(neonNote) || (bee.historicalShipped ? 'Shipped in earlier round.' : (verdict === 'Reviewing' ? 'Queued for autonomous Queen Bee verification — no manual approval required.' : (verdict === 'Approved' ? (Number.isFinite(bee.neonScore) ? `Approved autonomously at ${bee.neonScore}/10.` : 'Approved and shipped.') : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.')))))}</p>
+            <p class="hm-note-text">${esc(cleanSummaryText(neonNote) || (bee.historicalShipped ? 'Shipped in earlier round.' : (verdict === 'Reviewing' ? 'Queued for autonomous Queen Bee verification — no manual approval required.' : (verdict === 'Approved' ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.') : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.')))))}</p>
           </article>
 
           <article class="hm-note-card carbon">
@@ -3768,7 +4062,7 @@ function renderInspectorDrawer(bee, wf) {
               <h4>${esc(councilStageLabel)}</h4>
               <span class="hm-gate ${secondStageCls}">${esc(secondStageState)}</span>
             </div>
-            <p class="hm-note-text">${esc(carbonNote || (Number.isFinite(bee.carbonScore) ? `Score recorded (${bee.carbonScore}/10). Written notes unavailable in current record.` : (secondPolicy === 'off' ? 'Review Council disabled in Settings.' : (secondPolicy === 'mandatory' ? (bee.historicalShipped || gate === 'approved' ? 'Shipped in earlier round.' : 'Required multi-model council audit pending before final sign-off.') : 'Optional review. No score recorded.'))))}</p>
+            <p class="hm-note-text">${esc(councilCardBody)}</p>
           </article>
 
           <article class="hm-note-card">
@@ -4076,7 +4370,7 @@ async function submitIteration({ beeId, selected, fromIssues }, note) {
 }
 
 async function pollSnapshot() {
-  if (inFlightPoll || busy || openDropdownId || settingsDrag || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil) return;
+  if (inFlightPoll || busy || openDropdownId || settingsDrag || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil || scrimDiorama?.isArcadePlaying?.()) return;
   inFlightPoll = true;
   const version = mutationVersion;
   try {
@@ -5159,7 +5453,10 @@ scrimDiorama = createInspectorScrimDiorama({
   playScrimPearlWave,
   stopScrimPearlWave,
   onArcadeStateChange: (playing) => {
-    if (!playing) flushDeferredPoll();
+    if (!playing) {
+      flushDeferredPoll();
+      void pollSnapshot();
+    }
   },
 });
 
@@ -5234,6 +5531,7 @@ function inspectBeeById(beeId, fromIssues = false) {
     lastInspectTrigger = { id: beeId };
     selectedBeeId = beeId;
     selectedBeeLog = null;
+    expandedInspectorStages = new Set();
     void loadBeeLog(beeId);
   } else {
     render();
@@ -5255,6 +5553,7 @@ function closeInspector() {
     logRequest += 1;
     selectedBeeId = null;
     selectedBeeLog = null;
+    expandedInspectorStages = new Set();
     logStatus = '';
     logPathStatus = '';
     openedInspectorFromIssues = false;
@@ -5609,22 +5908,42 @@ function saveCouncilReviewers(nextIds) {
   flushSave(clean);
 }
 
-async function saveSettingsSectionOrder(order, focusId) {
+async function saveSettingsLayout({ order = null, widths = null, focusId = null, resetWidths = false } = {}) {
   if (busy) return;
-  const previous = uiPrefs.settingsSectionOrder;
-  if (order.every((id, index) => id === previous[index])) return;
-  uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: order });
+  const prevOrder = uiPrefs.settingsSectionOrder;
+  const prevWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
+  const nextOrder = order || prevOrder;
+  const nextWidths = resetWidths
+    ? { ...DEFAULT_SETTINGS_CARD_WIDTHS }
+    : (widths ? normalizeSettingsCardWidths({ ...prevWidths, ...widths }) : prevWidths);
+
+  const orderSame = nextOrder.every((id, index) => id === prevOrder[index]);
+  const widthsSame = DEFAULT_SETTINGS_SECTION_ORDER.every((id) => nextWidths[id] === prevWidths[id]);
+  if (orderSame && widthsSame) return;
+
+  const patch = {};
+  if (!orderSame) patch.settingsSectionOrder = nextOrder;
+  if (!widthsSame) patch.settingsCardWidths = resetWidths ? {} : nextWidths;
+
+  uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: nextOrder, settingsCardWidths: nextWidths });
   settingsOrderStatus = '';
-  const result = await runTool('app_set_ui_prefs', { patch: { settingsSectionOrder: order } });
+  saveUiPrefsLocal(uiPrefs);
+  const result = await runTool('app_set_ui_prefs', { patch });
   if (!result.ok) {
-    uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: previous });
-    settingsOrderStatus = result.error || 'Could not save Settings layout order.';
+    uiPrefs = normalizeUiPrefs({ ...uiPrefs, settingsSectionOrder: prevOrder, settingsCardWidths: prevWidths });
+    settingsOrderStatus = result.error || 'Could not save Settings layout.';
+    saveUiPrefsLocal(uiPrefs);
     render();
   }
-  saveUiPrefsLocal(uiPrefs);
-  const focusGrip = document.querySelector(`[data-settings-section="${CSS.escape(focusId)}"] .hm-settings-grip`);
-  focusGrip?.focus({ preventScroll: true });
-  focusGrip?.scrollIntoView({ block: 'nearest' });
+  if (focusId) {
+    const focusGrip = document.querySelector(`[data-settings-section="${CSS.escape(focusId)}"] .hm-settings-grip`);
+    focusGrip?.focus({ preventScroll: true });
+    focusGrip?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+async function saveSettingsSectionOrder(order, focusId) {
+  return saveSettingsLayout({ order, focusId });
 }
 
 document.addEventListener('keydown', (e) => {
@@ -5716,7 +6035,19 @@ document.addEventListener('click', (e) => {
     openDropdownAnchorKey = '';
   }
   if (action === 'reset-settings-order') {
-    void saveSettingsSectionOrder(DEFAULT_SETTINGS_SECTION_ORDER, DEFAULT_SETTINGS_SECTION_ORDER[0]);
+    void saveSettingsLayout({
+      order: [...DEFAULT_SETTINGS_SECTION_ORDER],
+      resetWidths: true,
+      focusId: DEFAULT_SETTINGS_SECTION_ORDER[0],
+    });
+    return;
+  }
+  if (action === 'set-settings-card-width') {
+    const sectionId = el.dataset.sectionId;
+    const widthVal = el.dataset.width === 'full' ? 'full' : 'half';
+    if (sectionId && DEFAULT_SETTINGS_SECTION_ORDER.includes(sectionId)) {
+      void saveSettingsLayout({ widths: { [sectionId]: widthVal } });
+    }
     return;
   }
   if (action === 'toggle-dropdown' || action === 'iterate-bee') {
@@ -6624,6 +6955,13 @@ document.addEventListener('click', (e) => {
       if ((nestedControl && nestedControl !== el) || window.getSelection()?.toString()) return;
     }
     inspectBeeById(el.dataset.beeId, false);
+  } else if (action === 'toggle-inspector-stage') {
+    const stageIdx = el.dataset.stageIdx;
+    if (stageIdx) {
+      if (expandedInspectorStages.has(stageIdx)) expandedInspectorStages.delete(stageIdx);
+      else expandedInspectorStages.add(stageIdx);
+      render();
+    }
   } else if (action === 'close-inspect') {
     closeInspector();
   } else if (action === 'refresh-log') {
@@ -6633,14 +6971,16 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// --- Settings and Gen 1 drag-and-drop ---
+// --- Settings (Phone-App Drag + Windows-Snap 2-Column) and Gen 1 drag-and-drop ---
 function clearSettingsDropTarget() {
   settingsDrag?.target?.removeAttribute('data-settings-drop');
+  settingsDrag?.snapEl?.removeAttribute('data-snap-active');
 }
 
 function endSettingsDrag() {
   clearSettingsDropTarget();
   settingsDrag?.source?.classList.remove('is-settings-dragging');
+  document.querySelector('.hm-settings-stage')?.classList.remove('is-settings-grid-dragging');
   settingsDrag = null;
 }
 
@@ -6649,8 +6989,9 @@ document.addEventListener('dragstart', (e) => {
   if (grip) {
     if (busy) { e.preventDefault(); return; }
     const source = grip.closest('[data-settings-section]');
-    settingsDrag = { source, target: null };
+    settingsDrag = { source, target: null, snapEl: null };
     source.classList.add('is-settings-dragging');
+    document.querySelector('.hm-settings-stage')?.classList.add('is-settings-grid-dragging');
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', source.dataset.settingsSection);
     return;
@@ -6667,16 +7008,37 @@ document.addEventListener('dragstart', (e) => {
 
 document.addEventListener('dragover', (e) => {
   if (settingsDrag) {
+    const snapEl = e.target.closest?.('[data-snap-zone]');
+    if (snapEl) {
+      if (settingsDrag.snapEl !== snapEl || settingsDrag.target) {
+        clearSettingsDropTarget();
+        settingsDrag.target = null;
+        settingsDrag.snapEl = snapEl;
+      }
+      snapEl.dataset.snapActive = 'true';
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      return;
+    }
     const target = e.target.closest?.('[data-settings-section]');
-    if (settingsDrag.target !== target) {
+    if (settingsDrag.target !== target || settingsDrag.snapEl) {
       clearSettingsDropTarget();
+      settingsDrag.snapEl = null;
       settingsDrag.target = target;
     }
     if (!target || target === settingsDrag.source) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     const rect = target.getBoundingClientRect();
-    target.dataset.settingsDrop = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+    if (relX < 0.24) {
+      target.dataset.settingsDrop = 'left';
+    } else if (relX > 0.76) {
+      target.dataset.settingsDrop = 'right';
+    } else {
+      target.dataset.settingsDrop = relY < 0.5 ? 'before' : 'after';
+    }
     return;
   }
   if (!g1DragPid) return;
@@ -6699,16 +7061,49 @@ document.addEventListener('dragend', () => {
 
 document.addEventListener('drop', (e) => {
   if (settingsDrag) {
-    const { source, target } = settingsDrag;
+    const { source, target, snapEl } = settingsDrag;
+    const snapZone = snapEl?.dataset.snapZone;
     const side = target?.dataset.settingsDrop;
     endSettingsDrag();
-    if (!side || !target.contains(e.target)) return;
+    const id = source?.dataset.settingsSection;
+    if (!id) return;
+
+    if (snapZone && snapEl?.contains(e.target)) {
+      e.preventDefault();
+      const widths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
+      const order = [...uiPrefs.settingsSectionOrder];
+      if (snapZone === 'full') {
+        widths[id] = 'full';
+        void saveSettingsLayout({ order, widths, focusId: id });
+      } else {
+        widths[id] = 'half';
+        const without = order.filter((s) => s !== id);
+        const firstHalfIdx = without.findIndex((s) => widths[s] === 'half');
+        const insertAt = snapZone === 'left'
+          ? (firstHalfIdx >= 0 ? firstHalfIdx : without.length)
+          : (firstHalfIdx >= 0 ? Math.min(without.length, firstHalfIdx + 1) : without.length);
+        without.splice(insertAt, 0, id);
+        void saveSettingsLayout({ order: without, widths, focusId: id });
+      }
+      return;
+    }
+
+    if (!side || !target?.contains(e.target)) return;
     e.preventDefault();
-    const id = source.dataset.settingsSection;
     const order = uiPrefs.settingsSectionOrder.filter((section) => section !== id);
-    const targetIndex = order.indexOf(target.dataset.settingsSection);
-    order.splice(targetIndex + (side === 'after' ? 1 : 0), 0, id);
-    void saveSettingsSectionOrder(order, id);
+    const targetId = target.dataset.settingsSection;
+    const targetIndex = order.indexOf(targetId);
+    const widths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
+    if (side === 'left') {
+      widths[id] = 'half';
+      order.splice(Math.max(0, targetIndex), 0, id);
+    } else if (side === 'right') {
+      widths[id] = 'half';
+      order.splice(targetIndex + 1, 0, id);
+    } else {
+      order.splice(targetIndex + (side === 'after' ? 1 : 0), 0, id);
+    }
+    void saveSettingsLayout({ order, widths, focusId: id });
     return;
   }
   if (!g1DragPid) return;
