@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unified automated test suite for HiveMind v1.1 (Gerbzz v3.7 + Rob v1.0).
+// Unified automated test suite for HiveMind v1.1.
 // Runs fully isolated inside temporary directories; never touches live user config.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,10 +7,14 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { hash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { arcadeBeeHue, renderArcadeBeeAvatar } from './app/src/arcade_bee_avatar.js';
+import { formatModelDisplayName, getBeeScore, getProjectStatus } from './app/src/bee_status.js';
+
+const nativeDropdownMarkup = /<(?:select)\b/i;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hivemind-smoke-'));
@@ -191,12 +195,12 @@ try {
 
   const defaultSectionOrder = settingsMod.loadUiPrefs().settingsSectionOrder;
   assert.deepEqual(defaultSectionOrder, [
-    'appearance', 'layout', 'guardrails',
+    'appearance', 'layout',
   ]);
   // Legacy saved order containing merged benchmarks / quality-gates / project-trust must normalize cleanly with zero duplicates
   assert.deepEqual(
     sectionsMod.normalizeSettingsSectionOrder(['pipeline', 'benchmarks', 'quality-gates', 'project-trust', 'layout', 'council']),
-    ['layout', 'appearance', 'guardrails'],
+    ['layout', 'appearance'],
   );
   const customSectionOrder = ['layout', ...defaultSectionOrder.filter((id) => id !== 'layout')];
   for (const invalid of ['layout', null, ['unknown'], ['benchmarks'], ['layout', 'layout'], [1]]) {
@@ -214,14 +218,14 @@ try {
   // Settings card width snap defaults, validation, persistence & reset
   const defaultWidths = settingsMod.loadUiPrefs().settingsCardWidths;
   assert.deepEqual(defaultWidths, {
-    guardrails: 'half', layout: 'half', appearance: 'half',
+    layout: 'half', appearance: 'half',
   });
   const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', appearance: 'full' } });
   assert.equal(snappedUi.settingsCardWidths.council, undefined);
   assert.equal(snappedUi.settingsCardWidths.appearance, 'full');
   assert.deepEqual(sectionsMod.normalizeSettingsCardWidths({ pipeline: 'full', benchmarks: 'full', council: 'full' }),
     defaultWidths);
-  assert.equal(snappedUi.settingsCardWidths.guardrails, 'half');
+  assert.equal(snappedUi.settingsCardWidths.guardrails, undefined);
   assert.equal(snappedUi.layoutProfile, 'gen2');
   assert.equal(settingsMod.applyUiProfile('gen1').settingsCardWidths.appearance, 'full');
   assert.equal(settingsMod.applyUiProfile('gen2').settingsCardWidths.appearance, 'full');
@@ -248,8 +252,8 @@ try {
   assert.deepEqual(settingsMod.loadRolesConfig().swarmRoles.providerEfforts, { codex: 'low', claude: 'max', gemini: 'high' });
   assert.equal(efforts.swarmRoles.defaultWorkerEffort, 'xhigh');
   assert.equal(efforts.swarmRoles.claudeQueenReservePct, 75);
-  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: 'max' } } }), /Invalid/);
-  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { claude: 'xhigh' } } }), /Invalid/);
+  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { claude: 'ultra' } } }), /Invalid/);
+  assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { gemini: 'max' } } }), /Invalid/);
 
   const { renderGuardrailsCard, renderQuickDecisionStep, renderLayoutProfileCard, renderVisualEffectsToggles } = await import('./app/src/settings_unified.js');
   const renderTestTip = (title) => `<button class="hm-info-tip" data-tip-title="${title}">ⓘ</button>`;
@@ -260,9 +264,10 @@ try {
       rolesConfig: efforts, providers: [{ id, name }], workflow: { roles: { queen: id } },
       renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, modelDotColor: () => '#ddd', esc: String,
     });
-    assert.match(guardrails, /aria-label="Codex CLI effort"[\s\S]*?class="hm-codex-fast is-on"[\s\S]*?data-dd-id="codex-fast-mode">Off \/ Queen Decides \/ Burn Only/);
-    assert.doesNotMatch(guardrails, /Codex Lightning|Quick Decision|<select\b/);
-    for (const title of ['Swarm Guardrails & Effort Policy', 'Worker Effort by Provider', 'Codex ⚡ Fast Mode',
+    assert.match(guardrails, /class="hm-codex-bolt is-default"[\s\S]*?aria-label="Codex CLI effort"/);
+    assert.doesNotMatch(guardrails, /Codex Lightning|Quick Decision/);
+    assert.doesNotMatch(guardrails, nativeDropdownMarkup);
+    for (const title of ['Swarm Guardrails & Effort Policy', 'Worker Effort by Provider', 'Codex speed',
       'Queen Bee 5h Quota Reserve', 'Hard Auto-Skip Cap', 'Auto-Reset Wakeup']) {
       assert.ok(guardrails.includes(`data-tip-title="${title}"`), title);
     }
@@ -306,6 +311,116 @@ try {
     swarmRoles: { claudeQueenReservePct: 85, hardQuotaCapPct: 98, codexLightning: 'queen_decides' },
   });
   console.log('[PASS] settings_store.mjs: Gen 2 defaults, Gen 1 preset, granular custom switches, and rolesConfig validation');
+
+  {
+    const { probeCliCapabilities, readCliCapabilities } = await import('./lib/cli_capabilities.mjs');
+    const { normalizeSwarmRolePrefs } = await import('./lib/swarm_role_prefs.mjs');
+    const codexHome = fs.mkdtempSync(path.join(tmpRoot, 'capabilities-'));
+    const models = [
+      { supported_reasoning_levels: ['low', 'medium', 'high', 'xhigh'].map((effort) => ({ effort })), service_tiers: ['priority'] },
+      { supported_reasoning_levels: ['max', 'ultra'].map((effort) => ({ effort })), service_tiers: [{ id: 'ultrafast' }] },
+    ];
+    fs.writeFileSync(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models }));
+    const capabilities = readCliCapabilities({
+      codexHome,
+      claudeHelp: '  --effort <level>   Effort level for this session\n                     (low, medium, high, xhigh, max)\n  --other <level>   (ultra)',
+    });
+    assert.deepEqual(capabilities.codex, {
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      speedTiers: ['default', 'priority', 'ultrafast'], source: 'models-cache', speedSource: 'models-cache',
+    });
+    assert.deepEqual(capabilities.claude, { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], source: 'cli-help' });
+    assert.deepEqual(capabilities.gemini.efforts, ['low', 'medium', 'high', 'xhigh']);
+    const fallback = readCliCapabilities({ codexHome: tmpRoot });
+    assert.equal(fallback.codex.source, 'fallback');
+    assert.equal(fallback.claude.source, 'fallback');
+    assert.deepEqual(fallback.codex.efforts, capabilities.codex.efforts);
+    assert.deepEqual(fallback.claude.efforts, capabilities.claude.efforts);
+    assert.equal(probeCliCapabilities(), probeCliCapabilities());
+    const limited = { codex: { efforts: ['low', 'high'], speedTiers: ['default'] } };
+    const prefs = normalizeSwarmRolePrefs({ providerEfforts: { codex: 'high' } },
+      { providerEfforts: { codex: 'ultra' }, codexSpeedTier: 'ultrafast' }, limited);
+    assert.equal(prefs.providerEfforts.codex, 'high');
+    assert.equal(prefs.codexSpeedTier, 'default');
+    assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: 'ultra' } } },
+      { capabilities: limited }), /Invalid/);
+    const limitedCard = renderGuardrailsCard({
+      rolesConfig: {}, providers: [], cliCapabilities: limited,
+      renderInfoTip: renderTestTip, modelDotColor: () => '#ddd', esc: String,
+    });
+    assert.doesNotMatch(limitedCard, /data-val="(?:priority|ultrafast|ultra)"/);
+    console.log('[PASS] Cached CLI capability discovery, provider-specific limits and dynamic controls');
+  }
+
+  {
+    const fixture = path.join(tmpRoot, 'fixture-cli.mjs');
+    fs.writeFileSync(fixture, '#!/usr/bin/env node\nimport fs from "node:fs";\nfs.writeFileSync(process.env.HIVEMIND_TEST_CLI_ARGS, JSON.stringify(process.argv.slice(2)));\nprocess.stdin.resume();\n', { mode: 0o755 });
+    let binary = fixture;
+    if (process.platform === 'win32') {
+      binary = path.join(tmpRoot, 'fixture-cli.cmd');
+      fs.writeFileSync(binary, '@echo off\r\nnode "%~dp0\\fixture-cli.mjs" %*\r\n');
+    }
+    const prompt = path.join(tmpRoot, 'worker-prompt.txt');
+    const capture = path.join(tmpRoot, 'worker-arguments.json');
+    fs.writeFileSync(prompt, 'Fixture prompt');
+    const env = { ...sharedEnv, HIVEMIND_CLAUDE_PATH: binary, HIVEMIND_CODEX_PATH: binary, HIVEMIND_TEST_CLI_ARGS: capture };
+    function launch(worker, flags) {
+      execFileSync(process.execPath, [path.join(__dirname, worker), '--prompt-file', prompt, '--read-only', '--force-manual', ...flags], { env, timeout: 8000 });
+      return JSON.parse(fs.readFileSync(capture, 'utf8'));
+    }
+    const claudeArgs = launch('run_claude_worker.mjs', ['--effort', 'max']);
+    assert.equal(claudeArgs[claudeArgs.indexOf('--effort') + 1], 'max');
+    assert.throws(() => launch('run_claude_worker.mjs', ['--effort', 'ultra']), /Invalid --effort/);
+    for (const [effort, tier, flags] of [
+      ['max', 'priority', ['--service-tier', 'priority']],
+      ['ultra', 'ultrafast', ['--service-tier', 'ultrafast']],
+      ['high', 'priority', ['--priority']],
+    ]) {
+      const argv = launch('run_codex_worker.mjs', ['--effort', effort, ...flags]);
+      assert.ok(argv.includes(`model_reasoning_effort="${effort}"`));
+      assert.ok(argv.includes(`service_tier="${tier}"`));
+    }
+    console.log('[PASS] Claude and Codex workers forward real effort and service-tier flags to the subprocess');
+  }
+
+  {
+    for (const [id, effort, speed] of [['project-a', 'ultra', 'ultrafast'], ['project-b', 'low', 'priority']]) {
+      settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: effort }, codexSpeedTier: speed } }, { projectId: id });
+    }
+    const all = settingsMod.loadRolesConfig();
+    assert.equal(all.swarmRoles.providerEfforts.codex, 'low');
+    assert.equal(all.projectOverrides['project-a'].swarmRoles.providerEfforts.codex, 'ultra');
+    assert.equal(all.projectOverrides['project-b'].swarmRoles.providerEfforts.codex, 'low');
+    for (const [id, effort, speed] of [['project-a', 'ultra', 'ultrafast'], ['project-b', 'low', 'priority']]) {
+      const rolesConfig = settingsMod.resolveProjectRolesConfig(all, id);
+      const route = usageMod.routeFromProviders([{ id: 'codex', priority: 'NORMAL' }], 'worker', { rolesConfig });
+      assert.equal(route.effort, effort);
+      assert.equal(route.serviceTier, speed);
+      assert.equal(rolesConfig.swarmRoles.providerEfforts.claude, 'max');
+    }
+    const reset = settingsMod.patchRolesConfig({}, { projectId: 'project-a', resetSwarmRoles: true });
+    assert.equal(reset.projectOverrides['project-a'], undefined);
+    assert.equal(reset.projectOverrides['project-b'].swarmRoles.codexSpeedTier, 'priority');
+    const nowMs = Date.now();
+    const capped = [{ id: 'codex', priority: 'NORMAL', weeklyPct: 99, weeklyResetsAt: (nowMs + 180000) / 1000,
+      fiveHourPct: 100, fiveHourResetsAt: (nowMs + 60000) / 1000 }];
+    const auto = usageMod.routeFromProviders(capped, 'worker', { nowMs });
+    assert.equal(auto.wakeAt, nowMs + 180000);
+    assert.equal(usageMod.routeFromProviders(capped, 'worker', { nowMs, rolesConfig: { swarmRoles: { autoResetWakeup: false } } }).wakeAt, null);
+    console.log('[PASS] Isolated project guardrails, inheritance, reset, live routing and quota wakeup');
+  }
+
+  assert.equal(getProjectStatus({ activeWorkers: 2, failedWorkers: 1 }, 'normal'), 'active');
+  assert.equal(getProjectStatus({ activeWorkers: 2, failedWorkers: 1 }, 'end_now'), 'attention');
+  assert.equal(getProjectStatus({ activeWorkers: 2 }, 'wind_down'), 'paused');
+  assert.equal(getProjectStatus({ queuedWorkers: 1, failedWorkers: 2 }, 'normal'), 'queued');
+  assert.equal(getProjectStatus({ failedWorkers: 2 }, 'normal'), 'attention');
+  assert.equal(getProjectStatus({}, 'normal'), 'idle');
+  assert.equal(getBeeScore({ verdict: { score: 9.9 }, score: 9.6 }), 9.9);
+  assert.equal(getBeeScore({ score: null, attempts: [{ score: 8.1 }, { score: '9.6' }, { score: 20 }] }), 9.6);
+  assert.equal(getBeeScore({ score: 0 }), 0);
+  assert.equal(getBeeScore({}), null);
+  console.log('[PASS] Live sidebar state outranks historical failures and completed rows use recorded scores');
 
   // A4. project_store.mjs — hive.md, planned.md preservation, SHA-256 trust revocation, read-only snapshot
   const emptyMeta = projectMod.loadOrCreateHiveMd(tmpProjEmpty);
@@ -431,7 +546,7 @@ try {
   }
   console.log('[PASS] hooks/protocol_gate.mjs: {} pass-through, chaining/comment rejection & set-protocol denial');
 
-  // === PART B: Gerbzz + Unified MCP Server & End-to-End Tests ===
+  // === PART B: Unified MCP Server & End-to-End Tests ===
 
   // B1. Test claude_stream_tap.mjs parsing stream-json rate_limit_event lines
   const tapLogPath = path.join(tmpRoot, 'worker-opus.jsonl');
@@ -460,7 +575,7 @@ try {
   const client = new Client({ name: 'hivemind-smoke-client', version: '1.1.0' }, {});
   await client.connect(transport);
 
-  // B3. Verify ALL unified MCP tools (Gerbzz + Rob) & frontend tool-call parity
+  // B3. Verify ALL unified MCP tools & frontend tool-call parity
   const toolList = await client.listTools();
   const toolNames = new Set(toolList.tools.map((t) => t.name));
   assert.equal(toolNames.size, 44);
@@ -469,7 +584,7 @@ try {
     'usage_panel', 'hivemind_panel',
     'usage_status', 'hivemind_status',
     'usage_reset_used', 'hivemind_reset_used',
-    // Gerbzz app tools
+    // Swarm app tools
     'usage_swarm_snapshot', 'app_set_priority', 'app_toggle_reset', 'app_set_swarm_protocol',
     'app_clear_fails', 'app_iterate_bee', 'app_retry_bee', 'app_stop_bee', 'app_prune_stale',
     'app_neon_review', 'app_set_queen_model', 'app_switch_project', 'app_add_project',
@@ -477,7 +592,7 @@ try {
     'app_verify_model_access', 'app_add_provider', 'app_remove_provider',
     'app_set_provider_hidden', 'app_discover_models', 'app_probe_local_endpoint',
     'app_read_bee_log', 'app_read_proof_image',
-    // Rob app tools
+    // Settings app tools
     'app_refresh_usage', 'app_set_order', 'app_start_work', 'app_clear_failed_workers',
     'app_ping_clis', 'app_open_google_login', 'app_set_ui_prefs', 'app_apply_ui_profile',
     'app_set_roles_config', 'app_pick_project_folder', 'app_select_project',
@@ -539,7 +654,7 @@ try {
   if (process.env.HIVEMIND_SKIP_UI_HTML_CHECKS !== '1') {
     assert.ok(htmlText.length > 5000 && htmlText.includes('HiveMind'), 'Bundled HTML resource must be non-empty');
     assert.ok(htmlText.includes('[data-theme="dark"]') && htmlText.includes('[data-theme="light"]'), 'Bundled HTML must ship both Light and Dark themes');
-    assert.doesNotMatch(htmlText, /<select\b/i, 'Bundled HTML must have zero native select elements');
+    assert.doesNotMatch(htmlText, nativeDropdownMarkup, 'Bundled HTML must have zero native select elements');
     assert.match(htmlText, /viewBox="0 0 16 16" shape-rendering="crispEdges"/);
     assert.ok(htmlText.includes('Review Council') && htmlText.includes('role-councilReviewers'), 'Bundled HTML must include multi-model Review Council pipeline editor');
     assert.ok(htmlText.includes('Warm Sandstone'), 'Bundled HTML must include Warm Sandstone');
@@ -616,7 +731,7 @@ try {
   const orderRes = (await client.callTool({ name: 'app_set_order', arguments: { order: ['claude', 'codex', 'gemini', 'gemini_carbon', 'codex_sol', 'gclaude', 'fable'] } })).structuredContent;
   assert.equal(orderRes.usage.providers[0].id, 'claude');
   assert.equal(orderRes.usage.providers[0].orderIndex, 0);
-  // Restore canonical default order for subsequent Gerbzz routing assertions
+  // Restore canonical default order for subsequent routing assertions
   await client.callTool({ name: 'app_set_order', arguments: { order: ['gemini', 'gemini_carbon', 'codex', 'codex_sol', 'claude', 'gclaude', 'fable'] } });
 
   const gen1Res = (await client.callTool({ name: 'app_apply_ui_profile', arguments: { profile: 'gen1' } })).structuredContent;
@@ -728,7 +843,7 @@ try {
     assert.equal(snapGoogle.providers.find((p) => p.id === 'gemini').source, 'google-headless');
     fs.unlinkSync(browserPath);
 
-    // Restore claude limits & priority for Gerbzz assertions below
+    // Restore claude limits & priority for routing assertions below
     fs.writeFileSync(claudeLimitsPath, prevClaude, 'utf8');
     usageMod.setProviderPriority('claude', 'SAVE');
   }
@@ -1211,6 +1326,14 @@ try {
 
   const orderBeforeSwitch = benchRes.swarm.projects.map((p) => p.id);
   const betaId = benchRes.swarm.activeProjectId;
+  for (const [projectId, effort, tier] of [[betaId, 'ultra', 'ultrafast'], [origProjectId, 'low', 'priority']]) {
+    const saved = await client.callTool({ name: 'app_set_roles_config', arguments: {
+      projectId, patch: { swarmRoles: { providerEfforts: { codex: effort }, codexSpeedTier: tier } },
+    } });
+    assert.ok(!saved.isError, saved.content?.[0]?.text);
+    assert.equal(saved.structuredContent.rolesConfig.projectOverrides[projectId].swarmRoles.providerEfforts.codex, effort);
+    assert.equal(saved.structuredContent.swarm.activeProjectId, betaId);
+  }
   const previousScore = benchRes.usage.workflow.targetQualityScore;
   const projectScore = previousScore === 9.5 ? 8.5 : 9.5;
   const scoped = await client.callTool({ name: 'app_update_workflow_settings', arguments: {
@@ -1224,6 +1347,8 @@ try {
   const switchedBack = (await client.callTool({ name: 'app_switch_project', arguments: { projectId: origProjectId } })).structuredContent;
   assert.equal(switchedBack.usage.workflow.targetQualityScore, previousScore);
   assert.deepEqual(switchedBack.rolesConfig.highCouncil, benchRes.rolesConfig.highCouncil);
+  assert.equal(switchedBack.rolesConfig.swarmRoles.providerEfforts.codex, 'low');
+  assert.equal(switchedBack.rolesConfig.swarmRoles.codexSpeedTier, 'priority');
   const stale = await client.callTool({ name: 'app_update_workflow_settings', arguments: {
     projectId: betaId, targetQualityScore: 7,
   } });
@@ -1232,6 +1357,8 @@ try {
   assert.equal(switchedBack.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-sol-medium');
   const reopened = (await client.callTool({ name: 'app_switch_project', arguments: { projectId: betaId } })).structuredContent;
   assert.equal(reopened.rolesConfig.quickDecision.enabled, true);
+  assert.equal(reopened.rolesConfig.swarmRoles.providerEfforts.codex, 'ultra');
+  assert.equal(reopened.rolesConfig.swarmRoles.codexSpeedTier, 'ultrafast');
   assert.equal(reopened.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-astra-high');
   assert.equal(reopened.usage.workflow.maxSelfLoopTries, 50);
   assert.equal(reopened.usage.workflow.maxEscalationTries, 50);
@@ -1247,6 +1374,13 @@ try {
   assert.equal(precheckOff.structuredContent.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-astra-high');
   assert.equal(reopened.usage.workflow.targetQualityScore, projectScore);
   assert.deepEqual(reopened.usage.workflow.roles.councilReviewers, ['gemini', 'codex']);
+  const resetBeta = await client.callTool({ name: 'app_set_roles_config', arguments: {
+    projectId: betaId, patch: {}, resetSwarmRoles: true,
+  } });
+  assert.equal(resetBeta.structuredContent.rolesConfig.projectOverrides[betaId].swarmRoles, undefined);
+  assert.equal(resetBeta.structuredContent.rolesConfig.projectOverrides[betaId].quickDecision.codexSeat, 'gpt-6.2-astra-high');
+  assert.equal(resetBeta.structuredContent.rolesConfig.projectOverrides[origProjectId].swarmRoles.providerEfforts.codex, 'low');
+  console.log('[PASS] Project guardrails round trip through MCP across workspace switches');
   await client.callTool({ name: 'app_switch_project', arguments: { projectId: origProjectId } });
   console.log('[PASS] Project workflow and Council persist across switches and reject stale edits');
   assert.equal(switchedBack.swarm.activeProjectId, origProjectId);
@@ -1309,22 +1443,47 @@ try {
     const leaks = [];
     const forbiddenDirs = [];
 
-    const homeDirRe = /([A-Za-z]:\\Users\\|\/Users\/|\/home\/)[A-Za-z0-9._-]+/i;
+    const homeDirRe = /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/(?:Users|home)\/)[A-Za-z0-9._-]+/i;
     const backupTextRe = /\.backup[_]/i;
     const extTextRe = /chrome[-]extension|chrome[-]group[-]merger/i;
     const secretRe = /(?:sk-ant-api|sk-proj-|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|Set-Cookie:\s*[^\s;]{8,})/i;
-    const personalNeedles = [
-      'Morrow', 'Sandals', 'Vans', 'Tony Hawk', 'Schedule I',
-      'Unity 6 hygiene', 'CODE 111', 'Wight Magic', 'Neil',
-    ].map((raw) => ({ raw, re: new RegExp(`\\b${escapeRegExp(raw)}\\b`, 'i') }));
+    // Fingerprints keep private fixture strings out of the public checkout.
+    const blockedPhrases = new Map([
+      [1, new Set([
+        'd4d2a85a6a4fab5cf711262e96dffea7acdb2b87438a214fbd8a36f6e4ea4ff2',
+        '5beac27ce6911e4d3db76fcd1cd73a231af9d3bc3009c82f61929a2b7fdd5acd',
+        '16ec9e273c66753b4c6b20be7254c72224cfd4e2b66086725fa70ad24ca6e1d9',
+        '4bbfa1f1b0462b4844b74c34fdd297aba2a82ac2355e64308578f5acf1f5e8bf',
+      ])],
+      [2, new Set([
+        '713392d10216e4ae645a93cc2de8b6c1b759d3cef9b859917d99e9111768883e',
+        'b1524ccbad1cb988ffcfdce9c6867c7c59eb7ce57d285d8b6c8760e85734ff20',
+        '6e6c5f3e2e5253ecaca3e4f721b1e92a2674b72b3beab351b1697c7946749717',
+        '0e699154ef9f146d77bf0f9406b09ed12eb9e4d7bb4edf9c8c434f2507e06408',
+      ])],
+      [3, new Set([
+        '963dbe6301dd50ea60ecbfdcd28cbe4e48d1243575985dbf9364dd5319149ec6',
+      ])],
+    ]);
+
+    function hasBlockedPhrase(text) {
+      const words = [...text.matchAll(/\b[a-z0-9]+\b/gi)];
+      return words.some((word, index) => {
+        for (const [count, digests] of blockedPhrases) {
+          const last = words[index + count - 1];
+          if (!last) continue;
+          const phrase = text.slice(word.index, last.index + last[0].length);
+          if (phrase.length <= 20 && /^[a-z0-9]+(?: [a-z0-9]+)*$/i.test(phrase) && digests.has(hash('sha256', phrase.toLowerCase()))) return true;
+        }
+        return false;
+      });
+    }
 
     const extraNeedles = String(process.env.HIVEMIND_SCAN_NEEDLES || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .map((raw) => ({ raw, re: new RegExp(escapeRegExp(raw), 'i') }));
-
-    const selfRel = path.relative(__dirname, fileURLToPath(import.meta.url));
 
     function scan(dir) {
       for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1339,13 +1498,16 @@ try {
         } else if (ent.isFile()) {
           if (binaryExts.has(path.extname(ent.name).toLowerCase())) continue;
           const rel = path.relative(__dirname, full);
-          if (rel === selfRel) continue;
           const text = fs.readFileSync(full, 'utf8');
           if (homeDirRe.test(text)) leaks.push(`${rel}: matched absolute home-dir path`);
-          if (backupTextRe.test(text)) leaks.push(`${rel}: matched backup dir marker`);
-          if (extTextRe.test(text)) leaks.push(`${rel}: matched forbidden extension reference`);
-          if (secretRe.test(text)) leaks.push(`${rel}: matched credential/cookie pattern`);
-          for (const { raw, re } of [...personalNeedles, ...extraNeedles]) {
+          if (full !== fileURLToPath(import.meta.url)) {
+            if (backupTextRe.test(text)) leaks.push(`${rel}: matched backup dir marker`);
+            if (extTextRe.test(text)) leaks.push(`${rel}: matched forbidden extension reference`);
+            if (secretRe.test(text)) leaks.push(`${rel}: matched credential/cookie pattern`);
+          }
+          if (hasBlockedPhrase(text)) leaks.push(`${rel}: matched blocked personal/project phrase`);
+          if (nativeDropdownMarkup.test(text)) leaks.push(`${rel}: matched native dropdown markup`);
+          for (const { raw, re } of extraNeedles) {
             if (re.test(text)) leaks.push(`${rel}: matched forbidden personal/project needle '${raw}'`);
           }
         }
@@ -1355,8 +1517,16 @@ try {
     scan(__dirname);
     assert.deepEqual(forbiddenDirs, [], `Forbidden directories found: ${forbiddenDirs.join(', ')}`);
     assert.deepEqual(leaks, [], `Privacy leaks found:\n${leaks.join('\n')}`);
-    console.log('[PASS] Strict repo-wide privacy & hygiene scan passed (0 leaks, 0 personal/Unity needles)');
+    console.log('[PASS] Strict repo-wide privacy & hygiene scan passed (0 leaks, 0 blocked personal/project phrases, 0 native dropdowns)');
   }
+
+  assert.equal(formatModelDisplayName('gpt-6.2-sol', 'codex_sol'), 'GPT-6.2-Sol');
+  assert.equal(formatModelDisplayName('gpt-6.2-astra-ultra', 'codex'), 'GPT-6.2-Astra (Ultra)');
+  assert.equal(formatModelDisplayName('claude-opus-5-5', 'claude'), 'Claude Opus 5.5');
+  assert.equal(formatModelDisplayName('claude-sonnet-5-5-max', 'claude'), 'Claude Sonnet 5.5 (Max)');
+  assert.equal(formatModelDisplayName('gemini-4-neon-xhigh', 'gemini'), 'Gemini 4 Neon (XHigh)');
+  assert.equal(formatModelDisplayName('GPT-6.2-Sol (Ultra)', 'codex_sol'), 'GPT-6.2-Sol (Ultra)');
+  console.log('[PASS] Model display name normalization verified for raw CLI slugs');
 
   console.log('\nALL UNIFIED HIVEMIND v1.1 SMOKE TESTS PASSED 100%!');
 } finally {

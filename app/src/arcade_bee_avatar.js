@@ -2,7 +2,15 @@ export const ARCADE_BEE_HUES = [
   '#39c6f5', '#699fff', '#5ce2a5', '#ffc45b', '#ff806f', '#ef79bd', '#b695fc', '#a7da65',
 ];
 
+const VENDOR_BEE_HUES = {
+  codex: '#5ce2a5', codex_sol: '#5ce2a5',
+  claude: '#ff806f', fable: '#ffc45b', gclaude: '#ef79bd',
+  gemini: '#699fff', gemini_carbon: '#39c6f5',
+};
+
 export function arcadeBeeHue(id, provider) {
+  const vendor = String(provider ?? '').toLowerCase();
+  if (Object.hasOwn(VENDOR_BEE_HUES, vendor)) return VENDOR_BEE_HUES[vendor];
   let hash = 2166136261;
   for (const char of `${id || ''}:${provider || ''}`.toLowerCase()) {
     hash = Math.imul(hash ^ char.codePointAt(0), 16777619);

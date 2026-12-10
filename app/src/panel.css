@@ -7118,7 +7118,7 @@ code {
 
 .hm-stream-head {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) 136px 86px 56px;
+  grid-template-columns: var(--stream-columns);
   align-items: center;
   gap: 10px;
   padding: 9px 14px;
@@ -7130,8 +7130,25 @@ code {
 }
 
 .hm-stream-row {
-  grid-template-columns: 48px minmax(0, 1fr) 136px 86px 56px;
+  grid-template-columns: var(--stream-columns);
+  gap: 10px;
   padding: 10px 14px;
+}
+
+.hm-stream-table {
+  --stream-columns: 38px minmax(0, 1fr) minmax(172px, .68fr) 118px 44px;
+  container-type: inline-size;
+}
+.hm-stream-row .hm-row-model { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.hm-stream-row .hm-row-status { display: inline-flex; justify-self: start; }
+.hm-stream-row .hm-row-score { font-variant-numeric: tabular-nums; }
+
+@container (max-width: 470px) {
+  .hm-stream-head, .hm-stream-row { --stream-columns: 30px minmax(0, 1fr) auto; gap: 6px 8px; }
+  .hm-stream-head :is(:nth-child(3), :nth-child(4)) { display: none; }
+  .hm-stream-row .hm-row-time { grid-area: 1 / 3; }
+  .hm-stream-row .hm-row-model { grid-area: 2 / 2; }
+  .hm-stream-row .hm-row-status { grid-area: 2 / 3; }
 }
 
 .hm-stream-task {
@@ -7663,14 +7680,6 @@ code {
   .hm-subtab-bar {
     padding: 0 12px;
     gap: 14px;
-  }
-  .hm-stream-head,
-  .hm-stream-row {
-    grid-template-columns: 40px minmax(0, 1fr) 96px 48px;
-    padding: 9px 10px;
-  }
-  .hm-stream-head span:nth-child(4) {
-    display: none;
   }
 }
 
@@ -9935,7 +9944,7 @@ code {
 .hm-project-gear { flex: none; font-size: 17px; line-height: 1; }
 
 .hm-proj-status {
-  --project-status: light-dark(#a7640c, #edb650);
+  --project-status: var(--muted);
   position: absolute;
   inset-inline-start: 4px;
   inset-block-start: 50%;
@@ -9953,16 +9962,21 @@ code {
 }
 .hm-proj-status.is-active { --project-status: var(--green); }
 .hm-proj-status.is-attention { --project-status: var(--red); }
+.hm-proj-status:is(.is-paused, .is-queued) { --project-status: light-dark(#a7640c, #edb650); }
 .hm-proj-status:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
 .hm-proj-status > span { grid-area: 1 / 1; transition: opacity 150ms ease, transform 220ms ease; }
 .hm-proj-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.hm-proj-status.is-active .hm-proj-status-dot {
+  box-shadow: 0 0 0 3px var(--green-bg);
+  animation: hm-pulse 1.8s ease-in-out infinite;
+}
 .hm-proj-status-gear {
-  font: 17px/1 "Segoe UI Symbol", sans-serif;
+  display: grid;
   color: inherit;
   opacity: 0;
   transform: rotate(-100deg) scale(.42);
 }
-.hm-proj-item:is(:hover, :focus-within) .hm-proj-status-dot { opacity: 0; transform: scale(.45); }
+.hm-proj-item:is(:hover, :focus-within) .hm-proj-status-dot { opacity: 0; animation: none; transform: scale(.45); }
 .hm-proj-item:is(:hover, :focus-within) .hm-proj-status-gear { opacity: 1; transform: rotate(0) scale(1); }
 
 .hm-project-settings-scrim {
@@ -10109,40 +10123,53 @@ code {
 .hm-project-settings-content .hm-range-row .hm-step-circle { width: 26px; height: 26px; font-size: 14px; }
 .hm-profile-label { margin: 0 0 5px; }
 
-.hm-effort-controls, .hm-codex-fast-controls { display: flex; align-items: center; gap: 6px; }
-.hm-codex-fast {
-  display: inline-flex;
-  align-items: stretch;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
+.hm-project-guardrails { margin-block: 12px; }
+.hm-project-guardrails .hm-settings-card-head { flex-wrap: wrap; }
+.hm-effort-provider { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.hm-effort-source {
+  font-size: 10px;
+  font-weight: 500;
   color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
 }
-.hm-codex-fast.is-on {
-  border-color: light-dark(#c98b1e, #a7732c);
-  background: light-dark(#fff3d7, #4b351c);
-  color: light-dark(#8a5208, #ffd37e);
-  box-shadow: 0 0 9px light-dark(#efad3240, #ffb84033);
-}
-.hm-codex-fast .hm-codex-bolt,
-.hm-codex-fast .hm-codex-fast-menu {
+.hm-effort-controls { display: flex; align-items: center; gap: 6px; }
+.hm-effort-controls .hm-prio-seg { flex-wrap: wrap; }
+.hm-codex-bolt {
+  flex: 0 0 28px;
   display: grid;
   place-items: center;
-  height: 100%;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
   cursor: pointer;
+  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease, transform 100ms ease;
 }
-.hm-codex-fast .hm-codex-bolt { width: 26px; border-radius: 999px 0 0 999px; font: 13px/1 "Segoe UI Symbol", sans-serif; }
-.hm-codex-fast .hm-codex-fast-menu { width: 22px; border-inline-start: 1px solid var(--border-strong); border-radius: 0 999px 999px 0; }
-.hm-codex-fast-menu > * { display: none; }
-.hm-codex-fast-menu::after { content: "▾"; font-size: 12px; }
-.hm-codex-fast > button:hover:not(:disabled) { background: var(--row-hover); }
-.hm-codex-fast > button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.hm-codex-fast > button:disabled { opacity: .5; cursor: default; }
+.hm-codex-bolt.is-priority {
+  color: light-dark(#985800, #ffce63);
+  background: light-dark(#fff0c1, #503918);
+  border-color: light-dark(#d99d33, #af7a2c);
+  box-shadow: 0 0 9px #f4ae3c66;
+}
+.hm-codex-bolt.is-ultrafast {
+  color: light-dark(#7034bb, #e6beff);
+  background: light-dark(#f2e3ff, #40265e);
+  border-color: light-dark(#a66bdf, #a86de9);
+  box-shadow: 0 0 10px #aa65ff77;
+}
+.hm-codex-bolt:hover:not(:disabled) { filter: brightness(1.1); }
+.hm-codex-bolt:active:not(:disabled) { transform: scale(.91); }
+.hm-codex-bolt:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.hm-codex-bolt:disabled { opacity: .75; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .hm-proj-status.is-active .hm-proj-status-dot { animation: none; }
+  .hm-codex-bolt { transition: none; }
+}
 @media (max-width: 580px) {
   .hm-quick-seats { padding-inline-start: 0; grid-template-columns: minmax(0, 1fr); }
   .hm-settings-effort .hm-effort-controls { flex-wrap: wrap; }

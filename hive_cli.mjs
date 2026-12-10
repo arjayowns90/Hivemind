@@ -14,6 +14,8 @@ import {
   upsertBee,
 } from './lib/swarm_core.mjs';
 import { openHeadlessLogin, runHeadlessSync } from './lib/headless_reader.mjs';
+import { loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
+import { normalizeEffort } from './lib/swarm_role_prefs.mjs';
 
 const args = process.argv.slice(2);
 const cmd = (args[0] || 'status').toLowerCase();
@@ -125,7 +127,11 @@ try {
       model: flags.model,
       provider: flags.provider,
       role: flags.role,
-      effort: flags.effort,
+      effort: flags.effort !== undefined ? normalizeEffort(flags.effort) : (
+        flags.status === 'working' && flags.provider && flags.role !== 'queen'
+          ? loadActiveRolesConfig().swarmRoles.providerEfforts[providerWorkerFamily({ id: flags.provider })]
+          : undefined
+      ),
       status: flags.status,
       pid: Number.isNaN(pidVal) ? undefined : pidVal,
       log: flags.log,
@@ -238,14 +244,17 @@ try {
   }
 
   if (cmd === 'json') {
-    console.log(JSON.stringify(buildSwarmSnapshot(), null, 2));
+    const snapshot = buildSwarmSnapshot();
+    console.log(JSON.stringify({ ...snapshot, swarmRoles: loadActiveRolesConfig(snapshot.activeProjectId).swarmRoles }, null, 2));
     process.exit(0);
   }
 
   if (cmd === 'status') {
     const snap = buildSwarmSnapshot();
+    const policy = loadActiveRolesConfig(snap.activeProjectId).swarmRoles;
     const awaiting = snap.counts.awaitingNeonReview || 0;
     console.log(`HiveMind [${snap.protocol.toUpperCase()}] | ${snap.header.title} (${snap.counts.finished}/${snap.counts.total} done, ${snap.counts.working} working, ${snap.counts.failed} failed, ${snap.counts.queued} queued, ${awaiting} awaiting Neon >=9/10)`);
+    console.log(`  Worker effort: ${Object.entries(policy.providerEfforts).map(([provider, effort]) => `${provider}=${effort}`).join(', ')} | Codex speed=${policy.codexSpeedTier} | reserve=${policy.claudeQueenReservePct}% | cap=${policy.hardQuotaCapPct}% | auto-wakeup=${policy.autoResetWakeup}`);
     if (snap.wave?.ok && snap.wave.title) {
       console.log(`  Wave: ${snap.wave.title} (${snap.wave.done}/${snap.wave.total})`);
     }

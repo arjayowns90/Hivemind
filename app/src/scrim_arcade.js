@@ -19,7 +19,8 @@ import { createFruitNinjaGame } from './games/game_fruit_ninja.js';
 
 export const ARCADE_MODES = [
   { id: 'diorama',  icon: '❄', name: 'Seasonal Diorama',  sub: '6-season snowpack & critters',      hint: 'Space · Critter Hop',                 hasScore: false, hideSnow: false },
-  { id: 'wave',     icon: '〰', name: 'Topographic Wave',  sub: 'Interactive 3D dot-wave field',     hint: 'Click to cycle wave · Space Critter Hop', hasScore: false, hideSnow: true  },
+  { id: 'wave',     icon: '〰', name: 'Topographic Wave',  sub: 'Pearl silk & contour ribbons',     hint: 'Click to shift the wave · Space Critter Hop', hasScore: false, hideSnow: true },
+  { id: 'milkdrop', icon: '✺', name: 'MilkDrop Visualizer', sub: 'Iridescent feedback & synthesized beats', hint: 'Move to shape the plasma', hasScore: false, hideSnow: true },
   { id: 'hop',      icon: '🐇', name: 'Critter Hop',       sub: 'Jump & duck seasonal runner',       hint: 'Space/↑ Jump · ↓ Duck',               hasScore: true,  hideSnow: false },
   { id: 'pinball',  icon: '🚀', name: 'Space Cadet Pinball', sub: 'Deep-space S-P-A-C-E table',      hint: 'A/D or ←/→ Flippers · Space Launch',  hasScore: true,  hideSnow: true  },
   { id: 'breakout', icon: '⚡', name: 'Neon Brick Breaker', sub: 'Full-width Arkanoid & power-ups',  hint: 'Mouse / ←→ Paddle · Space Launch',    hasScore: true,  hideSnow: true  },
@@ -29,6 +30,8 @@ export const ARCADE_MODES = [
   { id: 'invaders', icon: '👾', name: 'Galaga Swarm',       sub: 'Swooping drones & twin lasers',    hint: 'Mouse / ←→ Move · Space Fire',        hasScore: true,  hideSnow: true  },
   { id: 'tetris',   icon: '🧱', name: 'Neon Blocks',        sub: '7-bag, Ghost, Hold & Next-3',      hint: '←→ Move · ↑ Rotate · Space Drop · C Hold', hasScore: true, hideSnow: true },
 ];
+
+export const isScrimVisualizer = (id) => id === 'wave' || id === 'milkdrop';
 
 export function createScrimArcade({ onHudDirty }) {
   let activeId = 'diorama';
@@ -72,7 +75,7 @@ export function createScrimArcade({ onHudDirty }) {
   function stepAndRender(dt, w, h, arcadeLayer, textures, bakePixelTexture) {
     W = w;
     H = h;
-    if (activeId === 'diorama' || activeId === 'wave' || activeId === 'hop') {
+    if (activeId === 'diorama' || isScrimVisualizer(activeId) || activeId === 'hop') {
       if (arcadeLayer) arcadeLayer.visible = false;
       return;
     }
@@ -137,7 +140,7 @@ export function createScrimArcade({ onHudDirty }) {
     getFlappyStats,
     getFruitStats,
     spawnBreakoutDemoOrbs,
-    isInteractiveMode: () => activeId !== 'diorama' && activeId !== 'wave',
-    isDedicatedGame: () => activeId !== 'diorama' && activeId !== 'wave' && activeId !== 'hop',
+    isInteractiveMode: () => activeId !== 'diorama' && !isScrimVisualizer(activeId),
+    isDedicatedGame: () => activeId !== 'diorama' && !isScrimVisualizer(activeId) && activeId !== 'hop',
   };
 }
