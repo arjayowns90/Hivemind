@@ -303,15 +303,12 @@ function applyUiProfile(profile) {
 
 function patchRolesConfig(dotPath, value) {
   const parts = String(dotPath || '').split('.');
-  if (parts.length !== 2) return;
-  const [sec, key] = parts;
-  rolesConfig = normalizeRolesConfig({
-    ...rolesConfig,
-    [sec]: { ...(rolesConfig[sec] || {}), [key]: value },
-  });
+  const [sec, key, provider] = parts;
+  if (!sec || !key || parts.length > 3 || (provider && key !== 'providerEfforts')) return;
+  const change = { [key]: provider ? { [provider]: value } : value };
   settingsStatus = 'Saving…';
   render();
-  void runTool('app_set_roles_config', { patch: { [sec]: { [key]: value } } }).then((res) => {
+  void runTool('app_set_roles_config', { patch: { [sec]: change } }).then((res) => {
     settingsStatus = res.ok ? 'Saved · swarm routing updated' : (res.error || 'Could not update setting.');
     render();
   });
@@ -355,20 +352,18 @@ function readSavedPaletteTheme() {
     const saved = window.localStorage?.getItem(PALETTE_STORAGE_KEY);
     if (VALID_PALETTES.has(saved)) return saved;
   } catch { /* ignore */ }
-  return 'amber';
+  return 'sandstone';
 }
 
 function savePaletteTheme(p) {
   try {
-    if (p === 'amber') window.localStorage?.removeItem(PALETTE_STORAGE_KEY);
-    else window.localStorage?.setItem(PALETTE_STORAGE_KEY, p);
+    window.localStorage?.setItem(PALETTE_STORAGE_KEY, p);
   } catch { /* ignore */ }
 }
 
 function applyPaletteTheme() {
   if (typeof document === 'undefined') return;
-  if (paletteTheme && paletteTheme !== 'amber') document.documentElement.dataset.palette = paletteTheme;
-  else delete document.documentElement.dataset.palette;
+  document.documentElement.dataset.palette = paletteTheme;
 }
 applyPaletteTheme();
 
@@ -487,6 +482,9 @@ let shimmerRowTimer = null;
 let viewJustSwitched = false;
 
 // Settings drafts (synced cleanly per project)
+let projectSettingsId = null;
+let projectSettingsTrigger = null;
+let benchmarksStatus = '';
 let benchmarksProjectId = null;
 let benchmarksDraft = '';
 let settingsStatus = '';
@@ -801,6 +799,38 @@ function fmtCompactDuration(sec) {
   if (h > 0) return `${h}h ${m}m`;
   if (m > 0) return `${m}m`;
   return `${s}s`;
+}
+
+function fmtLocalTimestamp(iso) {
+  if (!iso) return 'Unknown';
+  try {
+    return new Date(iso).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      timeZoneName: 'short',
+    });
+  } catch {
+    return String(iso);
+  }
+}
+
+function buildWorkerTimeTooltip(bee) {
+  const tz = (() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time'; }
+    catch { return 'Local time'; }
+  })();
+  const startTxt = bee.startedAt ? fmtLocalTimestamp(bee.startedAt) : 'Not recorded';
+  const endTxt = bee.endedAt
+    ? fmtLocalTimestamp(bee.endedAt)
+    : (bee.status === 'working' ? 'Still running' : (bee.updatedAt ? fmtLocalTimestamp(bee.updatedAt) : 'Not recorded'));
+  const durTxt = fmtElapsed(bee.elapsedSec);
+  return {
+    title: `Run Schedule (${tz})`,
+    body: `Started: ${startTxt} · ${bee.status === 'working' ? 'Status' : 'Finished'}: ${endTxt} · Elapsed: ${durTxt}`,
+  };
 }
 
 function fmtClock(iso) {
@@ -1341,7 +1371,8 @@ function renderSidebar(swarm) {
               const showFolder = p.folder && p.folder.toLowerCase() !== String(p.name || '').toLowerCase() && (isSelected || projects.length === 1);
               const tip = [p.name, p.path || p.folder, `${p.totalWorkers ?? 0} workers`].filter(Boolean).join(' · ');
               return `
-                <button class="hm-proj-row ${isSelected ? 'active' : ''}" role="listitem"
+                <div class="hm-proj-item" role="listitem">
+                <button class="hm-proj-row ${isSelected ? 'active' : ''}"
                         data-action="switch-project" data-project-id="${esc(p.id)}"
                         aria-current="${isSelected ? 'page' : 'false'}"
                         title="${esc(tip)}" ${busy ? 'disabled' : ''}>
@@ -1351,7 +1382,9 @@ function renderSidebar(swarm) {
                     ${showFolder ? `<span class="hm-proj-sub">${esc(p.folder)}</span>` : ''}
                   </span>
                   ${isBuzzing ? `<span class="hm-proj-count is-active">${p.activeWorkers}</span>` : ''}
-                </button>`;
+                </button>
+                ${renderProjectSettingsButton(p, true)}
+                </div>`;
             }).join('') : `
               <div class="hm-proj-empty">Workspaces where you call HiveMind appear here automatically.</div>
             `}
@@ -1512,7 +1545,7 @@ function renderTopBar(swarm, meta) {
   } else if (activeNav === 'settings') {
     leftHtml = `
       <div class="hm-topbar-title-row"><h1 class="hm-topbar-title">Settings</h1></div>
-      <div class="hm-stage-sub">4-step pipeline workflow, model routing &amp; project benchmarks</div>`;
+      <div class="hm-stage-sub">Global appearance, workspace layout &amp; swarm preferences</div>`;
   } else {
     const activeProj = (swarm.projects || []).find((p) => p.id === swarm.activeProjectId) || (swarm.projects || [])[0];
     const projName = activeProj?.name || 'Workspace';
@@ -1522,6 +1555,7 @@ function renderTopBar(swarm, meta) {
       <div class="hm-topbar-title-row">
         <h1 class="hm-topbar-title" title="${esc(headline)}">${esc(headline)}</h1>
         ${liveBadge}
+        ${activeProj ? renderProjectSettingsButton(activeProj) : ''}
       </div>
       <div class="hm-stage-sub" title="${esc(subline)}">${esc(subline)}</div>`;
   }
@@ -3016,15 +3050,26 @@ function renderModelActions(provider) {
             ${open ? 'aria-controls="hm-floating-dropdown"' : ''} ${busy ? 'disabled' : ''}>⋯</button>`;
 }
 
-// --- Settings Tab ---
-function renderSettingsView(usage, swarm, wf) {
+function renderProjectSettingsButton(project, sidebar = false) {
+  return `<button type="button" class="hm-icon-btn hm-project-gear ${sidebar ? 'is-sidebar' : ''}"
+                  data-action="open-project-settings" data-project-id="${esc(project.id)}"
+                  tabindex="0" aria-label="Open project settings for ${esc(project.name)}"
+                  aria-haspopup="dialog" ${busy ? 'disabled' : ''}>⚙</button>`;
+}
+
+function renderProjectSettings(usage, swarm, wf) {
+  const activeProj = swarm.projects?.find((project) => project.id === projectSettingsId);
+  if (!activeProj || activeProj.id !== swarm.activeProjectId) return '';
   const providers = usage.providers || [];
-  const projects = swarm.projects || [];
-  const activeProj = projects.find((p) => p.id === swarm.activeProjectId) || { id: swarm.activeProjectId || 'workspace', name: 'Workspace', benchmarks: '' };
+  const diskProject = activeProj.path && payload?.projects?.active?.path === activeProj.path
+    ? payload.projects.active : null;
+  const folder = activeProj.path?.split(/[\\/]/).filter(Boolean).pop();
+  const workspaceLabel = folder ? `Workspace / … / ${folder}` : 'Workspace';
 
   if (benchmarksProjectId !== activeProj.id) {
     benchmarksProjectId = activeProj.id;
-    benchmarksDraft = swarm.activeProjectBenchmarks ?? activeProj.benchmarks ?? '';
+    benchmarksDraft = diskProject?.benchmarks?.join('\n') ?? swarm.activeProjectBenchmarks ?? activeProj.benchmarks ?? '';
+    benchmarksStatus = '';
   }
 
   const buildModelOptions = (selectedId, blockSave) => providers.map((p) => {
@@ -3096,29 +3141,22 @@ function renderSettingsView(usage, swarm, wf) {
     return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
   }).join('');
 
-  const cardWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
-  const pipeWidth = cardWidths.pipeline;
-  const appWidth = cardWidths.appearance;
-  const trustBannerHtml = renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: payload?.projects, busy, esc });
-
-  const sections = {
-    pipeline: `
-      <section class="hm-card hm-pipeline-unified is-width-${pipeWidth}" data-settings-section="pipeline" data-card-width="${pipeWidth}" aria-label="Pipeline and Quality Gates">
-        <div class="hm-settings-card-head">
+  return `
+    <div class="hm-project-settings-scrim" data-action="close-project-settings-backdrop">
+      <section id="project-settings-modal" class="hm-project-settings-dialog" role="dialog"
+               aria-modal="true" ${openDropdownId ? 'aria-owns="hm-floating-dropdown"' : ''} aria-labelledby="project-settings-title" tabindex="-1">
+        <header class="hm-project-settings-head">
           <div>
-            <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:6px">
-              ${renderSettingsGrip('Pipeline &amp; Quality Gates')}
-              <span>Pipeline &amp; Quality Gates</span>
-              ${renderInfoTip('4-Step Autonomous Pipeline & Gates', 'Every task flows through Iterator → Auto-Escalator → Review Council → Queen Bee Sign-Off, graded 0–10 against your Project Quality Benchmarks and Quality Gate Thresholds below.')}
-            </h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">4-step workflow, multi-model Review Council, project benchmarks &amp; retry ceilings in one unified card</div>
+            <h2 id="project-settings-title"><span class="hm-proj-dot ${activeProj.activeWorkers > 0 ? 'is-active' : 'is-selected'}" aria-hidden="true"></span>${esc(activeProj.name)} · Project Settings</h2>
+            <div class="mono hm-project-settings-path">${esc(workspaceLabel)}</div>
           </div>
-          <div class="hm-settings-card-head-right">
-            ${settingsStatus ? `<span class="mono" style="font-size:11px;color:var(--accent-text)" role="status">${esc(settingsStatus)}</span>` : ''}
-            ${renderCardWidthToggle('pipeline', pipeWidth, busy)}
+          <button type="button" class="hm-icon-btn" data-action="close-project-settings" aria-label="Close project settings">×</button>
+        </header>
+        <div class="hm-project-settings-content" data-scroll="project-settings">
+          <div class="hm-project-workflow-head">
+            <h3 class="hm-card-title">Pipeline Workflow</h3>
+            <span class="hm-settings-status" role="status">${esc(settingsStatus)}</span>
           </div>
-        </div>
-
         <div class="hm-wf-list">
           <!-- Step 1: Iterator (Required) -->
           <div class="hm-wf-row">
@@ -3291,17 +3329,12 @@ function renderSettingsView(usage, swarm, wf) {
                 </h3>
                 <div class="hm-subpane-sub">External reference bar reviewers grade 0–10 against</div>
               </div>
-              <span class="hm-mini-chip amber">${esc(activeProj.name)}</span>
+              <span class="hm-mini-chip amber" role="status">${esc(activeProj.name)} · ${esc(benchmarksStatus || 'hive.md')}</span>
             </div>
 
-            <div class="hm-bench-guide">
-              <strong>What are we scoring against?</strong> Agents deliver far stronger results when they grade against real external products, specs, or benchmarks you're trying to match — not against your own earlier drafts.
-            </div>
-
-            <textarea id="settings-benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
+            <textarea id="settings-benchmarks" aria-label="Project Quality Benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
 
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto">
-              <span style="font-size:11px;color:var(--muted)">Scoped to <b>${esc(activeProj.name)}</b></span>
               <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
             </div>
           </div>
@@ -3324,7 +3357,6 @@ function renderSettingsView(usage, swarm, wf) {
                 <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxSelfLoopTries}" data-action="range-workflow" data-field="maxSelfLoopTries" aria-label="Max iterator tries">
                 <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="1" ${busy || wf.maxSelfLoopTries >= 5 ? 'disabled' : ''} aria-label="Increase max iterator tries">+</button>
               </div>
-              <div style="font-size:11px;color:var(--muted)">Step 1 escalates automatically after ${wf.maxSelfLoopTries} iterator tries.</div>
             </div>
 
             <div class="hm-threshold-block" ${tipAttrs('Max Auto-Escalator Tries', 'Hard ceiling on how many times Step 2 (Auto-Escalator) may retry an escalated task before stopping cleanly — preventing runaway loops.')}>
@@ -3337,7 +3369,6 @@ function renderSettingsView(usage, swarm, wf) {
                 <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxEscalationTries}" data-action="range-workflow" data-field="maxEscalationTries" aria-label="Max auto-escalator tries">
                 <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="1" ${busy || wf.maxEscalationTries >= 5 ? 'disabled' : ''} aria-label="Increase max auto-escalator tries">+</button>
               </div>
-              <div style="font-size:11px;color:var(--muted)">Caps Step 2 passes at ${wf.maxEscalationTries} tries.</div>
             </div>
 
             <div class="hm-threshold-block">
@@ -3354,7 +3385,6 @@ function renderSettingsView(usage, swarm, wf) {
                           aria-pressed="${wf.queenFallback === 'take_over'}" ${busy ? 'disabled' : ''}>Step In &amp; Take Over</button>
                 </div>
               </div>
-              <div style="font-size:11px;color:var(--muted)">${wf.queenFallback === 'take_over' ? `Queen Bee steps in directly after escalation caps (up to ${wf.maxQueenTries} tries).` : 'Default — flags cleanly for user review if both stages cap out.'}</div>
             </div>
 
             ${wf.queenFallback === 'take_over' ? `
@@ -3368,7 +3398,6 @@ function renderSettingsView(usage, swarm, wf) {
                   <input class="hm-range" type="range" min="1" max="3" step="1" value="${wf.maxQueenTries}" data-action="range-workflow" data-field="maxQueenTries" aria-label="Max queen tries">
                   <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxQueenTries" data-delta="1" ${busy || wf.maxQueenTries >= 3 ? 'disabled' : ''} aria-label="Increase max queen tries">+</button>
                 </div>
-                <div style="font-size:11px;color:var(--muted)">Caps direct Queen Bee takeover attempts at ${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}.</div>
               </div>
             ` : ''}
 
@@ -3382,12 +3411,22 @@ function renderSettingsView(usage, swarm, wf) {
                 <input class="hm-range" type="range" min="7" max="10" step="0.5" value="${wf.targetQualityScore}" data-action="range-workflow" data-field="targetQualityScore" aria-label="Target quality score">
                 <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="0.5" ${busy || wf.targetQualityScore >= 10 ? 'disabled' : ''} aria-label="Increase target score">+</button>
               </div>
-              <div style="font-size:11px;color:var(--muted)">Minimum score against Project Benchmarks required to pass sign-off.</div>
             </div>
           </div>
         </div>
-      </section>`,
-    ...renderCouncilAndGuardrailsCard({ rolesConfig, providers, cardWidths, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
+          ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: { active: diskProject }, busy, esc })}
+        </div>
+      </section>
+    </div>`;
+}
+
+// --- Settings Tab ---
+function renderSettingsView(usage, swarm, wf) {
+  const providers = usage.providers || [];
+  const cardWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
+  const appWidth = cardWidths.appearance;
+  const sections = {
+    ...renderCouncilAndGuardrailsCard({ rolesConfig, providers, workflow: wf, usage, projectId: swarm.activeProjectId, cardWidths, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
     layout: renderLayoutProfileCard({ uiPrefs, cardWidth: cardWidths.layout, busy, renderCustomDropdown, renderInfoTip, esc }),
     appearance: (() => {
         const autoSeasonKey = detectClockSeason(new Date());
@@ -3415,10 +3454,10 @@ function renderSettingsView(usage, swarm, wf) {
             selected: seasonalMode === k,
           })),
         ];
-        const curPal = PALETTE_META[paletteTheme] || PALETTE_META.amber;
+        const curPal = PALETTE_META[paletteTheme] || PALETTE_META.sandstone;
         const paletteOptions = ['amber', 'cyan', 'emerald', 'amethyst', 'sakura', 'sandstone'].map((k) => ({
           value: k,
-          label: k === 'amber' ? `${PALETTE_META[k].label} (Default)` : PALETTE_META[k].label,
+          label: k === 'sandstone' ? `${PALETTE_META[k].label} (Default)` : PALETTE_META[k].label,
           sub: PALETTE_META[k].sub,
           dotColor: PALETTE_META[k].dot,
           selected: paletteTheme === k,
@@ -3440,9 +3479,12 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
 
             <div class="hm-season-settings-row">
+              <div class="hm-field-label">Color Mode</div>
+              ${renderThemeMorphButton({ compact: true })}
+            </div>
+            <div class="hm-season-settings-row">
               <div style="min-width:0">
                 <div class="hm-field-label">Color Theme</div>
-                <div style="font-size:11px;color:var(--muted);margin-top:2px">Switch accent &amp; surface palette across Light and Dark modes</div>
               </div>
               ${renderCustomDropdown({
                 id: 'palette-theme',
@@ -3455,14 +3497,8 @@ function renderSettingsView(usage, swarm, wf) {
               })}
             </div>
 
-            <div class="hm-season-settings-row" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
-              <div style="min-width:0">
-                <div class="hm-field-label" style="display:inline-flex;align-items:center;gap:6px">
-                  <span>Seasonal Scrim</span>
-                  <span class="hm-mini-chip ${effectiveKey === 'off' ? '' : 'teal'}">${esc(effectiveMeta.label)}</span>
-                </div>
-                <div style="font-size:11px;color:var(--muted);margin-top:2px">PixiJS WebGL2 Topographic Wave, Seasonal Diorama &amp; Arcade · 0% CPU when closed</div>
-              </div>
+            <div class="hm-season-settings-row">
+              <div class="hm-field-label">Seasonal Scrim</div>
               ${renderCustomDropdown({
                 id: 'seasonal-mode',
                 className: 'is-stage-model',
@@ -3485,7 +3521,7 @@ function renderSettingsView(usage, swarm, wf) {
   return `
     <div class="hm-stage hm-settings-stage" aria-busy="${busy}">
       <div class="hm-settings-toolbar">
-        <div class="hm-settings-status" role="status">${esc(settingsOrderStatus)}</div>
+        <div class="hm-settings-status" role="status">${esc(settingsOrderStatus || settingsStatus)}</div>
         ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout</button>` : ''}
       </div>
       <div class="hm-snap-zone-bar" aria-label="Windows Snap layout drop zones">
@@ -3502,7 +3538,6 @@ function renderSettingsView(usage, swarm, wf) {
           <span>Snap Right Half (½)</span>
         </div>
       </div>
-      ${trustBannerHtml}
       <div class="hm-settings-grid">
         ${order.map((id) => sections[id] || '').join('')}
       </div>
@@ -3990,7 +4025,11 @@ function renderInspectorDrawer(bee, wf) {
               ${esc([bee.model, bee.provider].filter(Boolean).join(' · '))}
             </span>
             <span>·</span>
-            <span class="mono">${esc(bee.status)} · ${esc(fmtElapsed(bee.elapsedSec))} · PID ${esc(bee.pid ?? '—')}</span>
+            ${(() => {
+              const tt = buildWorkerTimeTooltip(bee);
+              const attrs = tipAttrs(tt.title, tt.body);
+              return `<span class="mono"><span class="hm-meta-tip" tabindex="0" ${attrs}>${esc(bee.status)}</span> · <span class="hm-meta-tip" tabindex="0" ${attrs}>${esc(fmtElapsed(bee.elapsedSec))}</span> · PID ${esc(bee.pid ?? '—')}</span>`;
+            })()}
           </div>
           ${iterationFeedback?.beeId === bee.id ? `
             <div class="hm-iteration-status ${iterationFeedback.tone}" role="${iterationFeedback.tone === 'error' ? 'alert' : 'status'}">
@@ -4125,6 +4164,7 @@ function render() {
   if (!VALID_NAVS.has(activeNav)) activeNav = 'project';
 
   const { usage, swarm } = payload;
+  if (projectSettingsId && projectSettingsId !== swarm.activeProjectId) projectSettingsId = null;
   const wf = getWorkflow(usage);
   const pipe = swarm.pipeline || { stage: 'build', activeSkill: 'full-send', round: 1 };
   const solLoop = swarm.solLoop || { round: 0, maxRounds: wf.maxSelfLoopTries, status: 'standby', openFindings: 0, summary: '' };
@@ -4169,6 +4209,7 @@ function render() {
   } else if (issuesDrawerOpen) {
     drawerHtml = renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf);
   }
+  const projectSettingsHtml = renderProjectSettings(usage, swarm, wf);
   if (openDropdownId && !dropdownRegistry.has(openDropdownId)) {
     openDropdownId = null;
     openDropdownAnchorKey = '';
@@ -4227,7 +4268,7 @@ function render() {
 
   domRenderCount += 1;
   root.innerHTML = `
-    <div class="hm-layout ${showSidebar ? '' : 'no-sidebar'} ${showRail ? '' : 'no-rail'}">
+    <div ${projectSettingsHtml ? 'inert' : ''} class="hm-layout ${showSidebar ? '' : 'no-sidebar'} ${showRail ? '' : 'no-rail'}">
       ${showSidebar ? renderSidebar(swarm) : ''}
       <main class="hm-main">
         ${headerHtml}
@@ -4245,6 +4286,7 @@ function render() {
     </div>
     ${drawerHtml}
     ${lightboxHtml}
+    ${projectSettingsHtml}
     ${dropdownPortalHtml}
   `;
 
@@ -4256,6 +4298,10 @@ function render() {
   triggerThemeMorphIfNeeded();
   restoreRenderState(root, renderState);
   positionFloatingDropdown();
+  document.documentElement.classList.toggle('hm-project-settings-open', Boolean(projectSettingsHtml));
+  if (projectSettingsHtml && !document.activeElement.closest('#project-settings-modal, #hm-floating-dropdown')) {
+    document.getElementById('project-settings-modal')?.focus({ preventScroll: true });
+  }
 
   // Mount or pause the PixiJS WebGL2 Honeycomb Hive Graph cleanly (0% GPU/CPU when off Graph->Hive or disabled!)
   if (pixiHiveGraph) {
@@ -4309,8 +4355,67 @@ function flushDeferredPoll() {
   }
 }
 
+async function closeProjectSettings() {
+  const dialog = document.getElementById('project-settings-modal');
+  if (!dialog || dialog.dataset.closing) return;
+  dialog.dataset.closing = '1';
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await dialog.parentElement.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 120,
+      easing: 'ease-in',
+      fill: 'forwards',
+    }).finished.catch(() => {});
+  }
+  projectSettingsId = null;
+  settingsStatus = '';
+  openDropdownId = null;
+  openDropdownAnchorKey = '';
+  render();
+  document.querySelector(projectSettingsTrigger)?.focus({ preventScroll: true });
+}
+
+async function openProjectSettings(trigger) {
+  if (busy) return;
+  const projectId = trigger.dataset.projectId;
+  if (!projectId) return;
+  const origin = trigger.classList.contains('is-sidebar') ? '.is-sidebar' :
+    trigger.classList.contains('hm-project-pipeline-link') ? '.hm-project-pipeline-link' : '.hm-topbar .hm-project-gear';
+  if (projectId !== payload?.swarm?.activeProjectId) {
+    const result = await runTool('app_switch_project', { projectId });
+    if (!result.ok || result.structured?.swarm?.activeProjectId !== projectId) return;
+  }
+  projectSettingsTrigger = `${origin}[data-project-id="${CSS.escape(projectId)}"]`;
+  selectedBeeId = null;
+  selectedBeeLog = null;
+  issuesDrawerOpen = false;
+  lightboxProof = null;
+  openDropdownId = null;
+  openDropdownAnchorKey = '';
+  projMenuOpen = false;
+  queenMenuOpen = false;
+  floatingQueen?.closePopover();
+  scrimDiorama.stop();
+  stopScrimPearlWave();
+  cancelStageWaveTransition();
+  projectSettingsId = projectId;
+  benchmarksProjectId = null;
+  settingsStatus = '';
+  render();
+  const dialog = document.getElementById('project-settings-modal');
+  if (dialog && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    dialog.animate([
+      { opacity: 0, transform: 'translateY(6px) scale(0.99)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 180, easing: 'ease-out' });
+  }
+  dialog?.querySelector('[data-action="close-project-settings"]')?.focus();
+}
+
 async function runTool(name, args = {}) {
   if (busy) return { ok: false, error: 'Busy' };
+  if (name === 'app_update_workflow_settings' && projectSettingsId) {
+    args = { ...args, projectId: projectSettingsId };
+  }
   busy = true;
   mutationVersion += 1;
   render();
@@ -5980,6 +6085,25 @@ document.addEventListener('keydown', (e) => {
     if (bid && !e.repeat) inspectBeeById(bid, false);
     return;
   }
+  if (projectSettingsId) {
+    if (e.key === 'Escape' && !openDropdownId) {
+      e.preventDefault();
+      closeProjectSettings();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = [...document.querySelectorAll(
+        '#project-settings-modal button:not(:disabled), #project-settings-modal input:not(:disabled), #project-settings-modal textarea, #hm-floating-dropdown button:not(:disabled)',
+      )].filter((element) => element.getClientRects().length);
+      const next = e.shiftKey ? focusable.at(-1) : focusable[0];
+      const edge = e.shiftKey ? focusable[0] : focusable.at(-1);
+      if (document.activeElement === edge || !focusable.includes(document.activeElement)) {
+        e.preventDefault();
+        next?.focus();
+      }
+      return;
+    }
+  }
   if (e.key === 'Escape') {
     if (openDropdownId) {
       const dropdown = dropdownRegistry.get(openDropdownId);
@@ -6033,6 +6157,15 @@ document.addEventListener('click', (e) => {
     findDropdownTrigger()?.focus({ preventScroll: true });
     openDropdownId = null;
     openDropdownAnchorKey = '';
+  }
+  if (action === 'open-project-settings') {
+    e.stopPropagation();
+    void openProjectSettings(el);
+    return;
+  }
+  if (action === 'close-project-settings' || action === 'close-project-settings-backdrop') {
+    if (action === 'close-project-settings' || e.target === el) closeProjectSettings();
+    return;
   }
   if (action === 'reset-settings-order') {
     void saveSettingsLayout({
@@ -6707,13 +6840,13 @@ document.addEventListener('click', (e) => {
       render();
     });
   } else if (action === 'save-benchmarks') {
-    settingsStatus = 'Saving benchmarks…';
+    benchmarksStatus = 'Saving…';
     render();
     void runTool('app_set_project_benchmarks', {
-      projectId: payload?.swarm?.activeProjectId,
+      projectId: projectSettingsId,
       benchmarks: benchmarksDraft,
     }).then((res) => {
-      settingsStatus = res.ok ? 'Project benchmarks saved' : (res.error || 'Could not save benchmarks.');
+      benchmarksStatus = res.ok ? 'Saved' : (res.error || 'Could not save benchmarks.');
       render();
     });
   } else if (action === 'toggle-available-models') {
