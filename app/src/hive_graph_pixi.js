@@ -11,6 +11,7 @@
 //   - 0% GPU/CPU when off Graph->Hive tab or document.hidden; strict CSP safe via 'pixi.js/unsafe-eval'
 
 import 'pixi.js/unsafe-eval';
+import { ARCADE_BEE_HUES, arcadeBeeHue, arcadeBeePixels } from './arcade_bee_avatar.js';
 import {
   CanvasSource,
   Container,
@@ -28,16 +29,6 @@ const HEX_R = 86;
 const HEX_GAP = 11;
 const HEX_S = HEX_R + HEX_GAP / Math.sqrt(3);
 const SQRT3 = Math.sqrt(3);
-
-const JEWEL_PALETTES = [
-  { id: 'cyan',    body: '#38bdf8', dark: '#0369a1', hi: '#bae6fd' },
-  { id: 'cobalt',  body: '#60a5fa', dark: '#1d4ed8', hi: '#dbeafe' },
-  { id: 'magenta', body: '#f472b6', dark: '#be185d', hi: '#fce7f3' },
-  { id: 'violet',  body: '#c084fc', dark: '#6d28d9', hi: '#f3e8ff' },
-  { id: 'coral',   body: '#fb923c', dark: '#c2410c', hi: '#ffedd5' },
-  { id: 'emerald', body: '#4ade80', dark: '#15803d', hi: '#dcfce7' },
-];
-const ARCHIVE_PALETTE = { id: 'silver', body: '#cbd5e1', dark: '#64748b', hi: '#f1f5f9' };
 
 function escHtml(s) {
   return String(s ?? '')
@@ -232,93 +223,18 @@ function buildGoalGroups(nonQueenWorkers, swarm) {
   return groups;
 }
 
-function makeMiniBeeCanvas(pal, wingUp) {
-  const c = document.createElement('canvas');
-  c.width = 44;
-  c.height = 36;
-  const g = c.getContext('2d');
-  if (!g) return c;
-  g.translate(22, 20);
-  const wy = wingUp ? -14 : -10;
-  const wh = wingUp ? 5 : 4;
-  g.fillStyle = '#f8fafc';
-  g.fillRect(-9, wy, 7, wh);
-  g.fillStyle = '#dbeafe';
-  g.fillRect(0, wy + 1, 7, wh);
-  g.strokeStyle = '#94a3b8';
-  g.lineWidth = 0.8;
-  g.strokeRect(-9, wy, 7, wh);
-  g.strokeRect(0, wy + 1, 7, wh);
-
-  g.fillStyle = pal.body;
-  g.fillRect(-11, -6, 20, 12);
-  g.fillStyle = pal.hi;
-  g.fillRect(-11, -6, 18, 3);
-  g.fillStyle = pal.dark;
-  g.fillRect(-9, 3.5, 16, 2.5);
-  g.fillStyle = '#18181b';
-  g.fillRect(-6, -6, 3, 12);
-  g.fillRect(0, -6, 3, 12);
-  g.fillRect(7, -6, 5, 11);
-  g.fillRect(-14, -1.5, 3, 2.5);
-  g.fillStyle = '#ffffff';
-  g.fillRect(9.2, -4.2, 2.1, 2.1);
-  return c;
-}
-
-function makeQueenBeeCanvas(wingUp) {
-  const c = document.createElement('canvas');
-  c.width = 68;
-  c.height = 56;
-  const g = c.getContext('2d');
-  if (!g) return c;
-  g.translate(34, 32);
-
-  g.fillStyle = '#f5b942';
-  g.fillRect(20, -22, 3, 3);
-  g.fillStyle = '#fde68a';
-  g.fillRect(-24, -14, 2.5, 2.5);
-
-  const wy = wingUp ? -22 : -17;
-  g.fillStyle = '#e0f2fe';
-  g.fillRect(-13, wy, 12, 5);
-  g.fillStyle = '#f8fafc';
-  g.fillRect(-16, wy + 4, 14, 5);
-  g.fillStyle = '#dbeafe';
-  g.fillRect(2, wy + 1, 11, 5);
-  g.fillStyle = '#f8fafc';
-  g.fillRect(1, wy + 5, 13, 4.5);
-  g.strokeStyle = '#94a3b8';
-  g.lineWidth = 0.8;
-  g.strokeRect(-16, wy + 4, 14, 5);
-  g.strokeRect(1, wy + 5, 13, 4.5);
-
-  g.fillStyle = '#f59e0b';
-  g.fillRect(4, -16, 3, 3);
-  g.fillRect(14, -16, 3, 3);
-  g.fillStyle = '#fde047';
-  g.fillRect(9, -18, 3, 5);
-
-  g.fillStyle = '#f5b942';
-  g.fillRect(-16, -8, 30, 16);
-  g.fillStyle = '#fde68a';
-  g.fillRect(-16, -8, 28, 4);
-  g.fillStyle = '#b45309';
-  g.fillRect(-14, 5.5, 26, 2.8);
-  g.fillStyle = '#291a0a';
-  g.fillRect(-10, -8, 4, 16);
-  g.fillRect(-1, -8, 4, 16);
-  g.fillRect(8, -8, 4, 16);
-  g.fillRect(11, -9, 9, 15);
-  g.fillRect(-20, -2, 4, 4);
-  g.fillRect(16, -13, 2, 4);
-  g.fillStyle = '#f5b942';
-  g.fillRect(18, -15, 3, 2);
-  g.fillStyle = '#fffbeb';
-  g.fillRect(15, -6, 3, 3);
-  g.fillStyle = '#0f172a';
-  g.fillRect(16.8, -5, 1.2, 1.4);
-  return c;
+function makeArcadeBeeCanvas(options) {
+  const canvas = document.createElement('canvas');
+  const scale = options.isQueen ? 4 : 3;
+  canvas.width = canvas.height = 16 * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const { wings, body } = arcadeBeePixels(options);
+  for (const [x, y, w, h, color] of [...wings, ...body]) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x * scale, y * scale, w * scale, h * scale);
+  }
+  return canvas;
 }
 
 export function renderHoneycombHiveShell({
@@ -520,11 +436,14 @@ export function createPixiHiveGraph({
     const mkTex = (canvas) => new Texture({
       source: new CanvasSource({ resource: canvas, resolution: 1, scaleMode: 'nearest', autoDensity: false }),
     });
-    queenTexUp = mkTex(makeQueenBeeCanvas(true));
-    queenTexDown = mkTex(makeQueenBeeCanvas(false));
-    for (const pal of [...JEWEL_PALETTES, ARCHIVE_PALETTE]) {
-      beeTexCache.set(`${pal.id}-1`, mkTex(makeMiniBeeCanvas(pal, true)));
-      beeTexCache.set(`${pal.id}-0`, mkTex(makeMiniBeeCanvas(pal, false)));
+    queenTexUp = mkTex(makeArcadeBeeCanvas({ isQueen: true }));
+    queenTexDown = mkTex(makeArcadeBeeCanvas({ isQueen: true, wingUp: false }));
+    for (const hueHex of ARCADE_BEE_HUES) {
+      for (const [frame, options] of [
+        ['up', { active: true }], ['down', { active: true, wingUp: false }], ['rest', {}],
+      ]) {
+        beeTexCache.set(`${hueHex}-${frame}`, mkTex(makeArcadeBeeCanvas({ hueHex, ...options })));
+      }
     }
   }
 
@@ -783,7 +702,7 @@ export function createPixiHiveGraph({
   function attachActorSprite(actor) {
     if (!beeContainer || !pixiReady) return;
     if (!actor.sprite) {
-      const tex = beeTexCache.get(`${actor.pal.id}-1`) || queenTexUp;
+      const tex = beeTexCache.get(`${actor.hue}-up`) || queenTexUp;
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 0.5);
       beeContainer.addChild(sp);
@@ -901,7 +820,7 @@ export function createPixiHiveGraph({
     };
   }
 
-  function upsertActor(b, tx, ty, pal, flags, launchNewBees, forceRelaunchAll, launchStaggerRef) {
+  function upsertActor(b, tx, ty, hue, flags, launchNewBees, forceRelaunchAll, launchStaggerRef) {
     const h = hashStr(b.id);
     let actor = beeActors.get(b.id);
     const isFresh = !actor || !actor.visible || forceRelaunchAll;
@@ -909,7 +828,7 @@ export function createPixiHiveGraph({
       const pathCfg = computeLaunchPath(tx, ty, h);
       actor = {
         bee: b,
-        pal,
+        hue,
         targetX: tx,
         targetY: ty,
         x: launchNewBees ? pathCfg.start.x : tx,
@@ -931,7 +850,7 @@ export function createPixiHiveGraph({
       if (launchNewBees) launchStaggerRef.count++;
     } else {
       actor.bee = b;
-      actor.pal = pal;
+      actor.hue = hue;
       actor.targetX = tx;
       actor.targetY = ty;
       if (isFresh && launchNewBees) {
@@ -1019,7 +938,7 @@ export function createPixiHiveGraph({
         const [gate, gateLabel] = neonGate(b, latestWf.targetQualityScore);
         const isDone = !inReplayFrontier && (b.status === 'done' || gate === 'approved');
         const isReview = Boolean(b.needsNeonReview) && !inReplayFrontier;
-        const pal = JEWEL_PALETTES[(hashStr(b.id) + idx) % JEWEL_PALETTES.length];
+        const hue = arcadeBeeHue(b.id, b.provider);
         const scoreInfo = Number.isFinite(b.neonScore)
           ? `Queen ${b.neonScore}/10`
           : (Number.isFinite(b.solScore) ? `${b.solScore}/10` : gateLabel);
@@ -1027,7 +946,7 @@ export function createPixiHiveGraph({
           b,
           c.x,
           c.y - 8,
-          pal,
+          hue,
           {
             isWork,
             isDone,
@@ -1103,7 +1022,7 @@ export function createPixiHiveGraph({
           const [gate, gateLabel] = neonGate(b, latestWf.targetQualityScore);
           const isDone = !inReplayFrontier && (b.status === 'done' || gate === 'approved');
           const isReview = Boolean(b.needsNeonReview) && !inReplayFrontier;
-          const pal = JEWEL_PALETTES[(hashStr(b.id) + gIdx + bIdx) % JEWEL_PALETTES.length];
+          const hue = arcadeBeeHue(b.id, b.provider);
           const scoreInfo = Number.isFinite(b.neonScore)
             ? `Queen ${b.neonScore}/10`
             : (Number.isFinite(b.solScore) ? `${b.solScore}/10` : gateLabel);
@@ -1111,7 +1030,7 @@ export function createPixiHiveGraph({
             b,
             tx,
             ty,
-            pal,
+            hue,
             {
               isWork,
               isDone,
@@ -1372,9 +1291,11 @@ export function createPixiHiveGraph({
         actor.sprite.y = actor.y;
         actor.sprite.rotation = actor.rot;
         const flying = actor.flightT < 1;
-        const wingRate = flying ? 34 : (actor.isWork ? 24 : 3.5);
-        const wingUp = (flying || actor.isWork) ? (Math.sin(simTime * wingRate + actor.phase) > 0 ? 1 : 0) : 1;
-        const tex = beeTexCache.get(`${actor.pal.id}-${wingUp}`);
+        const wingRate = flying ? 34 : 24;
+        const wingFrame = flying || actor.isWork
+          ? (Math.sin(simTime * wingRate + actor.phase) > 0 ? 'up' : 'down')
+          : 'rest';
+        const tex = beeTexCache.get(`${actor.hue}-${wingFrame}`);
         if (tex && actor.sprite.texture !== tex) actor.sprite.texture = tex;
         const isHov = hoveredBeeId === actor.bee.id || latestSelectedId === actor.bee.id;
         const sc = isHov ? 1.18 : (zoomedGoalKey ? 1.08 : (flying ? 1.04 : 0.92));

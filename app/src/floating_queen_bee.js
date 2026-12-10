@@ -3,15 +3,13 @@
 import './pixi3d_csp_bridge.js';
 import { Container, WebGLRenderer } from 'pixi.js';
 import {
-  CapsuleGeometry,
-  ConeGeometry,
   Container3D,
   CylinderGeometry,
   DirectionalLight,
+  Geometry3D,
   Material3D,
   Mesh3D,
   PointLight,
-  SphereGeometry,
   TorusGeometry,
   View3D,
 } from '@pixi/3d';
@@ -23,6 +21,130 @@ const HOLO_H = 148;
 const DETACH_STAGE = ORB_SIZE;
 const MARGIN = 16;
 const DEG2RAD = Math.PI / 180;
+const VOXEL_UNIT = 0.138;
+
+// Each face uses a normal and two ordered corner axes (counterclockwise from outside).
+const VOXEL_FACES = [
+  [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+  [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+  [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+  [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+];
+
+function addVoxelBlock(voxels, material, x, y, z, width = 1, height = 1, depth = 1) {
+  for (let i = x; i < x + width; i++) {
+    for (let j = y; j < y + height; j++) {
+      for (let k = z; k < z + depth; k++) {
+        voxels.set(`${i},${j},${k}`, { cell: [i, j, k], material });
+      }
+    }
+  }
+}
+
+function buildVoxelMeshes(voxels) {
+  const groups = new Map();
+  for (const { cell, material } of voxels.values()) {
+    if (!groups.has(material)) groups.set(material, { positions: [], normals: [], indices: [] });
+    const { positions, normals, indices } = groups.get(material);
+    for (const [normal, u, v] of VOXEL_FACES) {
+      const neighbor = cell.map((value, axis) => value + normal[axis]);
+      if (voxels.has(neighbor.join(','))) continue;
+      const base = positions.length / 3;
+      for (const [s, t] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        positions.push(...cell.map((value, axis) =>
+          (value + (normal[axis] + s * u[axis] + t * v[axis]) / 2) * VOXEL_UNIT));
+        normals.push(...normal);
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  }
+  return [...groups].map(([material, { positions, normals, indices }]) => new Mesh3D({
+    material,
+    geometry: new Geometry3D({
+      positions: new Float32Array(positions),
+      normals: new Float32Array(normals),
+      indices: new Uint16Array(indices),
+    }),
+  }));
+}
+
+function createVoxelQueenBee() {
+  const honey = new Material3D({ baseColor: 0xf5b942, roughness: 0.68 });
+  const ink = new Material3D({ baseColor: 0x1d1916, roughness: 0.78 });
+  const gold = new Material3D({ baseColor: 0xffc449, metallic: 0.35, roughness: 0.38 });
+  const glint = new Material3D({
+    baseColor: 0xfff3cc, roughness: 0.4, emissive: { color: 0xd8f3ff, strength: 0.45 },
+  });
+  const ruby = new Material3D({
+    baseColor: 0xfa5272, roughness: 0.48, emissive: { color: 0xff315b, strength: 0.32 },
+  });
+  const frost = new Material3D({
+    baseColor: 0xd8f3ff, roughness: 0.53, alphaMode: 'blend', alpha: 0.7,
+  });
+  const pearl = new Material3D({
+    baseColor: 0xffffff, roughness: 0.42, alphaMode: 'blend', alpha: 0.88,
+    emissive: { color: 0x9fe8ff, strength: 0.22 },
+  });
+
+  const body = new Map();
+  // Abdomen slices narrow toward the stinger. The stepped corners catch the key light.
+  const abdomen = [
+    [-8, 0, ink], [-7, 1, honey], [-6, 2, honey], [-5, 3, ink], [-4, 3, honey],
+    [-3, 4, honey], [-2, 4, ink], [-1, 4, ink], [0, 3, honey], [1, 3, honey],
+  ];
+  for (const [z, radius, color] of abdomen) {
+    addVoxelBlock(body, color, -radius, -1, z, radius * 2 + 1, 3);
+    if (radius >= 2) addVoxelBlock(body, color, 1 - radius, -2, z, radius * 2 - 1, 5);
+    if (radius >= 3) addVoxelBlock(body, color, 2 - radius, 3, z, radius * 2 - 3);
+  }
+
+  // Thorax, head, visor, and paired eyes.
+  addVoxelBlock(body, ink, -2, -1, 2, 5, 4);
+  addVoxelBlock(body, honey, -3, -1, 3, 7, 4, 3);
+  addVoxelBlock(body, honey, -2, -2, 3, 5, 6, 3);
+  addVoxelBlock(body, honey, -2, -1, 6, 5, 4);
+  addVoxelBlock(body, ink, -2, 0, 6, 5, 2);
+  for (const side of [-1, 1]) {
+    addVoxelBlock(body, glint, side * 2, 1, 7);
+    addVoxelBlock(body, glint, side * 2, 2, 7);
+    addVoxelBlock(body, ink, side * 3, 3, 5, 1, 2);
+    addVoxelBlock(body, gold, side * 4, 4, 5);
+  }
+
+  // Three crown points, a white-gold rim, and the front-facing ruby.
+  addVoxelBlock(body, gold, -2, 4, 4, 5, 1, 3);
+  addVoxelBlock(body, gold, -2, 5, 6, 5);
+  addVoxelBlock(body, gold, -2, 6, 6);
+  addVoxelBlock(body, gold, 2, 6, 6);
+  addVoxelBlock(body, gold, 0, 6, 6, 1, 2);
+  addVoxelBlock(body, glint, 0, 7, 6);
+  addVoxelBlock(body, ruby, 0, 5, 7);
+  addVoxelBlock(body, ruby, 0, 5, 5);
+
+  const root = new Container3D();
+  root.addChild(...buildVoxelMeshes(body));
+
+  const wings = [-1, 1].map((side) => {
+    const plate = new Map();
+    const wing = new Container3D({ position: { x: side * 3 * VOXEL_UNIT, y: 2 * VOXEL_UNIT, z: VOXEL_UNIT } });
+    // Stepped forewing and shorter hindwing share a shoulder hinge.
+    for (const [z, start, end] of [[4, 4, 6], [3, 2, 7], [2, 1, 7], [1, 0, 6],
+      [0, 0, 4], [-1, 0, 2], [-2, 1, 4], [-3, 2, 5], [-4, 3, 4]]) {
+      for (let x = start; x <= end; x++) {
+        addVoxelBlock(plate, frost, side * x, 0, z);
+      }
+    }
+    for (const [x, z] of [[3, 2], [4, 2], [5, 3], [6, 3], [3, -3]]) {
+      addVoxelBlock(plate, pearl, side * x, 1, z);
+    }
+    wing.addChild(...buildVoxelMeshes(plate));
+    root.addChild(wing);
+    return wing;
+  });
+  return { root, wings };
+}
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -52,30 +174,7 @@ function savePos(x, y) {
   } catch { /* ignore */ }
 }
 
-// Compact Queen Bee icon for the status bar.
-export function renderCalm2DQueenSvg(size = 24) {
-  return `
-    <svg class="hm-qorb-2d-svg" viewBox="0 0 40 40" width="${size}" height="${size}" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="hmQ2dGold" x1="20%" y1="10%" x2="80%" y2="95%">
-          <stop offset="0%" stop-color="#FDE68A"/>
-          <stop offset="52%" stop-color="#F5B942"/>
-          <stop offset="100%" stop-color="#C98A1C"/>
-        </linearGradient>
-      </defs>
-      <ellipse cx="12.5" cy="18.5" rx="7.2" ry="3.8" transform="rotate(-26 12.5 18.5)" fill="#E2E8F0" fill-opacity="0.72" stroke="#94A3B8" stroke-opacity="0.45" stroke-width="0.8"/>
-      <ellipse cx="27.5" cy="18.5" rx="7.2" ry="3.8" transform="rotate(26 27.5 18.5)" fill="#E2E8F0" fill-opacity="0.72" stroke="#94A3B8" stroke-opacity="0.45" stroke-width="0.8"/>
-      <ellipse cx="20" cy="24.5" rx="7.4" ry="8.4" fill="url(#hmQ2dGold)"/>
-      <path d="M13 22.8c2.2 1.2 11.8 1.2 14 0v2.5c-2.2 1.2-11.8 1.2-14 0v-2.5Z" fill="#1F160D"/>
-      <path d="M14.2 27.3c1.8 1 9.8 1 11.6 0-.4 1-.9 1.9-1.6 2.5-1.8.8-6.6.8-8.4 0-.7-.6-1.2-1.5-1.6-2.5Z" fill="#1F160D"/>
-      <circle cx="20" cy="15.2" r="4.8" fill="#1F160D"/>
-      <circle cx="18.4" cy="15" r="0.9" fill="#FFFBEB"/>
-      <circle cx="21.6" cy="15" r="0.9" fill="#FFFBEB"/>
-      <path d="M16 9.8 17.2 6l2.8 2 2.8-2L24 9.8Z" fill="#F5B942" stroke="#92400E" stroke-width="0.6" stroke-linejoin="round"/>
-    </svg>`;
-}
-
-// --- Real `@pixi/3d` Sculpted PBR Queen Bee + Halo Cortana Holo-Emitter Pedestal ---
+// Both Queen Bee surfaces use the same voxel sculpt and camera choreography.
 function createPixi3DQueenRig() {
   let renderer = null;
   let stage2d = null;
@@ -86,13 +185,7 @@ function createPixi3DQueenRig() {
   let holoRingMid = null;
   let holoRingInner = null;
   let holoBeam = null;
-  let crownGroup = null;
-  let antL = null;
-  let antR = null;
-  let wingFL = null;
-  let wingFR = null;
-  let wingBL = null;
-  let wingBR = null;
+  let wings = [];
   let ready = false;
   let failed = false;
   let initPromise = null;
@@ -137,7 +230,7 @@ function createPixi3DQueenRig() {
           environment: {
             skyColor: 0xfff5db,
             groundColor: 0x263448,
-            intensity: 1.05,
+            intensity: 0.62,
           },
         });
         stage.addChild(v3d);
@@ -148,126 +241,36 @@ function createPixi3DQueenRig() {
         v3d.camera.position.set(0, 0.55, 5.15);
         v3d.camera.lookAt({ x: 0, y: 0.02, z: 0 });
 
-        // Studio 3-point PBR + Cortana holo-cyan under-glow lighting
+        // Directional key and rim with cyan and gold bounce.
         const keyLight = new DirectionalLight({
-          color: 0xfff4d8,
-          intensity: 3.7,
+          color: 0xffebc4,
+          intensity: 2.55,
           position: { x: 3.4, y: 5.0, z: 4.5 },
         });
         keyLight.lookAt({ x: 0, y: 0, z: 0 });
 
         const rimLight = new DirectionalLight({
           color: 0x7dd3fc,
-          intensity: 2.3,
+          intensity: 1.6,
           position: { x: -3.6, y: 2.4, z: -2.8 },
         });
         rimLight.lookAt({ x: 0, y: 0, z: 0 });
 
         const holoUpLight = new PointLight({
           color: 0x38bdf8,
-          intensity: 6.2,
+          intensity: 2.0,
           range: 7,
           position: { x: 0, y: -1.45, z: 0.8 },
         });
 
         const goldBounce = new PointLight({
           color: 0xf5b942,
-          intensity: 4.8,
+          intensity: 2.2,
           range: 8,
           position: { x: 1.4, y: -0.9, z: 2.1 },
         });
         v3d.root.addChild(keyLight, rimLight, holoUpLight, goldBounce);
 
-        // Shared PBR Materials — Sculpted 1:1 to Match `assets/logo.svg`!
-        // Logo palette: Head & Mid Shield #DDA236, Upper Shield #F2BE54, Tail Shield #C6871E,
-        // Cream-Pearl Upper Forewings #F4E6C5, Warm Golden-Amber Lower Hindwings #DDA236, Dark Obsidian Seams #14161D!
-        const matShieldTop = new Material3D({
-          baseColor: 0xf2be54,
-          metallic: 0.36,
-          roughness: 0.18,
-          clearcoat: { intensity: 0.94, roughness: 0.08 },
-          emissive: { color: 0xd97706, strength: 0.18 },
-        });
-        const matHoneyGold = new Material3D({
-          baseColor: 0xdda236,
-          metallic: 0.32,
-          roughness: 0.20,
-          clearcoat: { intensity: 0.92, roughness: 0.10 },
-          emissive: { color: 0xb45309, strength: 0.15 },
-        });
-        const matShieldTail = new Material3D({
-          baseColor: 0xc6871e,
-          metallic: 0.30,
-          roughness: 0.22,
-          clearcoat: { intensity: 0.88, roughness: 0.12 },
-          emissive: { color: 0x92400e, strength: 0.14 },
-        });
-        const matObsidian = new Material3D({
-          baseColor: 0x14161d,
-          metallic: 0.24,
-          roughness: 0.24,
-          clearcoat: { intensity: 0.82, roughness: 0.14 },
-        });
-        const matCrownGold = new Material3D({
-          baseColor: 0xffdc72,
-          metallic: 0.96,
-          roughness: 0.11,
-          emissive: { color: 0xf5b942, strength: 0.34 },
-        });
-        const matJewelGem = new Material3D({
-          baseColor: 0xfffbeb,
-          metallic: 0.10,
-          roughness: 0.04,
-          emissive: { color: 0x7dd3fc, strength: 1.30 },
-        });
-        const matJewelRuby = new Material3D({
-          baseColor: 0xf43f5e,
-          metallic: 0.15,
-          roughness: 0.05,
-          emissive: { color: 0xfb7185, strength: 1.10 },
-        });
-        const matEyeGloss = new Material3D({
-          baseColor: 0x0b0d14,
-          metallic: 0.38,
-          roughness: 0.04,
-          clearcoat: { intensity: 1.0, roughness: 0.03 },
-        });
-        const matEyeGlint = new Material3D({
-          baseColor: 0xfffbeb,
-          metallic: 0.0,
-          roughness: 0.02,
-          emissive: { color: 0xffffff, strength: 1.25 },
-        });
-        // Iconic Cream-Pearl Forewings (#F4E6C5, opacity ~0.88 matching logo.svg!)
-        const matWing = new Material3D({
-          baseColor: 0xf4e6c5,
-          metallic: 0.16,
-          roughness: 0.10,
-          alphaMode: 'blend',
-          alpha: 0.82,
-          doubleSided: true,
-          iridescence: { intensity: 0.78, ior: 1.36 },
-          emissive: { color: 0xfef3c7, strength: 0.24 },
-        });
-        // Warm Golden-Amber Lower Hindwings (#DDA236, opacity ~0.62 matching logo.svg!)
-        const matWingHind = new Material3D({
-          baseColor: 0xdda236,
-          metallic: 0.24,
-          roughness: 0.14,
-          alphaMode: 'blend',
-          alpha: 0.62,
-          doubleSided: true,
-          iridescence: { intensity: 0.62, ior: 1.34 },
-          emissive: { color: 0xf5b942, strength: 0.24 },
-        });
-        const matWingVein = new Material3D({
-          baseColor: 0xfffbeb,
-          metallic: 0.55,
-          roughness: 0.12,
-          alphaMode: 'blend',
-          alpha: 0.85,
-          emissive: { color: 0xfef3c7, strength: 0.55 },
-        });
         const matHoloCyan = new Material3D({
           baseColor: 0x38bdf8,
           metallic: 0.1,
@@ -294,10 +297,10 @@ function createPixi3DQueenRig() {
           emissive: { color: 0x38bdf8, strength: 0.75 },
         });
 
-        // Halo Cortana Holo-Emitter Ring Pedestal + Volumetric Light Beam directly beneath the Queen Bee
+        // Holo-Emitter Ring Pedestal + Volumetric Light Beam directly beneath the Queen Bee
         const ped = new Container3D({ position: { x: 0, y: -0.84, z: 0 } });
         const ringOuter = new Mesh3D({
-          geometry: new TorusGeometry({ radius: 1.08, tube: 0.022, radialSegments: 10, tubularSegments: 52 }),
+          geometry: new TorusGeometry({ radius: 1.02, tube: 0.022, radialSegments: 10, tubularSegments: 52 }),
           material: matHoloCyan,
         });
         const ringMid = new Mesh3D({
@@ -318,253 +321,19 @@ function createPixi3DQueenRig() {
         ped.addChild(ringOuter, ringMid, ringInner, beamMesh);
         v3d.root.addChild(ped);
 
-        // Sleek Icon-Matched Sculpted PBR 3D Queen Bee Root
-        const root3d = new Container3D({ position: { x: 0, y: 0.24, z: 0 } });
-        v3d.root.addChild(root3d);
-
-        // Center-balanced body container (nose +Z, tapered abdomen -Z)
-        const bodyGroup = new Container3D({ position: { x: 0, y: 0, z: 0.06 }, rotation: { x: 0.06, y: 0, z: 0 } });
-        root3d.addChild(bodyGroup);
-
-        // 1. Sleek Logo-Matched 3-Segment Sculpted Golden-Amber Body Shields over Obsidian Inner Core (`assets/logo.svg`!)
-        const abdGroup = new Container3D({ position: { x: 0, y: -0.02, z: -0.04 }, rotation: { x: -0.09, y: 0, z: 0 } });
-        bodyGroup.addChild(abdGroup);
-
-        // Sleek dark obsidian inner chassis creating crisp dark separator lines between golden logo plates!
-        abdGroup.addChild(
-          new Mesh3D({
-            geometry: new SphereGeometry({ radius: 0.295, widthSegments: 26, heightSegments: 18 }),
-            material: matObsidian,
-            position: { x: 0, y: -0.03, z: -0.44 },
-            scale: { x: 0.92, y: 0.80, z: 1.72 },
-          }),
-          // Plate 1: Bright Honey-Gold Shoulder Shield (#F2BE54 — matches logo.svg path #8!)
-          new Mesh3D({
-            geometry: new SphereGeometry({ radius: 0.355, widthSegments: 30, heightSegments: 20 }),
-            material: matShieldTop,
-            position: { x: 0, y: 0.025, z: -0.08 },
-            scale: { x: 1.04, y: 0.82, z: 0.72 },
-          }),
-          // Plate 2: Rich Amber Mid Abdomen Shield (#DDA236 — matches logo.svg path #9!)
-          new Mesh3D({
-            geometry: new SphereGeometry({ radius: 0.355, widthSegments: 30, heightSegments: 20 }),
-            material: matHoneyGold,
-            position: { x: 0, y: -0.015, z: -0.46 },
-            scale: { x: 1.00, y: 0.80, z: 0.68 },
-          }),
-          // Plate 3: Deep Burnished Amber Tapered Diamond Tail Shield (#C6871E — matches logo.svg path #10!)
-          new Mesh3D({
-            geometry: new SphereGeometry({ radius: 0.275, widthSegments: 26, heightSegments: 18 }),
-            material: matShieldTail,
-            position: { x: 0, y: -0.055, z: -0.80 },
-            scale: { x: 0.92, y: 0.76, z: 0.82 },
-          }),
-          new Mesh3D({
-            geometry: new ConeGeometry({ radius: 0.205, height: 0.44, radialSegments: 24 }),
-            material: matShieldTail,
-            position: { x: 0, y: -0.095, z: -1.04 },
-            rotation: { x: -Math.PI / 2 - 0.10, y: 0, z: 0 },
-            scale: { x: 0.96, y: 1.0, z: 0.82 },
-          }),
-          // Crisp obsidian separator rings accentuating the 3 clean horizontal logo bands
-          new Mesh3D({
-            geometry: new TorusGeometry({ radius: 0.33, tube: 0.048, radialSegments: 14, tubularSegments: 36 }),
-            material: matObsidian,
-            position: { x: 0, y: 0.005, z: -0.27 },
-            rotation: { x: Math.PI / 2, y: 0, z: 0 },
-            scale: { x: 0.99, y: 1.0, z: 0.84 },
-          }),
-          new Mesh3D({
-            geometry: new TorusGeometry({ radius: 0.295, tube: 0.046, radialSegments: 14, tubularSegments: 36 }),
-            material: matObsidian,
-            position: { x: 0, y: -0.035, z: -0.64 },
-            rotation: { x: Math.PI / 2, y: 0, z: 0 },
-            scale: { x: 0.95, y: 1.0, z: 0.82 },
-          }),
-          new Mesh3D({
-            geometry: new ConeGeometry({ radius: 0.046, height: 0.14, radialSegments: 14 }),
-            material: matObsidian,
-            position: { x: 0, y: -0.125, z: -1.26 },
-            rotation: { x: -Math.PI / 2 - 0.12, y: 0, z: 0 },
-          }),
-        );
-
-        // 2. Crisp Obsidian Neck Seam connecting Shoulder Shield to Golden Logo Head
-        bodyGroup.addChild(
-          new Mesh3D({
-            geometry: new TorusGeometry({ radius: 0.23, tube: 0.045, radialSegments: 12, tubularSegments: 28 }),
-            material: matObsidian,
-            position: { x: 0, y: 0.035, z: 0.26 },
-            rotation: { x: Math.PI / 2 + 0.10, y: 0, z: 0 },
-            scale: { x: 1.02, y: 1.0, z: 0.86 },
-          }),
-        );
-
-        // 3. Sculpted Golden-Amber Head (#DDA236 matching logo.svg path #7!) + Glossy Eyes + Swept V-Antennae + 3-Prong Royal Crown
-        const headGroup = new Container3D({ position: { x: 0, y: 0.06, z: 0.48 }, rotation: { x: 0.06, y: 0, z: 0 } });
-        bodyGroup.addChild(headGroup);
-        headGroup.addChild(
-          new Mesh3D({
-            geometry: new SphereGeometry({ radius: 0.275, widthSegments: 28, heightSegments: 20 }),
-            material: matHoneyGold,
-            scale: { x: 1.08, y: 0.88, z: 0.90 },
-          }),
-        );
-
-        const eyeGeo = new SphereGeometry({ radius: 0.092, widthSegments: 18, heightSegments: 14 });
-        const glintBigGeo = new SphereGeometry({ radius: 0.026, widthSegments: 10, heightSegments: 8 });
-        const glintSmallGeo = new SphereGeometry({ radius: 0.013, widthSegments: 8, heightSegments: 8 });
-        const antPivots = [];
-
-        for (const side of [-1, 1]) {
-          headGroup.addChild(
-            new Mesh3D({
-              geometry: eyeGeo,
-              material: matEyeGloss,
-              position: { x: side * 0.195, y: 0.015, z: 0.135 },
-              rotation: { x: 0, y: side * 0.42, z: -side * 0.12 },
-              scale: { x: 0.64, y: 1.20, z: 0.90 },
-            }),
-            new Mesh3D({
-              geometry: glintBigGeo,
-              material: matEyeGlint,
-              position: { x: side * 0.215, y: 0.052, z: 0.205 },
-            }),
-            new Mesh3D({
-              geometry: glintSmallGeo,
-              material: matEyeGlint,
-              position: { x: side * 0.234, y: 0.005, z: 0.195 },
-            }),
-          );
-
-          // Iconic logo.svg V-angled golden antennae (`M15.8 9.2 13.4 5.4 / M20.2 9.2 22.6 5.4`)
-          const antBase = new Container3D({
-            position: { x: side * 0.11, y: 0.12, z: 0.17 },
-            rotation: { x: 0.86, y: side * 0.36, z: -side * 0.32 },
-          });
-          antBase.addChild(
-            new Mesh3D({
-              geometry: new CylinderGeometry({ radiusTop: 0.022, radiusBottom: 0.026, height: 0.34, radialSegments: 10 }),
-              material: matHoneyGold,
-              position: { x: 0, y: 0.17, z: 0 },
-            }),
-            new Mesh3D({
-              geometry: new SphereGeometry({ radius: 0.032, widthSegments: 12, heightSegments: 10 }),
-              material: matShieldTop,
-              position: { x: 0, y: 0.35, z: 0 },
-            }),
-          );
-          headGroup.addChild(antBase);
-          antPivots.push(antBase);
-        }
-
-        // 4. Crisp Sculpted 3-Prong 24k Gold Royal Crown with Sparkling Gem Points
-        const crown = new Container3D({ position: { x: 0, y: 0.29, z: 0.44 }, rotation: { x: 0.12, y: 0, z: 0 } });
-        crown.addChild(
-          new Mesh3D({
-            geometry: new TorusGeometry({ radius: 0.165, tube: 0.030, radialSegments: 12, tubularSegments: 30 }),
-            material: matCrownGold,
-            scale: { x: 1.05, y: 1.0, z: 0.88 },
-          }),
-        );
-        const crownProngs = [
-          { x: 0,      z: 0.115, h: 0.24, r: 0.054, rotZ: 0,     matGem: matJewelRuby, gemScale: 1.15 },
-          { x: -0.15,  z: 0.025, h: 0.19, r: 0.046, rotZ: 0.26,  matGem: matJewelGem,  gemScale: 0.92 },
-          { x: 0.15,   z: 0.025, h: 0.19, r: 0.046, rotZ: -0.26, matGem: matJewelGem,  gemScale: 0.92 },
-        ];
-        const gemOrbGeo = new SphereGeometry({ radius: 0.036, widthSegments: 12, heightSegments: 10 });
-        for (const pr of crownProngs) {
-          const pWrap = new Container3D({ position: { x: pr.x, y: 0.02, z: pr.z }, rotation: { x: 0.10, y: 0, z: pr.rotZ } });
-          pWrap.addChild(
-            new Mesh3D({
-              geometry: new ConeGeometry({ radius: pr.r, height: pr.h, radialSegments: 10 }),
-              material: matCrownGold,
-              position: { x: 0, y: pr.h * 0.5, z: 0 },
-            }),
-            new Mesh3D({
-              geometry: gemOrbGeo,
-              material: pr.matGem,
-              position: { x: 0, y: pr.h + 0.026, z: 0 },
-              scale: { x: pr.gemScale, y: pr.gemScale, z: pr.gemScale },
-            }),
-          );
-          crown.addChild(pWrap);
-        }
-        bodyGroup.addChild(crown);
-
-        // 5. Four Iconic Logo-Matched Wings: Broad Swept Cream-Pearl Forewings (#F4E6C5) + Warm Amber Hindwings (#DDA236)!
-        const wingFoilGeo = new SphereGeometry({ radius: 0.46, widthSegments: 26, heightSegments: 14 });
-        const makeSweptWingPair = ({ zOff, yOff, lenScale, chordScale, yawSpread, mat, addVein }) => {
-          const buildSide = (side) => {
-            const pivot = new Container3D({
-              position: { x: side * 0.18, y: yOff, z: zOff },
-              rotation: { x: 0.08, y: -side * yawSpread, z: -side * 0.16 },
-            });
-            pivot.addChild(
-              new Mesh3D({
-                geometry: wingFoilGeo,
-                material: mat,
-                position: { x: side * 0.56 * lenScale, y: 0, z: 0.04 * lenScale },
-                rotation: { x: 0, y: side * 0.14, z: 0 },
-                scale: { x: 1.38 * lenScale, y: 0.032, z: 0.54 * chordScale },
-              }),
-            );
-            if (addVein) {
-              pivot.addChild(
-                new Mesh3D({
-                  geometry: new CapsuleGeometry({ radius: 0.012, height: 0.90 * lenScale, radialSegments: 8, heightSegments: 4 }),
-                  material: matWingVein,
-                  position: { x: side * 0.52 * lenScale, y: 0.015, z: 0.18 * lenScale },
-                  rotation: { x: 0, y: side * 0.10, z: Math.PI / 2 },
-                }),
-              );
-            }
-            return pivot;
-          };
-          const lp = buildSide(-1);
-          const rp = buildSide(1);
-          bodyGroup.addChild(lp, rp);
-          return [lp, rp];
-        };
-
-        const [fl, fr] = makeSweptWingPair({
-          zOff: 0.14, yOff: 0.19, lenScale: 1.18, chordScale: 1.08, yawSpread: -0.22, mat: matWing, addVein: true,
-        });
-        const [bl, br] = makeSweptWingPair({
-          zOff: -0.18, yOff: 0.13, lenScale: 0.84, chordScale: 0.86, yawSpread: 0.42, mat: matWingHind, addVein: false,
-        });
-
-        // 6. Subtle Tucked 3D Legs beneath Obsidian Thorax
-        const legGeo = new CapsuleGeometry({ radius: 0.022, height: 0.22, radialSegments: 8, heightSegments: 4 });
-        for (const side of [-1, 1]) {
-          for (const zLeg of [0.14, 0.32]) {
-            bodyGroup.addChild(
-              new Mesh3D({
-                geometry: legGeo,
-                material: matObsidian,
-                position: { x: side * 0.19, y: -0.22, z: zLeg },
-                rotation: { x: 0.36, y: 0, z: side * 0.42 },
-              }),
-            );
-          }
-        }
+        const queen = createVoxelQueenBee();
+        v3d.root.addChild(queen.root);
 
         renderer = r;
         stage2d = stage;
         view3d = v3d;
-        beeRoot = root3d;
+        beeRoot = queen.root;
         holoPedestal = ped;
         holoRingOuter = ringOuter;
         holoRingMid = ringMid;
         holoRingInner = ringInner;
         holoBeam = beamMesh;
-        crownGroup = crown;
-        antL = antPivots[0];
-        antR = antPivots[1];
-        wingFL = fl;
-        wingFR = fr;
-        wingBL = bl;
-        wingBR = br;
+        wings = queen.wings;
         ready = true;
         return true;
       } catch (err) {
@@ -594,9 +363,9 @@ function createPixi3DQueenRig() {
 
     const sw = clamp(swoop, 0, 1);
     const ease = sw * sw * (3 - 2 * sw);
-    const elev = (84 + (16 - 84) * ease + pitch * 0.38 * ease) * DEG2RAD;
-    const azim = (180 + (34 - 180) * ease + yaw * 0.55 * ease) * DEG2RAD;
-    const dist = showPedestal ? 5.35 - 1.10 * ease : 5.15 - 0.60 * ease;
+    const elev = (83 + (30 - 83) * ease + pitch * 0.38 * ease) * DEG2RAD;
+    const azim = (180 + (41 - 180) * ease + yaw * 0.55 * ease) * DEG2RAD;
+    const dist = showPedestal ? 5.55 - 0.72 * ease : 5.65 - 0.45 * ease;
     const lookY = showPedestal ? -0.08 + 0.14 * ease : 0.16;
     const horiz = dist * Math.cos(elev);
     view3d.camera.position.set(
@@ -619,9 +388,9 @@ function createPixi3DQueenRig() {
       }
     }
 
-    // Lift smoothly up from the glowing Cortana emitter ring during the 480ms aerial -> 3/4 hero swoop!
-    const baseY = showPedestal ? (-0.12 + 0.42 * ease) : 0.04;
-    const s = (showPedestal ? (0.86 + 0.20 * ease) : (0.93 - 0.04 * ease)) * (dragging ? 1.06 : 1.0);
+    // Lift smoothly up from the glowing emitter ring during the 480ms aerial -> 3/4 hero swoop!
+    const baseY = showPedestal ? (-0.12 + 0.32 * ease) : 0.04;
+    const s = (showPedestal ? (0.86 + 0.18 * ease) : 0.91) * (dragging ? 1.06 : 1.0);
     beeRoot.scale.set(s, s, s);
     beeRoot.position.set(0, baseY + Math.sin(t * 2.7) * 0.068 * ease, 0);
     beeRoot.rotation.set(
@@ -630,34 +399,10 @@ function createPixi3DQueenRig() {
       (roll * ease) * DEG2RAD,
     );
 
-    if (crownGroup) {
-      crownGroup.position.y = 0.29 + Math.sin(t * 3.0) * 0.015 * ease;
-    }
-    if (antL && antR) {
-      const antSway = Math.sin(t * 4.2) * 0.05 * ease;
-      antL.rotation.x = 0.86 + antSway;
-      antR.rotation.x = 0.86 - antSway;
-    }
-
-    // Unfurl iconic logo.svg wings smoothly from swept rest into silky hover-flutter!
-    const flapAmp = 0.12 + 0.88 * ease;
     const flapSpeed = dragging ? 46 : (activeBuzz ? 34 : 26);
-    const flapFront = Math.sin(t * flapSpeed) * 0.46 * flapAmp;
-    const flapBack = Math.sin(t * flapSpeed - 0.65) * 0.36 * flapAmp;
-    const frontSpread = -0.18 + 0.10 * (1 - ease);
-    const backSpread = 0.48 - 0.10 * ease;
-    if (wingFL && wingFR) {
-      wingFL.rotation.y = -frontSpread;
-      wingFR.rotation.y = frontSpread;
-      wingFL.rotation.z = 0.16 + flapFront;
-      wingFR.rotation.z = -0.16 - flapFront;
-    }
-    if (wingBL && wingBR) {
-      wingBL.rotation.y = backSpread;
-      wingBR.rotation.y = -backSpread;
-      wingBL.rotation.z = 0.10 + flapBack;
-      wingBR.rotation.z = -0.10 - flapBack;
-    }
+    const flap = Math.sin(t * flapSpeed) * (0.045 + 0.36 * ease);
+    wings[0].rotation.z = -0.12 - flap;
+    wings[1].rotation.z = 0.12 + flap;
 
     renderer.render(stage2d);
   }
@@ -674,7 +419,7 @@ function createPixi3DQueenRig() {
 
 export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtocol, onHide }) {
   // DOM elements:
-  // 1) Holo-Projector Hover Card (Halo Cortana style — appears cleanly above Queen Bee bar on hover!)
+  // 1) Holo-Projector Hover Card (— appears cleanly above Queen Bee bar on hover!)
   // 2) Detachable Free-Floating Orb (hidden by default at rest! Appears ONLY when user drags Queen Bee out!)
   let holoCard = null;
   let holoStageMount = null;
@@ -812,8 +557,8 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     if (!reduced) simTime += dt;
 
     const hero = orbPopoverOpen || dragging;
-    orbSwoop = reduced ? 0 : clamp(orbSwoop + (hero ? dt / 0.48 : -dt / 0.32), 0, 1);
-    if (!reduced && holoOpen && holoRig.isReady()) holoSwoop = Math.min(1, holoSwoop + dt / 0.48);
+    orbSwoop = reduced ? Number(hero) : clamp(orbSwoop + (hero ? dt / 0.48 : -dt / 0.32), 0, 1);
+    if (holoOpen && holoRig.isReady()) holoSwoop = reduced ? 1 : Math.min(1, holoSwoop + dt / 0.48);
     if (!hero && !holoOpen) tgtPitch = tgtYaw = tgtRoll = 0;
     if (dragging) tgtRoll *= Math.pow(0.06, dt);
     const ease = Math.min(1, dt * 11);
@@ -838,7 +583,7 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     rafId = requestAnimationFrame(tick);
   }
 
-  // --- Halo Cortana Holo-Projector Hover Card ---
+  // --- Holo-Projector Hover Card ---
   function positionHoloCard(anchor) {
     if (!holoCard || !anchor) return;
     const rect = anchor.getBoundingClientRect();
@@ -1015,7 +760,7 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
     trailLayer.setAttribute('aria-hidden', 'true');
     document.body.appendChild(trailLayer);
 
-    // 1. Halo Cortana-Style Holo-Projector Hover Card (anchored above Queen Bee bar on hover!)
+    // 1. Holo-Projector Hover Card (anchored above Queen Bee bar on hover!)
     holoCard = document.createElement('div');
     holoCard.id = 'hm-queen-holo-card';
     holoCard.className = 'hm-queen-holo-card';
@@ -1195,7 +940,7 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
       }
     });
 
-    // Global delegation for hovering the Queen Bee bar icon (.hm-queen-holo-trigger) -> ALWAYS shows Halo Cortana 3D Holo Card!
+    // Global delegation for hovering the Queen Bee bar icon (.hm-queen-holo-trigger) -> ALWAYS shows 3D Holo Card!
     document.addEventListener('pointerover', (e) => {
       const trig = e.target.closest?.('.hm-queen-holo-trigger');
       if (trig) showHoloCard(trig);

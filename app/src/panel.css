@@ -7268,10 +7268,17 @@ code {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px 14px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.hm-board-card-content {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  box-shadow: var(--shadow-sm);
 }
 
 .hm-board-card[role="button"] {
@@ -7394,6 +7401,40 @@ code {
   align-items: center;
   gap: 9px;
   min-width: 0;
+}
+
+.hm-arcade-bee {
+  display: block;
+  flex-shrink: 0;
+}
+
+.hm-arcade-bee:not(.is-queen) .hm-arcade-bee-badge {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.hm-arcade-bee[data-bee-state="working"]:not(.is-queen) .hm-arcade-bee-badge {
+  fill: color-mix(in srgb, var(--surface) 86%, #7cc2e6);
+  stroke: color-mix(in srgb, var(--border) 74%, #7cc2e6);
+}
+
+.hm-arcade-wings-down { visibility: hidden; }
+.hm-arcade-bee[data-bee-state="working"] .hm-arcade-pip {
+  filter: drop-shadow(0 0 1px #58ed95);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.hm-no-bee-anim) .hm-arcade-wings:has(+ .hm-arcade-wings-down) {
+    animation: hm-arcade-wing-frame 160ms step-end infinite;
+  }
+  html:not(.hm-no-bee-anim) .hm-arcade-wings-down {
+    animation: hm-arcade-wing-frame 160ms step-end infinite reverse;
+  }
+}
+
+@keyframes hm-arcade-wing-frame {
+  0% { visibility: visible; }
+  50%, 100% { visibility: hidden; }
 }
 
 /* Graph Sub-Tab Interactive Pipeline SVG & Wave Topology */
@@ -8072,11 +8113,6 @@ code {
 .hm-qorb.is-3d-active .hm-qorb-halo {
   opacity: 0.96;
   transform: scale(1.22);
-}
-
-.hm-qorb-2d-svg {
-  display: block;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
 }
 
 .hm-qorb-3d-mount {
@@ -9895,26 +9931,40 @@ code {
 
 /* Project settings */
 .hm-proj-item { position: relative; }
-.hm-proj-item .hm-proj-row { gap: 7px; padding-inline-end: 30px; }
+.hm-proj-item .hm-proj-row { padding-inline-start: 35px; }
 .hm-project-gear { flex: none; font-size: 17px; line-height: 1; }
-.hm-project-gear.is-sidebar {
+
+.hm-proj-status {
+  --project-status: light-dark(#a7640c, #edb650);
   position: absolute;
-  inset-inline-end: 5px;
-  top: 50%;
+  inset-inline-start: 4px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--project-status);
+  cursor: pointer;
+}
+.hm-proj-status.is-active { --project-status: var(--green); }
+.hm-proj-status.is-attention { --project-status: var(--red); }
+.hm-proj-status:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
+.hm-proj-status > span { grid-area: 1 / 1; transition: opacity 150ms ease, transform 220ms ease; }
+.hm-proj-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.hm-proj-status-gear {
+  font: 17px/1 "Segoe UI Symbol", sans-serif;
+  color: inherit;
   opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%) scale(0.86);
-  transition: opacity 150ms ease, transform 150ms ease;
+  transform: rotate(-100deg) scale(.42);
 }
-.hm-proj-item:hover .hm-project-gear,
-.hm-proj-item:focus-within .hm-project-gear {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) scale(1);
-}
-@media (hover: none) {
-  .hm-project-gear.is-sidebar { opacity: 1; pointer-events: auto; transform: translateY(-50%); }
-}
+.hm-proj-item:is(:hover, :focus-within) .hm-proj-status-dot { opacity: 0; transform: scale(.45); }
+.hm-proj-item:is(:hover, :focus-within) .hm-proj-status-gear { opacity: 1; transform: rotate(0) scale(1); }
+
 .hm-project-settings-scrim {
   position: fixed;
   inset: 0;
@@ -9974,7 +10024,7 @@ code {
 .hm-project-settings-open :is(.hm-stage-wave-canvas, .hm-scrim-diorama-canvas, .hm-scrim-wave-canvas, .hm-qorb, .hm-qorb-popover, .hm-queen-holo-card, .hm-qorb-trails) {
   visibility: hidden;
 }
-.hm-project-pipeline-link { align-self: flex-start; }
+
 .hm-settings-queen-pill { max-width: 100%; white-space: normal; }
 .hm-settings-effort .hm-threshold-head { flex-wrap: wrap; }
 @media (max-width: 520px) {
@@ -9982,7 +10032,7 @@ code {
   .hm-project-settings-dialog .hm-wf-right { width: 100%; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hm-project-settings-dialog, .hm-project-gear { animation: none; transition: none; }
+  .hm-project-settings-dialog, .hm-proj-status > span { animation: none; transition: none; }
 }
 
 .hm-project-settings-content .hm-wf-list { gap: 8px; }
@@ -10031,4 +10081,69 @@ code {
   color: var(--text);
   border-bottom-color: var(--accent);
   outline: none;
+}
+
+.hm-wf-row.is-quick-decision { flex-direction: column; align-items: stretch; gap: 9px; }
+.hm-quick-state { color: var(--muted); font-size: 12px; }
+.hm-quick-seats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  border-top: 1px dashed var(--border-subtle);
+  padding: 8px 0 0 40px;
+}
+.hm-quick-seat .hm-field-label { margin-bottom: 4px; }
+.hm-quick-seat .hm-dd-trigger { width: 100%; }
+.hm-retry-value { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.hm-retry-input {
+  width: 4.4em;
+  padding: 3px 4px 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: center;
+}
+.hm-retry-input:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.hm-project-settings-content .hm-range-row .hm-step-circle { width: 26px; height: 26px; font-size: 14px; }
+.hm-profile-label { margin: 0 0 5px; }
+
+.hm-effort-controls, .hm-codex-fast-controls { display: flex; align-items: center; gap: 6px; }
+.hm-codex-fast {
+  display: inline-flex;
+  align-items: stretch;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.hm-codex-fast.is-on {
+  border-color: light-dark(#c98b1e, #a7732c);
+  background: light-dark(#fff3d7, #4b351c);
+  color: light-dark(#8a5208, #ffd37e);
+  box-shadow: 0 0 9px light-dark(#efad3240, #ffb84033);
+}
+.hm-codex-fast .hm-codex-bolt,
+.hm-codex-fast .hm-codex-fast-menu {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.hm-codex-fast .hm-codex-bolt { width: 26px; border-radius: 999px 0 0 999px; font: 13px/1 "Segoe UI Symbol", sans-serif; }
+.hm-codex-fast .hm-codex-fast-menu { width: 22px; border-inline-start: 1px solid var(--border-strong); border-radius: 0 999px 999px 0; }
+.hm-codex-fast-menu > * { display: none; }
+.hm-codex-fast-menu::after { content: "▾"; font-size: 12px; }
+.hm-codex-fast > button:hover:not(:disabled) { background: var(--row-hover); }
+.hm-codex-fast > button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.hm-codex-fast > button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 580px) {
+  .hm-quick-seats { padding-inline-start: 0; grid-template-columns: minmax(0, 1fr); }
+  .hm-settings-effort .hm-effort-controls { flex-wrap: wrap; }
 }
