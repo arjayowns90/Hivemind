@@ -1,7 +1,7 @@
-// Unified Hivemind v1.1 — Gen 1 (Rob's Classic Compact Layout) View Module
-// Renders Rob's stacked 7d/5h charts, draggable priority cards, shortcut strip,
+// Unified Hivemind v1.1 — Gen 1 (Classic Compact Layout) View Module
+// Renders stacked 7d/5h charts, draggable priority cards, shortcut strip,
 // classic 4-mode protocol bar, compact header strip, and compact bee cards —
-// while retaining 100% of Gerbzz's v3.7 features (Graph, 3D Queen Holo-Card,
+// while retaining the v3.7 features (Graph, 3D Queen Holo-Card,
 // Board/Members, Local Models, 6 color themes, and WebGL2 Scrim Arcade).
 
 const WEEK_MS = 7 * 24 * 3.6e6;

@@ -63,6 +63,7 @@ import {
   shutdownHeadlessSync,
 } from './lib/headless_reader.mjs';
 import { getCliProbeStatus, runCliProbe } from './lib/cli_probe.mjs';
+import { probeCliCapabilities } from './lib/cli_capabilities.mjs';
 import { probePlatform } from './lib/platform_probe.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,19 +98,19 @@ function councilRolesFromMembers(members) {
 
 function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
   const platform = probePlatform({ force: forcePlatform });
-  const rolesConfig = loadRolesConfig();
+  const globalRolesConfig = loadRolesConfig();
   const uiPrefs = loadUiPrefs();
   const projects = getProjectsSnapshot();
   const swarm = buildSwarmSnapshot({ projectsStore: projects });
-  const usage = buildUsageSnapshot(Date.now(), { rolesConfig });
+  const usage = buildUsageSnapshot(Date.now(), { rolesConfig: globalRolesConfig, projectId: swarm.activeProjectId });
+  const rolesConfig = { ...usage.rolesConfig };
   if (usage.workflowProjectId) {
     const byId = new Map(usage.providers.map((provider) => [provider.id, provider]));
     const members = usage.workflow.roles.councilReviewers.map((id) => providerIdToCouncilSlug(byId.get(id), id));
     rolesConfig.highCouncil = councilRolesFromMembers(members);
-    rolesConfig.quickDecision = { ...rolesConfig.quickDecision, ...usage.workflow.quickDecision };
   }
   const cliProbe = getCliProbeStatus(usage.nowMs);
-  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe };
+  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities };
   return extra ? { ...base, ...extra } : base;
 }
 
@@ -897,6 +898,7 @@ server.registerTool(
   async (patch) => {
     try {
       const nextState = updateWorkflowSettings(patch);
+      if (patch.quickDecision) patchRolesConfig({ quickDecision: patch.quickDecision }, { projectId: patch.projectId });
       if (!patch.projectId && patch.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
         const ids = nextState.workflow?.roles?.councilReviewers || [];
         if (ids.length > 0) {
@@ -963,12 +965,19 @@ server.registerTool(
     description: 'App-only action persisting High Council, Quick Decision, Swarm roles, Queen reserve %, hard quota cap %, and pipeline toggles to roles_config.json.',
     inputSchema: {
       patch: z.record(z.string(), z.unknown()),
+      projectId: z.string().min(1).optional(),
+      resetSwarmRoles: z.boolean().optional(),
     },
     _meta: APP_ONLY_META,
   },
-  async ({ patch }) => {
+  async ({ patch, projectId, resetSwarmRoles }) => {
     try {
-      const nextRoles = patchRolesConfig(patch);
+      if (projectId && !Object.hasOwn(readSwarmState().projects || {}, projectId)) {
+        throw new Error("Project no longer exists");
+      }
+      const nextRoles = patchRolesConfig(patch, {
+        projectId, resetSwarmRoles, capabilities: projectId ? probeCliCapabilities() : undefined,
+      });
       if (patch?.highCouncil && typeof patch.highCouncil === 'object') {
         try {
           const curState = readUsageState();

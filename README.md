@@ -132,6 +132,6 @@ Hivemind/
 
 ## Credits & License
 
-Built by **Rob (`arjayowns90`)** and **Gerbzz (`Gerbzz`)**.
+Built by **`arjayowns90`** and **`Gerbzz`**.
 
 Released under the [MIT License](LICENSE).

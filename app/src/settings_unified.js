@@ -1,4 +1,4 @@
-import { normalizeSwarmRolePrefs, PROVIDER_EFFORTS } from '../../lib/swarm_role_prefs.mjs';
+import { CODEX_SPEED_TIERS, normalizeSwarmRolePrefs, PROVIDER_EFFORTS } from '../../lib/swarm_role_prefs.mjs';
 // Unified Hivemind v1.1 — Unified Settings Sections
 // Provides Gen 2 / Gen 1 Profile Switcher, Granular UI & Visual/Arcade Toggles,
 // High Council / Quick Decision / Swarm Guardrails, and hive.md Folder & Trust UI.
@@ -480,72 +480,67 @@ export function renderGuardrailsCard({
   providers,
   workflow,
   usage,
-  cardWidth = 'half',
+  cliCapabilities,
+  customized = false,
   busy,
-  renderCustomDropdown,
   renderInfoTip,
   modelDotColor,
   esc,
 }) {
-  const sr = normalizeRolesConfig(rolesConfig).swarmRoles;
+  const sr = normalizeSwarmRolePrefs(normalizeRolesConfig(rolesConfig).swarmRoles, {}, cliCapabilities);
   const reservePct = Math.min(95, Math.max(50, Number(sr.claudeQueenReservePct ?? 85)));
   const hardCapPct = Math.min(100, Math.max(85, Number(sr.hardQuotaCapPct ?? 98)));
   const queenId = workflow?.roles?.queen || usage?.queen?.providerId;
   const queen = providers.find((provider) => provider.id === queenId);
   const queenName = queen?.name || (usage?.queen?.providerId === queenId ? usage?.queen?.name : queenId);
   const queenProvider = queen?.cliLabel || queen?.vendor;
-  const effortLabels = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'Extra', max: 'Max' };
+  const effortLabels = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'Extra', max: 'Max', ultra: 'Ultra' };
   const effortProviders = { codex: 'Codex CLI', claude: 'Claude CLI', gemini: 'Gemini Swarm' };
-  const effortTips = {
-    codex: 'Set how much reasoning Codex CLI workers use. Extra is the highest effort available here.',
-    claude: 'Set how much reasoning Claude CLI workers use. Max is the highest effort available here.',
-    gemini: 'Set how much reasoning Gemini Swarm workers use. Extra is the highest effort available here.',
+  const sources = {
+    'models-cache': ['Live', 'Live-detected from the Codex model cache'],
+    'cli-help': ['Live', 'Live-detected from installed CLI help'],
+    swarm: ['Built-in', 'Effort levels provided by Gemini Swarm'],
+    fallback: ['Defaults', 'Uses HiveMind’s built-in capability list'],
   };
-  const lightning = sr.codexLightning;
-  const fastModes = [
-    { value: 'off', label: 'Off', sub: '1× normal speed and quota use.' },
-    { value: 'queen_decides', label: 'Queen Decides', sub: 'Fast 2× tier for heavy or critical tasks when quota allows.' },
-    { value: 'burn_only', label: 'Burn Only', sub: 'Fast 2× tier only when Codex is set to Priority (BURN).' },
-  ];
-  const fastTip = renderInfoTip('Codex ⚡ Fast Mode', 'Click the bolt to turn fast mode on or off. Open the arrow to choose when Codex can use the fast tier.');
-  const fastModeControl = `
-    <div class="hm-codex-fast-controls">
-      <div class="hm-codex-fast ${lightning !== 'off' ? 'is-on' : ''}" role="group" aria-label="Codex Fast Mode">
-        <button type="button" class="hm-codex-bolt" data-action="set-roles-seg" data-roles-path="swarmRoles.codexLightning"
-                data-val="${lightning === 'off' ? 'queen_decides' : 'off'}"
-                aria-pressed="${lightning !== 'off'}" aria-label="Toggle Codex Fast Mode" ${busy ? 'disabled' : ''}>⚡︎</button>
-        ${renderCustomDropdown({
-          id: 'codex-fast-mode',
-          className: 'hm-codex-fast-menu',
-          label: fastModes.find((mode) => mode.value === lightning)?.label || 'Off',
-          ariaLabel: 'Codex Fast Mode options',
-          disabled: busy,
-          options: fastModes.map((mode) => ({ ...mode, selected: mode.value === lightning })),
-          onSelectAction: 'set-roles-config',
-          extraData: { rolesPath: 'swarmRoles.codexLightning' },
-        })}
-      </div>
-      ${fastTip}
-    </div>`;
+  const speedLabels = {
+    default: ['Normal', '1× speed and normal quota · CLI default'],
+    priority: ['Fast', '2× speed and higher usage · service_tier="priority"'],
+    ultrafast: ['Ultrafast', 'Fastest available responses · service_tier="ultrafast"'],
+  };
+  const speeds = cliCapabilities?.codex?.speedTiers || CODEX_SPEED_TIERS;
+  const speed = sr.codexSpeedTier;
+  const nextSpeed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
+  const speedTip = speeds.map((tier) => speedLabels[tier].join(' — ')).join(' | ');
+  const speedControl = `
+    <button type="button" class="hm-codex-bolt is-${speed}" data-action="set-roles-seg" data-roles-path="swarmRoles.codexSpeedTier"
+            data-val="${nextSpeed}" title="${esc(`Codex ${speedLabels[speed][0]}. ${speedTip}`)}"
+            aria-label="${esc(`Codex speed: ${speedLabels[speed][0]}${speeds.length > 1 ? `. Switch to ${speedLabels[nextSpeed][0]}` : ''}`)}"
+            ${busy || speeds.length < 2 ? 'disabled' : ''}>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9.4 1 3.2 9h4.2l-.8 6L13 6.7H8.7z"/></svg>
+    </button>`;
 
   return `
-      <section class="hm-card is-width-${cardWidth}" data-settings-section="guardrails" data-card-width="${cardWidth}" aria-label="Swarm Guardrails">
+      <section class="hm-card hm-project-guardrails" aria-label="Swarm Guardrails">
         <div class="hm-settings-card-head">
           <div>
-            <h2 class="hm-card-title hm-settings-heading">${renderSettingsGrip('Swarm Guardrails &amp; Effort Policy')} Swarm Guardrails &amp; Effort Policy ${renderInfoTip('Swarm Guardrails & Effort Policy', 'Set worker reasoning effort, Codex fast mode, and how HiveMind handles quota limits.')}</h2>
-            <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Worker effort, fast mode, quota reserves &amp; automatic reset wakeups</div>
+            <h3 class="hm-card-title">Swarm Guardrails &amp; Effort Policy ${renderInfoTip('Swarm Guardrails & Effort Policy', 'Set worker reasoning effort, Codex speed, and quota limits for this project.')}</h3>
           </div>
           <div class="hm-settings-card-head-right">
-            ${renderCardWidthToggle('guardrails', cardWidth, busy, renderInfoTip)}
+            <span class="hm-mini-chip ${customized ? 'amber' : ''}">${customized ? 'Custom' : 'Inherited'}</span>
+            ${customized ? `<button type="button" class="hm-btn" data-action="reset-project-guardrails" ${busy ? 'disabled' : ''}>Reset to defaults</button>` : ''}
           </div>
         </div>
 
         <div class="hm-threshold-block hm-settings-effort">
           <span class="hm-field-label">Worker Effort by Provider ${renderInfoTip("Worker Effort by Provider", "Set the default reasoning effort for each worker provider. Higher effort can use more time and quota.")}</span>
-          ${Object.entries(PROVIDER_EFFORTS).map(([provider, tiers]) => `
+          ${Object.entries(PROVIDER_EFFORTS).map(([provider, defaults]) => {
+            const tiers = cliCapabilities?.[provider]?.efforts || defaults;
+            const [source, tip] = sources[cliCapabilities?.[provider]?.source] || sources.fallback;
+            return `
             <div class="hm-threshold-head">
-              <span>${effortProviders[provider]} ${renderInfoTip(`${effortProviders[provider]} Effort`, effortTips[provider])}</span>
+              <span class="hm-effort-provider">${effortProviders[provider]} <span class="hm-effort-source" title="${tip}">${source}</span></span>
               <div class="hm-effort-controls">
+                ${provider === 'codex' ? speedControl : ''}
                 <div class="hm-prio-seg" role="group" aria-label="${effortProviders[provider]} effort">
                   ${tiers.map((tier) => {
                     const selected = sr.providerEfforts[provider] === tier;
@@ -554,10 +549,10 @@ export function renderGuardrailsCard({
                               data-val="${tier}" aria-pressed="${selected}" ${busy ? 'disabled' : ''}>${effortLabels[tier]}</button>`;
                   }).join('')}
                 </div>
-                ${provider === 'codex' ? fastModeControl : ''}
+                ${provider === 'codex' ? renderInfoTip('Codex speed', `Active: ${speedLabels[speed].join(' — ')}. ${speedTip}. ${sources[cliCapabilities?.codex?.speedSource]?.[1] ?? sources.fallback[1]}`) : ''}
               </div>
             </div>
-          `).join('')}
+          `; }).join('')}
         </div>
 
         <div class="hm-threshold-block hm-settings-reserve">
@@ -569,7 +564,7 @@ export function renderGuardrailsCard({
           <div class="hm-range-row">
             <input class="hm-range" type="range" min="50" max="95" step="1" value="${reservePct}"
                    data-action="range-roles" data-roles-path="swarmRoles.queenReservePct"
-                   aria-label="Queen Bee 5h Quota Reserve">
+                   aria-label="Queen Bee 5h Quota Reserve" ${busy ? 'disabled' : ''}>
           </div>
           <div style="font-size:11px;color:var(--muted)">${queenName ? `Reserves the top ${100 - reservePct}% of ${esc(queenName)}’s 5h window for Queen Bee sign-off.` : 'Reserve sign-off headroom for the active Queen Bee.'}</div>
         </div>
@@ -582,15 +577,15 @@ export function renderGuardrailsCard({
           <div class="hm-range-row">
             <input class="hm-range" type="range" min="85" max="100" step="1" value="${hardCapPct}"
                    data-action="range-roles" data-roles-path="swarmRoles.hardQuotaCapPct"
-                   aria-label="Hard Auto-Skip Quota Cap">
+                   aria-label="Hard Auto-Skip Quota Cap" ${busy ? 'disabled' : ''}>
           </div>
           <div style="font-size:11px;color:var(--muted)">Automatically skips any provider whose 5h or weekly window reaches ${hardCapPct}%.</div>
         </div>
 
         <div class="hm-season-toggle-item">
           <div style="min-width:0">
-            <div class="hm-field-label">Auto-Reset Wakeup ${renderInfoTip("Auto-Reset Wakeup", "When a provider hits its 5-hour or weekly cap, HiveMind schedules a background timer to resume queued tasks two minutes after the quota window resets.")}</div>
-            <div style="font-size:11px;color:var(--muted)">Automatically schedule a timer to resume queued work 2 minutes after quota reset</div>
+            <div class="hm-field-label">Auto-Reset Wakeup ${renderInfoTip("Auto-Reset Wakeup", "When a known 5-hour or weekly quota window resets, a waiting worker checks the quota and protocol before continuing.")}</div>
+            <div style="font-size:11px;color:var(--muted)">Recheck queued work at the provider’s next quota reset</div>
           </div>
           <button type="button" class="hm-toggle ${sr.autoResetWakeup !== false ? 'on' : ''}" role="switch"
                   aria-checked="${sr.autoResetWakeup !== false}" aria-label="Toggle Auto-Reset Wakeup"

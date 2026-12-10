@@ -9,8 +9,10 @@ import path from "node:path";
 import { writeFromUnifiedWindows, writeClaudeRateLimits } from "./hooks/rl_store.mjs";
 import { getProtocolReadPath, getSwarmStateReadPath, readJsonSafe } from "./lib/paths.mjs";
 import { findClaudeBinary, spawnCli } from "./lib/platform_probe.mjs";
+import { PROVIDER_EFFORTS, normalizeEffort } from "./lib/swarm_role_prefs.mjs";
+import { loadActiveRolesConfig } from "./lib/usage_core.mjs";
 
-const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
+const VALID_EFFORTS = new Set(PROVIDER_EFFORTS.claude);
 
 function readHiveProtocol() {
   const p = readJsonSafe(getProtocolReadPath(), null);
@@ -29,7 +31,7 @@ function requireVal(argv, i, flag) {
 function parseArgs(argv) {
   const o = {
     model: "claude-opus-5-5",
-    effort: "medium",
+    effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
     log: "",
@@ -53,10 +55,9 @@ function parseArgs(argv) {
     else if (a === "--force-manual") o.forceManual = true;
     else if (a.startsWith("--")) throw new Error(`Unknown flag: ${a}`);
   }
-  const EFFORT_ALIASES = { l: "low", low: "low", m: "medium", med: "medium", medium: "medium", h: "high", high: "high", x: "xhigh", extra: "xhigh", xhigh: "xhigh" };
-  o.effort = EFFORT_ALIASES[String(o.effort || "").toLowerCase()] || o.effort;
-  if (!VALID_EFFORTS.has(o.effort)) {
-    throw new Error(`Invalid --effort '${o.effort}' (expected low|med|medium|high|extra|xhigh)`);
+  if (o.effort !== undefined) o.effort = normalizeEffort(o.effort);
+  if (o.effort !== undefined && !VALID_EFFORTS.has(o.effort)) {
+    throw new Error(`Invalid --effort '${o.effort}' (expected ${[...VALID_EFFORTS].join("|")})`);
   }
   return o;
 }
@@ -90,6 +91,7 @@ if (!opts.promptFile || !fs.existsSync(opts.promptFile)) {
 }
 
 const promptText = fs.readFileSync(opts.promptFile, "utf8");
+opts.effort ??= loadActiveRolesConfig().swarmRoles.providerEfforts.claude;
 if (opts.log) {
   fs.mkdirSync(path.dirname(opts.log), { recursive: true });
   fs.writeFileSync(opts.log, `[start] model=${opts.model} effort=${opts.effort} readOnly=${opts.readOnly}\n`, "utf8");

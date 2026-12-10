@@ -15,9 +15,9 @@ const cmd = (args[0] || 'status').toLowerCase();
 function usageExit(code = 1) {
   console.error([
     'Usage: node usage_budget.mjs <command> [args]',
-    '  route <worker|head|queen|review|code|verify> [--cli-only] [--json]',
-    '  pick <worker|head|queen|review|code|verify> [--cli-only]',
-    '  status [--json]',
+    '  route <worker|head|queen|review|code|verify> [--cli-only] [--project=<id>] [--json]',
+    '  pick <worker|head|queen|review|code|verify> [--cli-only] [--project=<id>]',
+    '  status [--project=<id>] [--json]',
     '  set <gemini|gemini_carbon|codex|codex_sol|claude|gclaude|fable> <BURN|NORMAL|SAVE>',
     '  set-order <id1,id2,...>',
     '  set-queen <provider>',
@@ -29,11 +29,12 @@ function usageExit(code = 1) {
 try {
   const asJson = args.includes('--json');
   const cliOnly = args.includes('--cli-only');
+  const projectId = args.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
   const positional = args.slice(1).filter((a) => !a.startsWith('--'));
 
   if (cmd === 'pick') {
     const role = positional[0] || 'worker';
-    const picked = pickRole(role, { cliOnly });
+    const picked = pickRole(role, { cliOnly, projectId });
     if (!picked) {
       process.exit(2);
     }
@@ -43,17 +44,18 @@ try {
 
   if (cmd === 'route') {
     const role = positional[0] || 'worker';
-    const r = routeRole(role, Date.now(), { cliOnly });
+    const r = routeRole(role, Date.now(), { cliOnly, projectId });
     if (asJson) {
       console.log(JSON.stringify(r, null, 2));
     } else if (r.ok) {
       const wk = typeof r.weeklyPct === 'number' ? `${r.weeklyPct.toFixed(1)}%` : 'switch-only';
       const h5 = typeof r.fiveHourPct === 'number' ? `${r.fiveHourPct.toFixed(1)}%` : 'n/a';
-      console.log(`ROUTE[${r.role}] => ${r.provider} (${r.modelLabel}, effort=${r.effort}, priority=${r.priority}, wk=${wk}, 5h=${h5})`);
+      console.log(`ROUTE[${r.role}] => ${r.provider} (${r.modelLabel}, effort=${r.effort}${r.serviceTier ? `, tier=${r.serviceTier}` : ''}, priority=${r.priority}, wk=${wk}, 5h=${h5})`);
       if (r.alternatives.length > 0) console.log(`  alternatives: ${r.alternatives.join(', ')}`);
       if (r.skipped.length > 0) console.log(`  skipped: ${r.skipped.map((s) => `${s.id}:${s.reason}`).join(' | ')}`);
     } else {
       console.log(`ROUTE[${r.role}] => BLOCKED: ${r.reason}`);
+      if (r.wakeAt) console.log(`  next quota wakeup: ${new Date(r.wakeAt).toISOString()}`);
       if (r.skipped.length > 0) console.log(`  skipped: ${r.skipped.map((s) => `${s.id}:${s.reason}`).join(' | ')}`);
       process.exit(2);
     }
@@ -61,7 +63,7 @@ try {
   }
 
   if (cmd === 'status' || cmd === 'json') {
-    const snap = buildUsageSnapshot();
+    const snap = buildUsageSnapshot(Date.now(), { projectId });
     if (asJson || cmd === 'json') {
       console.log(JSON.stringify(snap, null, 2));
     } else {
@@ -73,6 +75,9 @@ try {
         console.log(`  ${p.id.padEnd(14)} [${p.priority.padEnd(6)}] ${p.name.padEnd(18)} ${bars}${p.resetUsed ? ' (reset-used)' : ''}`);
       }
       console.log(`Routes: worker=${snap.routes.worker.provider || 'BLOCKED'} | head=${snap.routes.head.provider || 'BLOCKED'} | review=${snap.routes.review.provider || 'BLOCKED'}`);
+      for (const [provider, capability] of Object.entries(snap.cliCapabilities)) {
+        console.log(`  ${provider} effort: ${capability.efforts.join(', ')} (${capability.source})${capability.speedTiers ? ` | speed: ${capability.speedTiers.join(', ')}` : ''}`);
+      }
     }
     process.exit(0);
   }

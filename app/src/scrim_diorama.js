@@ -1,9 +1,8 @@
 // HiveMind v3.7 — 100% Native PixiJS v8 WebGL2 Inspector Scrim Diorama & Arcade Host
-// ZERO CPU 2D overlay canvas! ZERO per-frame `createRadialGradient()`! ZERO snow in dedicated arcade games!
 // Strictly runs ONLY while the Worker & Review Inspector Drawer is open (0% idle GPU/CPU when closed; pauses on document.hidden).
 //
 // Features:
-//   - Layer 0+1: GPU Bloom + Instanced 5,632-dot 3D Topographic Wave Shader (5 randomized presets)
+//   - Standalone Topographic Wave and MilkDrop, with WebGL2 and Canvas2D rendering
 //   - Layer 2 (`weatherLayer`): 100% WebGL2 6-season snowpack/leaves/petals/fireflies + pooled Sprite critters + Critter Hop runner
 //     (Visible ONLY in `Seasonal Diorama` and `Critter Hop` — hidden cleanly in all 6 dedicated full-area games!)
 //   - Layer 3 (`arcadeLayer`): 6 full-area themed WebGL2 games (`Space Cadet Pinball`, `Neon Brick Breaker`,
@@ -13,7 +12,8 @@
 import { Graphics, Sprite, Text } from 'pixi.js';
 import { createScrimCritters } from './scrim_critters.js';
 import { createPixiScrimGpu } from './scrim_pixi_gpu.js';
-import { ARCADE_MODES, createScrimArcade } from './scrim_arcade.js';
+import { ARCADE_MODES, createScrimArcade, isScrimVisualizer } from './scrim_arcade.js';
+import { createScrimVisualizer } from './scrim_visualizer.js';
 import { createSpritePool, clamp } from './games/arcade_common.js';
 
 const COL_W = 4;
@@ -173,6 +173,7 @@ function smoothstep(edge0, edge1, x) {
 
 export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isReducedMotion, isInspectorOpen, playScrimPearlWave, stopScrimPearlWave, onArcadeStateChange }) {
   const pixiGpu = createPixiScrimGpu();
+  const visualizer = createScrimVisualizer();
   let hudEl = null;
   let hudRefs = null;
   let dropdownOpen = false;
@@ -208,13 +209,9 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   let wavePresetIdx = -1;
   let wavePreset = WAVE_PRESETS[0];
-  let waveSeed = { offA: 0, offB: 0, spin: 1, fxA: 3.1, fyA: 2.15, fxB: 2.25, fyB: 3.4, c1x: 0.34, c1y: 0.54, c2x: 0.72, c2y: 0.36 };
-  let wavePhase = 0;
-  let waveEnv = 0;
   let startTime = null;
   let lastTime = null;
   let closeStartTime = null;
-  let closeStartEnv = 0.45;
   let closeDur = 360;
 
   let cols = 0;
@@ -301,10 +298,15 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       pickFreshWavePreset();
       waveRippleBoost = 0.35;
     }
-    if (pixiGpu.isReady()) {
+    if (isScrimVisualizer(valid)) pixiGpu.hide();
+    else {
+      visualizer.hide();
+      preparePixi();
+    }
+    if (pixiGpu.isReady() && !isScrimVisualizer(valid)) {
       const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
       arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
-      const dedicated = valid !== 'diorama' && valid !== 'wave' && valid !== 'hop';
+      const dedicated = valid !== 'diorama' && valid !== 'hop';
       const showWeather = valid === 'diorama' || valid === 'hop';
       if (arcadeLayer) arcadeLayer.visible = dedicated;
       if (weatherLayer) weatherLayer.visible = showWeather;
@@ -322,16 +324,13 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       arcade.setMode(valid, W, H);
     }
     updateHud();
-    onArcadeStateChange?.(valid !== 'diorama' && valid !== 'wave');
+    onArcadeStateChange?.(arcade.isInteractiveMode());
   }
 
   function selectArcadeMode(nextId) {
     const valid = ARCADE_MODES.some((m) => m.id === nextId) ? nextId : 'diorama';
     const changed = valid !== arcadeModeId;
-    arcadeModeId = valid;
     setDropdownOpen(false);
-    updateHud();
-    if (valid !== 'diorama' && valid !== 'wave') onArcadeStateChange?.(true);
 
     if (changed && mode === 'open' && !isReducedMotion() && typeof playScrimPearlWave === 'function' && W > 40 && H > 40) {
       playScrimPearlWave({
@@ -339,9 +338,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         h: H,
         durationMs: 600,
         onPeak: () => {
-          if (mode === 'open' && arcadeModeId === valid) {
-            applyArcadeModeImmediate(valid, false);
-          }
+          if (mode === 'open') applyArcadeModeImmediate(valid, false);
         },
       });
     } else {
@@ -533,20 +530,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
     wavePresetIdx = nextIdx;
     wavePreset = WAVE_PRESETS[wavePresetIdx];
-    waveSeed = {
-      offA: Math.random() * TWO_PI,
-      offB: Math.random() * TWO_PI,
-      spin: Math.random() < 0.5 ? 1 : -1,
-      fxA: 2.7 + Math.random() * 0.9,
-      fyA: 1.9 + Math.random() * 0.7,
-      fxB: 1.9 + Math.random() * 0.8,
-      fyB: 2.9 + Math.random() * 0.9,
-      c1x: 0.22 + Math.random() * 0.24,
-      c1y: 0.36 + Math.random() * 0.30,
-      c2x: 0.58 + Math.random() * 0.26,
-      c2y: 0.24 + Math.random() * 0.34,
-    };
-    wavePhase = (Date.now() % 6283) / 1000;
   }
 
   function readScrimBounds() {
@@ -627,7 +610,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     }
     hudEl.style.display = 'flex';
     hudEl.style.maxWidth = `${Math.max(220, W - 28)}px`;
-    const isGameActive = arcadeModeId !== 'diorama' && arcadeModeId !== 'wave';
+    const isGameActive = arcade.isInteractiveMode();
     const hudH = hudEl.offsetHeight || 48;
     hudEl.style.setProperty('--hud-dock-y', `${Math.max(0, Math.round(H - hudH - 28))}px`);
     hudEl.classList.toggle('is-top-dock', isGameActive);
@@ -711,7 +694,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     dpr = nDpr;
     activeSeasonKey = season;
 
-    if (pixiGpu.isReady()) {
+    if (pixiGpu.isReady() && !isScrimVisualizer(arcadeModeId)) {
       pixiGpu.resize(W, H, dpr);
       pixiGpu.show();
     }
@@ -1298,7 +1281,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
       // Jitter-clamped true monotonic frame delta (eliminates EMA beat/judder on 60/120/144Hz displays!)
       const arcadeDt = Math.min(0.033, Math.max(0.001, rawDtMs / 1000));
-      if (arcadeModeId !== 'diorama' && arcadeModeId !== 'wave') {
+      if (arcade.isInteractiveMode()) {
         if (arcadeWarmupFrames > 0) arcadeWarmupFrames -= 1;
         else if (rawDtMs > maxArcadeFrameDtMs) maxArcadeFrameDtMs = rawDtMs;
       }
@@ -1323,7 +1306,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       if (wallGap > 0.8 && activeSeasonKey !== 'off') applyElapsedFill(activeSeasonKey, Math.min(wallGap, 180));
       if (nowWall - lastPersistMs >= 3000) savePackState();
 
-      let sweepCenter = null;
       let sceneAlpha = 1;
 
       if (mode === 'open') {
@@ -1331,32 +1313,25 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         const SURGE_MS = 520;
         if (elapsedMs < SURGE_MS) {
           const u = elapsedMs / SURGE_MS;
-          waveEnv = Math.min(smoothstep(0.0, 0.34, u) * 0.86, 0.46 + 0.40 * (1 - smoothstep(0.34, 1.0, u)));
-          wavePhase += dt * (1.28 - 0.86 * smoothstep(0.25, 1.0, u));
           sceneAlpha = smoothstep(0.0, 0.65, u);
-        } else {
-          waveEnv = 0.45 + 0.045 * Math.sin(((elapsedMs - SURGE_MS) / 1000) * 0.86);
-          wavePhase += dt * 0.40;
-          sceneAlpha = 1;
         }
       } else {
         if (closeStartTime === null) closeStartTime = now;
         const cT = Math.min(1, (now - closeStartTime) / closeDur);
         const fade = 1 - smoothstep(0.0, 1.0, cT);
-        waveEnv = closeStartEnv * fade;
         sceneAlpha = fade;
-        wavePhase -= dt * 1.35;
-        sweepCenter = 0.85 - 1.15 * cT;
         if (cT >= 1) { stop(); return; }
       }
 
-      const isDark = document.documentElement.dataset.theme !== 'light';
-
-      if (pixiGpu.isReady()) {
+      if (isScrimVisualizer(arcadeModeId)) {
+        visualizer.draw({
+          id: arcadeModeId, w: W, h: H, dpr, dt: dt * (1 + waveRippleBoost * 1.3), frameMs: rawDtMs, alpha: sceneAlpha,
+          variation: wavePresetIdx * 1.37,
+        });
+      } else if (pixiGpu.isReady()) {
         const { weatherLayer, arcadeLayer } = pixiGpu.getLayers();
         const textures = pixiGpu.getTextures();
         const dedicatedGame = arcade.isDedicatedGame();
-        const isWaveMode = arcadeModeId === 'wave';
         const showWeather = arcadeModeId === 'diorama' || arcadeModeId === 'hop';
 
         if (dedicatedGame) {
@@ -1364,10 +1339,6 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
           if (weatherLayer) weatherLayer.visible = false;
           arcade.stepAndRender(arcadeDt, W, H, arcadeLayer, textures, pixiGpu.bakePixelTexture);
           if (arcadeLayer) arcadeLayer.alpha = sceneAlpha;
-        } else if (isWaveMode) {
-          // Standalone Topographic Wave mode: pure 5,632-dot 3D wave + caustic bloom, ZERO snow!
-          if (arcadeLayer) arcadeLayer.visible = false;
-          if (weatherLayer) weatherLayer.visible = false;
         } else if (showWeather) {
           // Pure Seasonal Diorama / Critter Hop: snowpack, weather & critters with ZERO dot-wave behind it!
           if (arcadeLayer) arcadeLayer.visible = false;
@@ -1379,22 +1350,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
           stepAndRenderRunnerPixi(runner.active ? arcadeDt : dt, sceneAlpha);
         }
 
-        const effectiveWaveEnv = isWaveMode
-          ? Math.min(0.95, waveEnv * 1.15 + waveRippleBoost * 0.45)
-          : 0;
-        if (isWaveMode && waveRippleBoost > 0) {
-          wavePhase += dt * waveRippleBoost * 1.9;
-        }
-
-        pixiGpu.renderFrame({
-          presetIdx: Math.max(0, wavePresetIdx),
-          seed: waveSeed,
-          phase: wavePhase,
-          env: effectiveWaveEnv,
-          isDark: dedicatedGame ? true : isDark,
-          sweepCenter,
-          showBgWave: isWaveMode,
-        });
+        pixiGpu.renderFrame();
       }
 
       const jsMs = performance.now() - jsStart;
@@ -1406,6 +1362,20 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         rafId = requestAnimationFrame(tick);
       }
     }
+  }
+
+  function preparePixi() {
+    if (isScrimVisualizer(arcadeModeId) || pixiGpu.hasFailed()) return;
+    const show = () => {
+      if (mode === 'idle' || isScrimVisualizer(arcadeModeId)) return;
+      pixiGpu.resize(W, H, dpr);
+      pixiGpu.show();
+      ensurePixiWeatherPools();
+      const { arcadeLayer } = pixiGpu.getLayers();
+      arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
+    };
+    if (pixiGpu.isReady()) show();
+    else void pixiGpu.init(W, H, dpr).then((ok) => { if (ok) show(); });
   }
 
   function start() {
@@ -1430,23 +1400,8 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
     else critters.reset();
 
-    if (pixiGpu.isReady()) {
-      pixiGpu.resize(W, H, dpr);
-      pixiGpu.show();
-      ensurePixiWeatherPools();
-      const { arcadeLayer } = pixiGpu.getLayers();
-      arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
-    } else if (!pixiGpu.hasFailed()) {
-      void pixiGpu.init(W, H, dpr).then((ok) => {
-        if (ok && mode !== 'idle') {
-          pixiGpu.resize(W, H, dpr);
-          pixiGpu.show();
-          ensurePixiWeatherPools();
-          const { arcadeLayer } = pixiGpu.getLayers();
-          arcade.mount(arcadeLayer, pixiGpu.getTextures(), pixiGpu.bakePixelTexture);
-        }
-      });
-    }
+    if (isScrimVisualizer(initialMode)) pixiGpu.hide();
+    else { visualizer.hide(); preparePixi(); }
 
     updateHud();
     if (rafId === null && !document.hidden) {
@@ -1456,13 +1411,12 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
   function dismiss(duration = 360) {
     stopScrimPearlWave?.();
-    if (mode === 'idle' || isReducedMotion()) { stop(); return; }
+    if (mode === 'idle' || arcadeModeId === 'milkdrop' || isReducedMotion()) { stop(); return; }
     savePackState();
     stopRunner();
     setDropdownOpen(false);
     mode = 'closing';
     closeDur = duration;
-    closeStartEnv = Math.max(0.28, waveEnv || 0.45);
     closeStartTime = null;
     lastTime = null;
     if (hudEl) hudEl.style.display = 'none';
@@ -1477,13 +1431,13 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     startTime = null;
     lastTime = null;
     closeStartTime = null;
-    waveEnv = 0;
     setDropdownOpen(false);
     stopRunner();
     critters.reset();
     arcadeModeId = 'diorama';
     arcade.setMode('diorama', W, H);
     pixiGpu.hide();
+    visualizer.hide();
     if (hudEl) hudEl.style.display = 'none';
     onArcadeStateChange?.(false);
   }
@@ -1510,14 +1464,9 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         if (mode !== 'open') return;
         syncSizeAndField(true);
         if (activeSeasonKey === 'off' && arcadeModeId === 'diorama') {
-          arcadeModeId = 'wave';
-          arcade.setMode('wave', W, H);
-          pickFreshWavePreset();
-          updateHud();
+          applyArcadeModeImmediate('wave');
         } else if (activeSeasonKey !== 'off' && arcadeModeId === 'wave') {
-          arcadeModeId = 'diorama';
-          arcade.setMode('diorama', W, H);
-          updateHud();
+          applyArcadeModeImmediate('diorama');
         }
         if (getCrittersEnabled() && activeSeasonKey !== 'off') critters.seedOpeningCast(W, H, activeSeasonKey);
         else critters.reset();
@@ -1533,8 +1482,8 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
   // Expose lightweight read-only perf & playtest diagnostics for automated verification
   if (typeof window !== 'undefined') {
     window.__hivemindScrimDiag = () => ({
-      renderer: pixiGpu.isReady() ? 'pixi-webgl2' : 'uninitialized',
-      cpuOverlay2D: false,
+      renderer: isScrimVisualizer(arcadeModeId) ? visualizer.getRenderer() : (pixiGpu.isReady() ? 'pixi-webgl2' : 'uninitialized'),
+      cpuOverlay2D: isScrimVisualizer(arcadeModeId) && visualizer.getRenderer() === 'canvas2d-fallback',
       mode: arcadeModeId,
       wavePreset: wavePreset?.id || 'swell',
       dropdownOpen,
@@ -1544,13 +1493,13 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       maxFrameDtMs: Number(maxArcadeFrameDtMs.toFixed(2)),
       showBgWave: arcadeModeId === 'wave',
       bgWaveHidden: arcadeModeId !== 'wave',
-      weatherVisible: pixiGpu.isReady() ? Boolean(pixiGpu.getLayers().weatherLayer?.visible) : false,
-      movingFlakes: lastMovingFlakes,
-      sprayCount: spray.length,
+      weatherVisible: !isScrimVisualizer(arcadeModeId) && pixiGpu.isReady() && Boolean(pixiGpu.getLayers().weatherLayer?.visible),
+      movingFlakes: isScrimVisualizer(arcadeModeId) ? 0 : lastMovingFlakes,
+      sprayCount: isScrimVisualizer(arcadeModeId) ? 0 : spray.length,
       plowCarveTotal: Number(plowCarveTotal.toFixed(2)),
       scrimW: W,
       scrimH: H,
-      hudTopDock: arcadeModeId !== 'diorama' && arcadeModeId !== 'wave',
+      hudTopDock: arcade.isInteractiveMode(),
       runnerActive: runner.active,
       runnerX: Math.round(runner.x),
       pinballStats: arcade.getPinballStats(),
@@ -1567,6 +1516,10 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
       const nx = ev.clientX;
       const ny = ev.clientY;
       const inside = nx >= 0 && nx <= W && ny >= 0 && ny <= H;
+      if (isScrimVisualizer(arcadeModeId)) {
+        visualizer.point(nx / W, 1 - ny / H, inside);
+        return;
+      }
       arcade.onPointerMove(nx, ny, inside);
       if (activeSeasonKey === 'off' || arcadeModeId === 'wave' || arcade.isDedicatedGame()) return;
       if (!inside) { mouse.active = false; return; }
@@ -1611,6 +1564,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
 
     window.addEventListener('mouseleave', () => {
       mouse.active = false;
+      visualizer.point(0, 0, false);
       arcade.onPointerMove(-1, -1, false);
       arcade.onPointerUp();
     }, { passive: true });
@@ -1634,6 +1588,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
         arcade.onKeyDown(ev);
         return;
       }
+      if (arcadeModeId === 'milkdrop') return;
       if (ev.code === 'Space' || (runner.active && (ev.key === 'ArrowUp' || ev.key === 'w' || ev.key === 'W'))) {
         ev.preventDefault();
         jumpRunner();
@@ -1664,7 +1619,7 @@ export function createInspectorScrimDiorama({ getSeason, getCrittersEnabled, isR
     stopRunner,
     selectArcadeMode,
     getArcadeMode: () => arcadeModeId,
-    isArcadePlaying: () => mode === 'open' && arcadeModeId !== 'diorama' && arcadeModeId !== 'wave',
+    isArcadePlaying: () => mode === 'open' && arcade.isInteractiveMode(),
     isArcadeCapturingPointer: () => arcadeModeId !== 'diorama' || dropdownOpen,
     getPreset: () => wavePreset,
     isActive: () => mode !== 'idle',

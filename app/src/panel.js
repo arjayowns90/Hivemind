@@ -2,6 +2,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextp
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
 import { createFloatingQueenBee } from './floating_queen_bee.js';
 import { arcadeBeeHue, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
+import { formatModelDisplayName, getBeeScore, getProjectStatus } from './bee_status.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
 import {
   DEFAULT_SETTINGS_SECTION_ORDER,
@@ -313,9 +314,14 @@ function patchRolesConfig(dotPath, value) {
   const [sec, key, provider] = parts;
   if (!sec || !key || parts.length > 3 || (provider && key !== 'providerEfforts')) return;
   const change = { [key]: provider ? { [provider]: value } : value };
+  saveProjectGuardrails({ [sec]: change });
+}
+
+function saveProjectGuardrails(patch, resetSwarmRoles = false) {
+  if (!projectSettingsId || busy) return;
+  const projectId = projectSettingsId;
   settingsStatus = 'Saving…';
-  render();
-  void runTool('app_set_roles_config', { patch: { [sec]: change } }).then((res) => {
+  void runTool('app_set_roles_config', { projectId, patch, resetSwarmRoles }).then((res) => {
     settingsStatus = res.ok ? 'Saved · swarm routing updated' : (res.error || 'Could not update setting.');
     render();
   });
@@ -1092,17 +1098,7 @@ function modelDotColor(model, provider) {
 }
 
 function cleanModelName(model, provider) {
-  const raw = String(model || '').trim();
-  if (!raw) {
-    if (provider === 'codex') return 'GPT-6.2-Astra';
-    if (provider === 'codex_sol') return 'GPT-6.2-Sol';
-    if (provider === 'claude') return 'Claude Opus 5.5';
-    if (provider === 'gemini_carbon') return 'Gemini 4 Carbon';
-    if (provider === 'fable') return 'Claude Fable';
-    if (provider === 'gclaude') return 'Google Claude';
-    return 'Gemini 4 Neon';
-  }
-  return raw.replace(/\s*\(Escalated\)\s*$/i, '').trim();
+  return formatModelDisplayName(model, provider);
 }
 
 function providerEffortTag(p) {
@@ -1313,14 +1309,6 @@ function getBrandStatus(swarm) {
       tipBody: 'End Now protocol is active — all worker processes are halted.',
     };
   }
-  if (failed > 0) {
-    return {
-      cls: 'is-halted',
-      label: 'Needs Attention',
-      tipTitle: 'HiveMind · Needs Attention',
-      tipBody: `${failed} failed ${failed === 1 ? 'worker needs' : 'workers need'} attention.`,
-    };
-  }
   if (proto === 'wind_down') {
     return {
       cls: 'is-wind',
@@ -1335,6 +1323,22 @@ function getBrandStatus(swarm) {
       label: 'Active',
       tipTitle: 'HiveMind · Active',
       tipBody: `${working} ${working === 1 ? 'worker is' : 'workers are'} actively building or verifying right now.`,
+    };
+  }
+  if (gCounts.queued > 0) {
+    return {
+      cls: 'is-wind',
+      label: 'Queued',
+      tipTitle: 'HiveMind · Queued',
+      tipBody: `${gCounts.queued} queued ${gCounts.queued === 1 ? 'worker' : 'workers'}.`,
+    };
+  }
+  if (failed > 0) {
+    return {
+      cls: 'is-halted',
+      label: 'Needs Attention',
+      tipTitle: 'HiveMind · Needs Attention',
+      tipBody: `${failed} failed ${failed === 1 ? 'worker needs' : 'workers need'} attention.`,
     };
   }
   return {
@@ -1379,9 +1383,9 @@ function renderSidebar(swarm) {
             ${projects.length > 0 ? projects.map((p) => {
               const isSelected = activeNav === 'project' && p.id === swarm.activeProjectId;
               const isBuzzing = (p.activeWorkers || 0) > 0;
-              const status = p.issuesCount > 0 ? 'attention' : (isBuzzing ? 'active' : 'idle');
+              const status = getProjectStatus(p, swarm.protocol);
               const showFolder = p.folder && p.folder.toLowerCase() !== String(p.name || '').toLowerCase() && (isSelected || projects.length === 1);
-              const tip = [p.name, p.path || p.folder, `${p.totalWorkers ?? 0} workers`].filter(Boolean).join(' · ');
+              const tip = [p.name, p.path || p.folder, `${p.totalWorkers ?? 0} workers`, p.failedWorkers > 0 ? `${p.failedWorkers} failed` : ''].filter(Boolean).join(' · ');
               return `
                 <div class="hm-proj-item" role="listitem">
                 <button class="hm-proj-row ${isSelected ? 'active' : ''}"
@@ -1556,7 +1560,7 @@ function renderTopBar(swarm, meta) {
   } else if (activeNav === 'settings') {
     leftHtml = `
       <div class="hm-topbar-title-row"><h1 class="hm-topbar-title">Settings</h1></div>
-      <div class="hm-stage-sub">Global appearance, workspace layout &amp; swarm preferences</div>`;
+      <div class="hm-stage-sub">Global appearance and workspace layout</div>`;
   } else {
     const activeProj = (swarm.projects || []).find((p) => p.id === swarm.activeProjectId) || (swarm.projects || [])[0];
     const projName = activeProj?.name || 'Workspace';
@@ -1885,8 +1889,9 @@ function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLim
         ${sliced.map((bee) => {
           const [stCls, stText] = statusDisplay(bee, targetScore);
           const rowNum = indexMap.get(bee.id) ?? '—';
-          const dotColor = modelDotColor(bee.model, bee.provider);
           const modelLabel = cleanModelName(bee.model, bee.provider);
+          const score = bee.status === 'done' && !bee.archivedFailure && ['approved', 'done'].includes(stCls) ? getBeeScore(bee) : null;
+          const stateLabel = stText === 'Pending' && bee.status === 'done' ? 'Done' : stText;
           const duration = bee.status === 'working' ? fmtElapsed(bee.elapsedSec) : fmtCompactDuration(bee.elapsedSec);
           const subLine = cleanSummaryText(bee.latestActivity || bee.summary || '');
           return `
@@ -1898,10 +1903,12 @@ function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLim
                 ${subLine ? `<span class="hm-stream-task-sub">${esc(subLine)}</span>` : ''}
               </span>
               <span class="hm-row-model" role="cell">
-                <span class="hm-dot" style="background:${dotColor}"></span>
-                <span style="overflow:hidden;text-overflow:ellipsis">${esc(modelLabel)}</span>
+                ${renderWorkerAvatar(bee, 23)}
+                <span>${esc(modelLabel)}</span>
               </span>
-              <span class="hm-row-status ${stCls}" role="cell">${esc(stText)}</span>
+              <span class="hm-row-status ${stCls}" role="cell">
+                ${esc(stateLabel)}${score === null ? '' : ` <span class="hm-row-score">${Math.round(score * 100) / 100}/10</span>`}
+              </span>
               <span class="hm-row-time" role="cell">${esc(duration)}</span>
             </button>`;
         }).join('')}
@@ -3082,12 +3089,21 @@ function renderModelActions(provider) {
             ${open ? 'aria-controls="hm-floating-dropdown"' : ''} ${busy ? 'disabled' : ''}>⋯</button>`;
 }
 
+const gearOutline = Array.from({ length: 8 }, (_, tooth) =>
+  [[-18, 7.35], [-12, 7.35], [-9, 10], [9, 10], [12, 7.35], [18, 7.35]].map(([offset, radius]) => {
+    const angle = (tooth * 45 + offset - 90) * Math.PI / 180;
+    return `${(12 + Math.cos(angle) * radius).toFixed(2)} ${(12 + Math.sin(angle) * radius).toFixed(2)}`;
+  })).flat().join('L');
+const projectGear = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+  <path fill="currentColor" fill-rule="evenodd" d="M${gearOutline}Z M8.65 12a3.35 3.35 0 1 0 6.7 0 3.35 3.35 0 1 0-6.7 0Z"/>
+</svg>`;
+
 function renderProjectSettingsButton(project, status) {
   return `<button type="button" class="${status ? `hm-proj-status is-${status}` : 'hm-icon-btn hm-project-gear'}"
                   data-action="open-project-settings" data-project-id="${esc(project.id)}"
                   aria-label="Open project settings for ${esc(project.name)}"
                   aria-haspopup="dialog" ${busy ? 'disabled' : ''}>
-            ${status ? '<span class="hm-proj-status-dot" aria-hidden="true"></span><span class="hm-proj-status-gear" aria-hidden="true">⚙︎</span>' : '⚙'}
+            ${status ? `<span class="hm-proj-status-dot" aria-hidden="true"></span><span class="hm-proj-status-gear">${projectGear}</span>` : projectGear}
           </button>`;
 }
 
@@ -3456,6 +3472,11 @@ function renderProjectSettings(usage, swarm, wf) {
             </div>
           </div>
         </div>
+          ${renderGuardrailsCard({
+            rolesConfig, providers, workflow: wf, usage, cliCapabilities: payload?.cliCapabilities || usage.cliCapabilities,
+            customized: Boolean(rolesConfig.projectOverrides?.[activeProj.id]?.swarmRoles),
+            busy, renderInfoTip, modelDotColor, esc,
+          })}
           ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: { active: diskProject }, busy, renderInfoTip, esc })}
         </div>
       </section>
@@ -3463,12 +3484,10 @@ function renderProjectSettings(usage, swarm, wf) {
 }
 
 // --- Settings Tab ---
-function renderSettingsView(usage, wf) {
-  const providers = usage.providers || [];
+function renderSettingsView() {
   const cardWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
   const appWidth = cardWidths.appearance;
   const sections = {
-    guardrails: renderGuardrailsCard({ rolesConfig, providers, workflow: wf, usage, cardWidth: cardWidths.guardrails, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
     layout: renderLayoutProfileCard({ uiPrefs, cardWidth: cardWidths.layout, busy, renderCustomDropdown, renderInfoTip, esc }),
     appearance: (() => {
         const autoSeasonKey = detectClockSeason(new Date());
@@ -4065,7 +4084,7 @@ function renderInspectorDrawer(bee, wf) {
           <div class="hm-drawer-meta">
             <span style="display:inline-flex;align-items:center;gap:5px;color:var(--text-soft);font-weight:550">
               <span class="hm-dot" style="background:${modelDotColor(bee.model, bee.provider)}"></span>
-              ${esc([bee.model, bee.provider].filter(Boolean).join(' · '))}
+              ${esc([cleanModelName(bee.model, bee.provider), bee.provider].filter(Boolean).join(' · '))}
             </span>
             <span>·</span>
             ${(() => {
@@ -4240,7 +4259,7 @@ function render() {
   if (activeNav === 'models') {
     mainStageBodyHtml = renderModelsView(usage, wf);
   } else if (activeNav === 'settings') {
-    mainStageBodyHtml = renderSettingsView(usage, wf);
+    mainStageBodyHtml = renderSettingsView();
   } else {
     const boardEntries = buildSwarmBoardEntries(swarm, nonQueenWorkers, wf);
     subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
@@ -4351,7 +4370,7 @@ function render() {
     if (uiPrefs.honeycombGraph !== false && activeNav === 'project' && projectSubTab === 'graph' && graphMode !== 'pipeline') {
       const hiveHost = document.getElementById('hm-hive-canvas-host');
       if (hiveHost) {
-        pixiHiveGraph.mount(hiveHost, { swarm, nonQueenWorkers, wf, selectedBeeId });
+        pixiHiveGraph.mount(hiveHost, { swarm, nonQueenWorkers, wf, selectedBeeId, animatedBees: uiPrefs.animatedBees });
       }
     } else {
       pixiHiveGraph.stop();
@@ -6481,6 +6500,10 @@ document.addEventListener('click', (e) => {
     const rPath = el.dataset.rolesPath;
     const val = el.dataset.val;
     if (rPath && val != null) patchRolesConfig(rPath, val);
+    return;
+  }
+  if (action === 'reset-project-guardrails') {
+    saveProjectGuardrails({}, true);
     return;
   }
   if (action === 'toggle-quick-decision') {

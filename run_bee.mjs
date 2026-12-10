@@ -10,45 +10,32 @@
  *          the task to the escalation model (--astra-model gpt-6.2-astra, --astra-effort high) with the attempt log.
  *       4. Flags needsNeonReview=true on completion so an independent reviewer & Queen Bee audit and sign off.
  *
- * Supports effort flags: low | med | medium | high | extra | xhigh (and shorthand /low /med /high /extra).
+ * Supports provider effort flags from low up to max (Claude) or ultra (Codex).
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   atomicWriteJson,
+  buildUsageSnapshot,
   detectCliBinaries,
   getClaudeLimitsPath,
   getClaudeLimitsWritePath,
+  loadActiveRolesConfig,
+  providerQuotaBlock,
   readUsageState,
 } from './lib/usage_core.mjs';
 import { readSwarmState, registerWorkspaceProject, updateSolLoopState, upsertBee } from './lib/swarm_core.mjs';
 import { spawnCli } from './lib/platform_probe.mjs';
-
-const EFFORT_ALIASES = {
-  l: 'low',
-  low: 'low',
-  m: 'medium',
-  med: 'medium',
-  medium: 'medium',
-  h: 'high',
-  high: 'high',
-  x: 'xhigh',
-  extra: 'xhigh',
-  xhigh: 'xhigh',
-};
-
-function normalizeEffort(val, fallback = 'medium') {
-  const clean = String(val || '').replace(/^\/+/, '').toLowerCase().trim();
-  return EFFORT_ALIASES[clean] || fallback;
-}
+import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, codexServiceTierArgs, normalizeEffort } from './lib/swarm_role_prefs.mjs';
 
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (['low', 'med', 'high', 'extra', 'l', 'm', 'h', 'x'].includes(k.replace(/^\/+/, '').toLowerCase()) && k.startsWith('/')) {
+    if (k.startsWith('/') && PROVIDER_EFFORTS.codex.includes(normalizeEffort(k))) {
       out.effort = normalizeEffort(k);
       continue;
     }
@@ -101,11 +88,47 @@ function checkGateAllowed(providerName) {
   if (swarm.protocol === 'wind_down' || swarm.protocol === 'end_now') {
     return { ok: false, code: 3, reason: `BLOCKED by HiveMind protocol=${swarm.protocol}` };
   }
-  const usageState = readUsageState();
-  if (usageState.providers?.[providerName]?.priority === 'SAVE') {
+  const { providers, rolesConfig, queen } = buildUsageSnapshot(Date.now(), { projectId });
+  const selected = providers.find((p) => p.id === providerName);
+  if (selected?.priority === 'SAVE' || providers.find((p) => p.id === provider)?.priority === 'SAVE') {
     return { ok: false, code: 2, reason: `BLOCKED by HiveMind SAVE lock on provider=${providerName}` };
   }
+  if (selected) {
+    const policy = rolesConfig.swarmRoles;
+    const queenPool = providers.find((p) => p.id === queen.providerId)?.quotaPool;
+    const sharesReserve = selected.quotaPool === 'claude' || (queenPool && queenPool !== 'switch-only' && queenPool === selected.quotaPool);
+    const block = providerQuotaBlock(selected, {
+      hardCapPct: policy.hardQuotaCapPct,
+      reservePct: !readOnly && sharesReserve ? policy.claudeQueenReservePct : Infinity,
+    });
+    if (block) return { ok: false, code: 2, reason: block.reason, wakeAt: policy.autoResetWakeup ? block.wakeAt : null };
+  }
   return { ok: true };
+}
+
+async function waitForGate(seat = providerId) {
+  let gate = checkGateAllowed(seat);
+  while (gate.wakeAt) {
+    const wakeAt = gate.wakeAt;
+    const summary = `${gate.reason} · waiting for quota reset at ${new Date(wakeAt).toISOString()}`;
+    saveBee({ id, title, provider, role, status: 'queued', pid: null, summary });
+    console.log(`[HiveMind] ${summary}`);
+    while (Date.now() < wakeAt) {
+      await delay(Math.min(5000, Math.max(0, wakeAt - Date.now())));
+      const state = readSwarmState();
+      if (state.projects?.[projectId]?.bees?.find((bee) => bee.id === id)?.status !== 'queued') {
+        return { ok: false, code: 3, reason: 'Queued quota wakeup cancelled' };
+      }
+      if (state.protocol === 'end_now' || state.protocol === 'wind_down') return checkGateAllowed(seat);
+      const currentProviders = readUsageState(projectId).providers;
+      if (!currentProviders[seat] || !loadActiveRolesConfig(projectId).swarmRoles.autoResetWakeup) {
+        return { ok: false, code: 2, reason: 'Quota wakeup disabled' };
+      }
+      if (currentProviders[seat].priority === 'SAVE' || currentProviders[provider]?.priority === 'SAVE') return checkGateAllowed(seat);
+    }
+    gate = checkGateAllowed(seat);
+  }
+  return gate;
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -114,9 +137,13 @@ const id = String(args.id || `bee-${Date.now()}`);
 const title = String(args.title || id);
 const role = String(args.role || 'worker');
 const cwd = String(args.cwd || process.cwd());
+let projectId;
 try {
-  registerWorkspaceProject(cwd, { activate: true });
+  projectId = registerWorkspaceProject(cwd, { activate: true })?.project?.id;
 } catch { /* non-fatal */ }
+projectId ??= readSwarmState().activeProjectId;
+const saveBee = (patch) => upsertBee(patch, projectId);
+const saveSolLoop = (patch) => updateSolLoopState(patch, projectId);
 const promptFile = args['prompt-file'] ? path.resolve(String(args['prompt-file'])) : null;
 const promptText = promptFile && fs.existsSync(promptFile)
   ? fs.readFileSync(promptFile, 'utf8')
@@ -133,8 +160,16 @@ if (!promptText.trim()) {
   process.exit(1);
 }
 
-const initialGate = checkGateAllowed(provider);
-if (!initialGate.ok) {
+const usageState = readUsageState(projectId);
+const model = provider === 'claude'
+  ? String(args.model || 'opus')
+  : String(args.model || 'gpt-6.2-sol');
+const seatForModel = (name) => provider === 'codex'
+  ? (/6\.2-sol/i.test(name) ? 'codex_sol' : 'codex')
+  : (/fable/i.test(name) ? 'fable' : 'claude');
+const providerId = seatForModel(model);
+const initialGate = checkGateAllowed(providerId);
+if (!initialGate.ok && !initialGate.wakeAt) {
   console.error(initialGate.reason);
   process.exit(initialGate.code);
 }
@@ -148,13 +183,17 @@ if (!binPath || !fs.existsSync(binPath)) {
 
 fs.mkdirSync(path.dirname(logPath), { recursive: true });
 
-const usageDefaults = readUsageState().workflow || {};
-const model = provider === 'claude'
-  ? String(args.model || 'opus')
-  : String(args.model || 'gpt-6.2-sol');
-const effort = normalizeEffort(args.effort, 'medium');
+const usageDefaults = usageState.workflow || {};
+const { swarmRoles } = loadActiveRolesConfig(projectId);
+const effort = args.effort == null ? swarmRoles.providerEfforts[provider] : normalizeEffort(args.effort);
 const astraModel = String(args['astra-model'] || 'gpt-6.2-astra');
-const astraEffort = normalizeEffort(args['astra-effort'], 'high');
+const astraEffort = args['astra-effort'] == null ? swarmRoles.providerEfforts[provider] : normalizeEffort(args['astra-effort']);
+const serviceTier = args['service-tier'] ?? (args.priority ? 'priority' : swarmRoles.codexSpeedTier);
+if (![effort, astraEffort].every((tier) => PROVIDER_EFFORTS[provider].includes(tier)) ||
+    (provider === 'codex' && !CODEX_SPEED_TIERS.includes(serviceTier))) {
+  console.error(`Invalid effort or service tier for ${provider}`);
+  process.exit(1);
+}
 const maxSolTries = Math.max(1, Number(args['max-sol-tries'] || usageDefaults.maxSelfLoopTries || 5));
 const maxEscalationTries = Math.max(1, Math.min(5, Number(args['max-escalation-tries'] || usageDefaults.maxEscalationTries || 3)));
 const queenFallback = ['orchestrate_only', 'take_over'].includes(usageDefaults.queenFallback) ? usageDefaults.queenFallback : 'orchestrate_only';
@@ -260,7 +299,8 @@ function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attempt
       spawnArgs = [
         'exec',
         '-m', runModel,
-        '-c', `model_reasoning_effort=${runEffort}`,
+        '-c', `model_reasoning_effort="${runEffort}"`,
+        ...codexServiceTierArgs(serviceTier),
         '-C', cwd,
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',
@@ -276,7 +316,7 @@ function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attempt
       windowsHide: true,
     });
 
-    upsertBee({
+    saveBee({
       id,
       title,
       model: modelDisplay,
@@ -330,6 +370,11 @@ function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attempt
 }
 
 async function main() {
+  const gate = await waitForGate();
+  if (!gate.ok) {
+    console.error(gate.reason);
+    process.exit(gate.code);
+  }
   if (!useSolLoop) {
     const res = await runSinglePass({
       runModel: model,
@@ -343,7 +388,7 @@ async function main() {
     });
     const firstLine = (res.lastAgentText || '').replace(/\s+/g, ' ').trim().slice(0, 220);
     const needsNeon = !readOnly && provider === 'codex' && res.exitCode === 0;
-    upsertBee({
+    saveBee({
       id,
       status: res.exitCode === 0 ? 'done' : 'failed',
       needsNeonReview: needsNeon,
@@ -363,9 +408,9 @@ async function main() {
   const attemptHistory = [];
 
   for (let attempt = 1; attempt <= maxSolTries; attempt++) {
-    const gate = checkGateAllowed(provider);
+    const gate = await waitForGate();
     if (!gate.ok) {
-      upsertBee({ id, status: 'stopped', summary: gate.reason });
+      saveBee({ id, status: 'stopped', summary: gate.reason });
       console.error(gate.reason);
       process.exit(gate.code);
     }
@@ -395,7 +440,7 @@ async function main() {
           rubricFooter,
         ].join('\n');
 
-    updateSolLoopState({
+    saveSolLoop({
       round: attempt,
       maxRounds: maxSolTries,
       targetScore,
@@ -422,7 +467,7 @@ async function main() {
     if (parsedScore !== null) bestSolScore = parsedScore;
     attemptHistory.push(`Try ${attempt}: exit=${res.exitCode}, selfScore=${parsedScore ?? 'n/a'} — ${lastReport.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
 
-    updateSolLoopState({
+    saveSolLoop({
       round: attempt,
       solScore: parsedScore,
       status: (parsedScore !== null && parsedScore >= targetScore) ? 'awaiting_neon' : 'running',
@@ -431,7 +476,7 @@ async function main() {
 
     if (res.exitCode === 0 && parsedScore !== null && parsedScore >= targetScore) {
       const firstLine = lastReport.replace(/\s+/g, ' ').trim().slice(0, 200);
-      upsertBee({
+      saveBee({
         id,
         status: 'done',
         solScore: parsedScore,
@@ -447,16 +492,16 @@ async function main() {
     }
   }
 
-  const escGate = checkGateAllowed(provider);
+  const escGate = await waitForGate(seatForModel(astraModel));
   if (!escGate.ok) {
-    upsertBee({ id, status: 'stopped', summary: escGate.reason });
+    saveBee({ id, status: 'stopped', summary: escGate.reason });
     console.error(escGate.reason);
     process.exit(escGate.code);
   }
 
   console.log(`[HiveMind] Exhausted ${maxSolTries}/${maxSolTries} tries (best SELF_SCORE=${bestSolScore ?? 'n/a'}/10 < ${targetScore}/10) — AUTO-ESCALATING "${id}" to ${astraModel} (${astraEffort})!`);
 
-  updateSolLoopState({
+  saveSolLoop({
     round: maxSolTries,
     maxRounds: maxSolTries,
     activeRunner: astraModel,
@@ -483,9 +528,9 @@ async function main() {
   let finalEscAttempt = 0;
 
   for (let escTry = 1; escTry <= maxEscalationTries; escTry++) {
-    const loopGate = checkGateAllowed(provider);
+    const loopGate = await waitForGate(seatForModel(astraModel));
     if (!loopGate.ok) {
-      upsertBee({ id, status: 'stopped', escalationAttempts: finalEscAttempt, maxEscalationAttempts: maxEscalationTries, summary: loopGate.reason });
+      saveBee({ id, status: 'stopped', escalationAttempts: finalEscAttempt, maxEscalationAttempts: maxEscalationTries, summary: loopGate.reason });
       console.error(loopGate.reason);
       process.exit(loopGate.code);
     }
@@ -528,7 +573,7 @@ async function main() {
         ? `[QUEEN FALLBACK: Step In & Take Over · up to ${maxQueenTries} Queen tries]`
         : '[ORCHESTRATE ONLY: Flagged for review/user after max tries]')
     : `[ESCALATED · AWAITING REVIEW >=${targetScore}/10]`;
-  upsertBee({
+  saveBee({
     id,
     status: escOk ? 'done' : 'failed',
     model: `${formatModelDisplay(provider, astraModel)} (Escalated)`,
@@ -544,7 +589,7 @@ async function main() {
       : `${fallbackTag} Auto-Escalator failed code=${astraRes?.exitCode ?? 1} — ${firstLine}`,
   });
 
-  updateSolLoopState({
+  saveSolLoop({
     round: maxSolTries,
     activeRunner: astraModel,
     solScore: astraScore ?? bestSolScore,

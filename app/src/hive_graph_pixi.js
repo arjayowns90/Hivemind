@@ -12,6 +12,7 @@
 
 import 'pixi.js/unsafe-eval';
 import { ARCADE_BEE_HUES, arcadeBeeHue, arcadeBeePixels } from './arcade_bee_avatar.js';
+import { recordedScore } from './bee_status.js';
 import {
   CanvasSource,
   Container,
@@ -29,6 +30,38 @@ const HEX_R = 86;
 const HEX_GAP = 11;
 const HEX_S = HEX_R + HEX_GAP / Math.sqrt(3);
 const SQRT3 = Math.sqrt(3);
+
+const BUBBLE_GLYPHS = {
+  '?': [6, 9, 2, 0, 2], '!': [2, 2, 2, 0, 2], '…': [0, 0, 0, 0, 21],
+  '✓': [0, 1, 10, 4, 0], '#': [5, 15, 5, 15, 5], '.': [0, 0, 0, 0, 2],
+  0: [6, 9, 9, 9, 6], 1: [2, 6, 2, 2, 7], 2: [6, 9, 2, 4, 15],
+  3: [14, 1, 6, 1, 14], 4: [2, 6, 10, 15, 2], 5: [15, 8, 14, 1, 14],
+  6: [7, 8, 14, 9, 6], 7: [15, 1, 2, 4, 4], 8: [6, 9, 6, 9, 6], 9: [6, 9, 7, 1, 14],
+};
+
+function drawPixelBubble(ctx, label, color) {
+  const w = Math.max(13, label.length * 6 + 5);
+  const box = (x, y, width, h, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, width, h);
+  };
+  box(1, 1, w - 2, 11, '#281e28');
+  box(0, 2, w, 9, '#281e28');
+  box(2, 0, w - 4, 11, '#2b202d');
+  box(2, 2, w - 4, 8, color);
+  box(1, 3, w - 2, 6, color);
+  box(4, 11, 5, 2, '#281e28');
+  box(4, 10, 3, 2, color);
+  box(4, 13, 2, 1, '#281e28');
+  const start = Math.floor((w - label.length * 6 + 1) / 2);
+  Array.from(label).forEach((char, index) => {
+    BUBBLE_GLYPHS[char]?.forEach((row, y) => {
+      for (let x = 0; x < 5; x++) {
+        if (row & (1 << (4 - x))) box(start + index * 6 + x, y + 3, 1, 1, '#281e28');
+      }
+    });
+  });
+}
 
 function escHtml(s) {
   return String(s ?? '')
@@ -372,6 +405,7 @@ export function createPixiHiveGraph({
   let labelSource = null;
   let labelTexture = null;
   let labelSprite = null;
+  let bubbleLayer = null;
   let fallbackCanvas = null;
   let fallbackCtx = null;
 
@@ -384,6 +418,11 @@ export function createPixiHiveGraph({
   let simTime = 0;
 
   const beeTexCache = new Map();
+  const bubbleTextures = new Map();
+  const bubbleSprites = [];
+  let animateBees = true;
+  let deliberation = [];
+  let handoffs = new Map();
   let queenTexUp = null;
   let queenTexDown = null;
 
@@ -452,6 +491,92 @@ export function createPixiHiveGraph({
       x: camX + wx * camScale,
       y: camY + wy * camScale,
     };
+  }
+
+  function updateDeliberation(workers, initial) {
+    const next = new Map();
+    for (const bee of workers) {
+      const review = bee.councilReviews?.at(-1);
+      const verdict = bee.verdict;
+      const score = recordedScore(verdict?.score, review?.score);
+      const decision = verdict?.status || verdict?.verdict || review?.verdict;
+      const bounced = /rework|reject|bounce|denied|fail/i.test(decision || '');
+      if (score === null && !decision && !review) continue;
+      const key = JSON.stringify([score, decision, review?.provider, review?.ts, verdict?.updatedAt]);
+      const previous = handoffs.get(bee.id);
+      const label = bounced ? '?!' : (score !== null ? String(Math.round(score * 10) / 10) : '✓');
+      const changed = initial || previous?.key !== key;
+      next.set(bee.id, {
+        key, label, bounced, reviewer: review?.provider,
+        at: changed ? simTime + (initial ? 1.2 + (hashStr(bee.id) % 8) / 10 : 0) : previous.at,
+      });
+    }
+    handoffs = next;
+    deliberation = workers.filter((bee) => handoffs.has(bee.id) || bee.status === 'working' ||
+      bee.needsNeonReview || (bee.status === 'queued' && bee.attempts?.length));
+  }
+
+  function drawDeliberation(paint) {
+    if (!animateBees || isReducedMotion() || replayPlaying || replayRatio < 0.999) return;
+    const queen = { x: queenSprite?.x ?? 0, y: queenSprite?.y ?? -16 };
+    let count = 0;
+    for (const bee of deliberation) {
+      const actor = beeActors.get(bee.id);
+      if (!actor?.visible || actor.flightT < 0.78) continue;
+      const handoff = handoffs.get(bee.id);
+      const age = simTime - (handoff?.at ?? -100);
+      const isHandoff = age >= 0 && age < 3.3;
+      const active = bee.status === 'working' || bee.needsNeonReview || (bee.status === 'queued' && bee.attempts?.length);
+      if (!isHandoff && !active) continue;
+      const attempts = bee.attempts?.length || bee.solAttempts || 0;
+      const time = isHandoff ? age : (simTime + (hashStr(bee.id) % 120) / 24) % 5;
+      if (time >= 3.3) continue;
+      const reviewer = deliberation.find((candidate) => candidate !== bee && (
+        (handoff?.reviewer && handoff.reviewer === candidate.provider) || /review|council/.test(candidate.role || '')
+      ) && beeActors.get(candidate.id)?.visible);
+      const other = beeActors.get(reviewer?.id) || queen;
+      const from = isHandoff ? other : actor;
+      const to = isHandoff ? actor : other;
+      const u = time / 3.3;
+      const travel = 0.16 + 0.49 * u;
+      const x = from.x + (to.x - from.x) * travel;
+      const y = from.y + (to.y - from.y) * travel - 30 - Math.sin(u * Math.PI) * 14;
+      const point = worldToScreen(x, y);
+      const label = isHandoff ? handoff.label : (attempts > 1 ? `#${Math.min(attempts, 99)}` : (bee.needsNeonReview ? '?' : (hashStr(bee.id) % 2 ? '?' : '…')));
+      const color = isHandoff ? (handoff.bounced ? '#ffc4bb' : '#bdeed7') : '#ffedbc';
+      const alpha = Math.min(1, time * 6, (3.3 - time) * 3.6);
+      paint(count++, label, color, Math.round(point.x), Math.round(point.y), alpha);
+      if (count >= 6) break;
+    }
+  }
+
+  function drawPixiBubbles() {
+    for (const sprite of bubbleSprites) sprite.visible = false;
+    drawDeliberation((index, label, color, x, y, alpha) => {
+      const key = label + color;
+      if (!bubbleTextures.has(key)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(13, label.length * 6 + 5);
+        canvas.height = 14;
+        drawPixelBubble(canvas.getContext('2d'), label, color);
+        bubbleTextures.set(key, new Texture({
+          source: new CanvasSource({ resource: canvas, scaleMode: 'nearest' }),
+        }));
+      }
+      const texture = bubbleTextures.get(key);
+      let sprite = bubbleSprites[index];
+      if (!sprite) {
+        sprite = new Sprite(texture);
+        sprite.anchor.set(0.5, 1);
+        sprite.scale.set(2);
+        bubbleLayer.addChild(sprite);
+        bubbleSprites[index] = sprite;
+      }
+      sprite.texture = texture;
+      sprite.position.set(x, y);
+      sprite.alpha = alpha;
+      sprite.visible = true;
+    });
   }
 
   function screenToWorld(sx, sy) {
@@ -766,6 +891,8 @@ export function createPixiHiveGraph({
 
         stage.addChild(world);
         stage.addChild(labelSprite);
+        bubbleLayer = new Container();
+        stage.addChild(bubbleLayer);
 
         renderer = webgl;
         pixiReady = true;
@@ -1535,6 +1662,7 @@ export function createPixiHiveGraph({
       redrawLabelLayer(isDark);
     }
 
+    drawPixiBubbles();
     renderer.render(stage);
   }
 
@@ -1568,6 +1696,14 @@ export function createPixiHiveGraph({
       if (labelDirty) redrawLabelLayer(isDark);
       c.drawImage(labelCanvas, 0, 0, STAGE_W, STAGE_H);
     }
+    drawDeliberation((_index, label, color, x, y, alpha) => {
+      c.save();
+      c.translate(x - Math.max(13, label.length * 6 + 5), y - 28);
+      c.scale(2, 2);
+      c.globalAlpha = alpha;
+      drawPixelBubble(c, label, color);
+      c.restore();
+    });
   }
 
   function tick(now) {
@@ -1616,13 +1752,17 @@ export function createPixiHiveGraph({
     rafId = requestAnimationFrame(tick);
   }
 
-  function mount(hostEl, { swarm, nonQueenWorkers, wf, selectedBeeId }) {
+  function mount(hostEl, { swarm, nonQueenWorkers, wf, selectedBeeId, animatedBees }) {
     if (!hostEl) return;
     mountedHost = hostEl;
+    const initial = !firstEntryTriggered || latestSwarm?.activeProjectId !== swarm.activeProjectId;
     latestSwarm = swarm;
     latestWorkers = nonQueenWorkers;
     latestWf = wf;
     latestSelectedId = selectedBeeId;
+    animateBees = animatedBees !== false;
+    if (animateBees) updateDeliberation(nonQueenWorkers, initial);
+    else { handoffs.clear(); deliberation = []; }
 
     const sig = `${swarm.activeProjectId}:${nonQueenWorkers.length}:${nonQueenWorkers.slice(0, 6).map((b) => `${b.id}:${b.status}:${b.needsNeonReview}`).join(',')}`;
     const dataChanged = sig !== lastDataSig;

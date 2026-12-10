@@ -8,9 +8,11 @@ import path from "node:path";
 import { writeCodexRateLimits } from "./hooks/rl_store.mjs";
 import { getProtocolReadPath, getSwarmStateReadPath, readJsonSafe } from "./lib/paths.mjs";
 import { findCodexBinary, spawnCli } from "./lib/platform_probe.mjs";
+import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, codexServiceTierArgs, normalizeEffort } from "./lib/swarm_role_prefs.mjs";
+import { loadActiveRolesConfig } from "./lib/usage_core.mjs";
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
+const VALID_EFFORTS = new Set(PROVIDER_EFFORTS.codex);
 
 function readHiveProtocol() {
   const p = readJsonSafe(getProtocolReadPath(), null);
@@ -69,13 +71,13 @@ function requireVal(argv, i, flag) {
 function parseArgs(argv) {
   const o = {
     model: "gpt-6.2-astra",
-    effort: "medium",
+    effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
     log: "",
     out: "",
     readOnly: false,
-    priority: false,
+    serviceTier: undefined,
     forceManual: false,
     dangerouslyBypass: false,
   };
@@ -88,15 +90,19 @@ function parseArgs(argv) {
     else if (a === "--log") { o.log = requireVal(argv, i, a); i++; }
     else if (a === "--out") { o.out = requireVal(argv, i, a); i++; }
     else if (a === "--read-only") o.readOnly = true;
+    else if (a === "--service-tier") { o.serviceTier = requireVal(argv, i, a); i++; }
     else if (a === "--priority") o.priority = true;
     else if (a === "--force-manual") o.forceManual = true;
     else if (a === "--dangerously-bypass") o.dangerouslyBypass = true;
     else if (a.startsWith("--")) throw new Error(`Unknown flag: ${a}`);
   }
-  const EFFORT_ALIASES = { l: "low", low: "low", m: "medium", med: "medium", medium: "medium", h: "high", high: "high", x: "xhigh", extra: "xhigh", xhigh: "xhigh" };
-  o.effort = EFFORT_ALIASES[String(o.effort || "").toLowerCase()] || o.effort;
-  if (!VALID_EFFORTS.has(o.effort)) {
-    throw new Error(`Invalid --effort '${o.effort}' (expected low|med|medium|high|extra|xhigh)`);
+  if (o.serviceTier !== undefined && !CODEX_SPEED_TIERS.includes(o.serviceTier)) {
+    throw new Error(`Invalid --service-tier '${o.serviceTier}' (expected ${CODEX_SPEED_TIERS.join("|")})`);
+  }
+  if (o.priority) o.serviceTier ??= "priority";
+  if (o.effort !== undefined) o.effort = normalizeEffort(o.effort);
+  if (o.effort !== undefined && !VALID_EFFORTS.has(o.effort)) {
+    throw new Error(`Invalid --effort '${o.effort}' (expected ${[...VALID_EFFORTS].join("|")})`);
   }
   return o;
 }
@@ -130,9 +136,14 @@ if (!opts.promptFile || !fs.existsSync(opts.promptFile)) {
 }
 
 const promptText = fs.readFileSync(opts.promptFile, "utf8");
+if (opts.effort === undefined || opts.serviceTier === undefined) {
+  const { swarmRoles } = loadActiveRolesConfig();
+  opts.effort ??= swarmRoles.providerEfforts.codex;
+  opts.serviceTier ??= swarmRoles.codexSpeedTier;
+}
 if (opts.log) {
   fs.mkdirSync(path.dirname(opts.log), { recursive: true });
-  fs.writeFileSync(opts.log, `[start] model=${opts.model} effort=${opts.effort} readOnly=${opts.readOnly}\n`, "utf8");
+  fs.writeFileSync(opts.log, `[start] model=${opts.model} effort=${opts.effort} serviceTier=${opts.serviceTier} readOnly=${opts.readOnly}\n`, "utf8");
 }
 
 const args = [
@@ -142,7 +153,7 @@ const args = [
   "-c", `model_reasoning_effort="${opts.effort}"`,
   "-C", opts.cwd,
 ];
-if (opts.priority) args.push("-c", 'service_tier="priority"');
+args.push(...codexServiceTierArgs(opts.serviceTier));
 if (opts.readOnly) {
   args.push("-s", "read-only", "--ephemeral");
 } else if (opts.dangerouslyBypass) {
