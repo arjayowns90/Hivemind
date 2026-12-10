@@ -106,6 +106,7 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
     const byId = new Map(usage.providers.map((provider) => [provider.id, provider]));
     const members = usage.workflow.roles.councilReviewers.map((id) => providerIdToCouncilSlug(byId.get(id), id));
     rolesConfig.highCouncil = councilRolesFromMembers(members);
+    rolesConfig.quickDecision = { ...rolesConfig.quickDecision, ...usage.workflow.quickDecision };
   }
   const cliProbe = getCliProbeStatus(usage.nowMs);
   const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe };
@@ -149,7 +150,7 @@ function summarizeCombined(payload) {
       ? hcMembers.slice(1).join(', ')
       : `${rolesConfig.highCouncil.pushbackA}, ${rolesConfig.highCouncil.pushbackB}`;
     lines.push(`High Council: lead=${rolesConfig.highCouncil.lead} | pushback=${hcPushback}`);
-    lines.push(`Quick Decision: ${rolesConfig.quickDecision.claudeSeat} / ${rolesConfig.quickDecision.codexSeat} / ${rolesConfig.quickDecision.geminiSeat}`);
+    lines.push(`Quick Decision: ${rolesConfig.quickDecision.claudeSeat} / ${rolesConfig.quickDecision.codexSeat} / ${rolesConfig.quickDecision.geminiSeat} | pre-check=${rolesConfig.quickDecision.enabled ? 'on' : 'off'}`);
     lines.push(`Pipeline: target>=${rolesConfig.pipeline.targetQualityScore}/10 | maxTries=${rolesConfig.pipeline.maxSelfLoopTries} | queenReserve=${rolesConfig.swarmRoles.claudeQueenReservePct}% | hardCap=${rolesConfig.swarmRoles.hardQuotaCapPct}%`);
   }
   return lines.join('\n');
@@ -863,8 +864,14 @@ server.registerTool(
     description: 'App-only action updating active pipeline stages, model role assignments (including multi-model Review Council synced with High Council), max self-loop tries, and target quality score.',
     inputSchema: {
       projectId: z.string().min(1).optional(),
-      maxSelfLoopTries: z.number().min(1).max(5).optional(),
-      maxEscalationTries: z.number().min(1).max(5).optional(),
+      maxSelfLoopTries: z.number().min(1).max(50).optional(),
+      maxEscalationTries: z.number().min(1).max(50).optional(),
+      quickDecision: z.object({
+        enabled: z.boolean().optional(),
+        claudeSeat: z.string().optional(),
+        codexSeat: z.string().optional(),
+        geminiSeat: z.string().optional(),
+      }).strict().optional(),
       queenFallback: z.enum(['orchestrate_only', 'take_over']).optional(),
       maxQueenTries: z.number().min(1).max(3).optional(),
       targetQualityScore: z.number().min(7).max(10).optional(),

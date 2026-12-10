@@ -1,6 +1,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
-import { createFloatingQueenBee, renderCalm2DQueenSvg } from './floating_queen_bee.js';
+import { createFloatingQueenBee } from './floating_queen_bee.js';
+import { arcadeBeeHue, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
 import {
   DEFAULT_SETTINGS_SECTION_ORDER,
@@ -23,9 +24,15 @@ import {
   renderCardWidthToggle,
   renderLayoutProfileCard,
   renderVisualEffectsToggles,
-  renderCouncilAndGuardrailsCard,
+  renderGuardrailsCard,
+  renderQuickDecisionStep,
   renderProjectFolderAndTrustBox,
 } from './settings_unified.js';
+
+const favicon = document.createElement('link');
+favicon.rel = 'icon';
+favicon.href = 'data:image/svg+xml,' + encodeURIComponent(renderArcadeBeeAvatar({ variant: 'brand' }));
+document.head.appendChild(favicon);
 
 const app = new App({ name: 'HiveMind', version: '1.1.0' }, {});
 
@@ -716,16 +723,21 @@ function renderLivingBeeSvg({ size = 24, variant = 'brand', active = false, clas
 }
 
 function renderBrandBeeSvg(size = 24, active = false) {
-  return renderLivingBeeSvg({ size, variant: 'brand', active });
+  return renderArcadeBeeAvatar({ variant: 'brand', size, active });
 }
 
-function renderQueenBeeSvg(size = 22, active = false) {
-  return renderLivingBeeSvg({ size, variant: 'queen', active });
+function renderWorkerAvatar(bee, size = 36) {
+  return renderArcadeBeeAvatar({
+    hueHex: arcadeBeeHue(bee.id, bee.provider),
+    isQueen: bee.isQueen,
+    status: bee.status,
+    size,
+  });
 }
 
 // --- Render State Preservation (zero focus/scroll jitter on 3s polling) ---
 function captureRenderState(root) {
-  const selector = '[data-action], .hm-settings-grip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, #iteration-note, select, input[type="range"], summary, [tabindex]';
+  const selector = '[data-action], .hm-settings-grip, .hm-info-tip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, #iteration-note, select, input[type="range"], summary, [tabindex]';
   const controls = [...root.querySelectorAll(selector)];
   const controlKey = (el) => JSON.stringify([
     el.tagName,
@@ -1367,7 +1379,7 @@ function renderSidebar(swarm) {
             ${projects.length > 0 ? projects.map((p) => {
               const isSelected = activeNav === 'project' && p.id === swarm.activeProjectId;
               const isBuzzing = (p.activeWorkers || 0) > 0;
-              const dotCls = isBuzzing ? 'is-active' : (isSelected ? 'is-selected' : '');
+              const status = p.issuesCount > 0 ? 'attention' : (isBuzzing ? 'active' : 'idle');
               const showFolder = p.folder && p.folder.toLowerCase() !== String(p.name || '').toLowerCase() && (isSelected || projects.length === 1);
               const tip = [p.name, p.path || p.folder, `${p.totalWorkers ?? 0} workers`].filter(Boolean).join(' · ');
               return `
@@ -1376,14 +1388,13 @@ function renderSidebar(swarm) {
                         data-action="switch-project" data-project-id="${esc(p.id)}"
                         aria-current="${isSelected ? 'page' : 'false'}"
                         title="${esc(tip)}" ${busy ? 'disabled' : ''}>
-                  <span class="hm-proj-dot ${dotCls}" aria-hidden="true"></span>
                   <span class="hm-proj-meta">
                     <span class="hm-proj-name">${esc(p.name)}</span>
                     ${showFolder ? `<span class="hm-proj-sub">${esc(p.folder)}</span>` : ''}
                   </span>
                   ${isBuzzing ? `<span class="hm-proj-count is-active">${p.activeWorkers}</span>` : ''}
                 </button>
-                ${renderProjectSettingsButton(p, true)}
+                ${renderProjectSettingsButton(p, status)}
                 </div>`;
             }).join('') : `
               <div class="hm-proj-empty">Workspaces where you call HiveMind appear here automatically.</div>
@@ -1608,15 +1619,27 @@ function renderTopBar(swarm, meta) {
 // --- Swarm-Style Project View Sub-Tab Bar (Overview | Board | Members | Graph) ---
 function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
   const entries = [];
+  const queen = swarm.queen;
+  const workersById = new Map(nonQueenWorkers.map((bee) => [bee.id, bee]));
   const rawBoard = Array.isArray(swarm.boardMessages) ? swarm.boardMessages : [];
   for (let i = 0; i < rawBoard.length; i++) {
     const m = rawBoard[i];
     if (!m || !m.text) continue;
+    const agent = String(m.agent || 'coordinator');
+    const worker = workersById.get(m.beeId) || workersById.get(agent.replace(/^@/, ''));
+    const isQueen = !worker && (Boolean(m.beeId && m.beeId === queen?.bee?.id)
+      || /queen|coordinator/i.test(agent));
     entries.push({
       seq: m.seq || (i + 1),
       agent: m.agent || 'coordinator',
       model: m.model || '',
-      provider: m.provider || '',
+      provider: m.provider || worker?.provider || '',
+      avatar: worker || {
+        id: m.beeId || m.agent,
+        provider: m.provider,
+        isQueen,
+        status: isQueen && queen?.active ? 'working' : m.status || m.tagCls,
+      },
       category: /queen|neon|coordinator/i.test(m.agent || '') ? 'queen' : 'workers',
       tag: m.tag || 'Post',
       tagCls: m.tagCls || 'neutral',
@@ -1634,18 +1657,23 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
   });
 
   let seqCursor = Math.max(100, entries.length + ordered.length);
-  if (swarm.queen?.lastSummary) {
+  const queenSummary = (queen?.active && (queen.bee?.latestActivity || queen.bee?.summary))
+    || queen?.lastSummary;
+  if (queenSummary) {
     entries.push({
       seq: seqCursor + 1,
       agent: 'queen-bee',
-      model: swarm.queen.bee?.model || 'Gemini 4 Neon',
-      provider: swarm.queen.bee?.provider || 'gemini',
+      title: queen.bee?.title,
+      model: queen.bee?.model || 'Gemini 4 Neon',
+      provider: queen.bee?.provider || 'gemini',
       category: 'queen',
-      tag: swarm.queen.active ? 'Active Review' : 'Queen Verdict',
-      tagCls: swarm.queen.active ? 'working' : 'approved',
-      text: cleanSummaryText(swarm.queen.lastSummary),
-      timeIso: swarm.queen.lastReviewedAt || swarm.updatedAt,
-      beeId: swarm.queen.bee?.id || null,
+      avatar: { isQueen: true, status: queen.active ? 'working' : 'done' },
+      tag: queen.active ? 'Active Review' : 'Queen Verdict',
+      tagCls: queen.active ? 'working' : 'approved',
+      text: cleanSummaryText(queenSummary),
+      timeIso: (queen.active && (queen.bee?.updatedAt || queen.bee?.startedAt))
+        || queen.lastReviewedAt || swarm.updatedAt,
+      beeId: queen.bee?.id || null,
     });
   }
 
@@ -1681,6 +1709,7 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
     entries.push({
       seq: seqCursor--,
       agent: b.id,
+      avatar: b,
       title: b.title || b.id,
       model: cleanModelName(b.model, b.provider),
       provider: b.provider,
@@ -1908,7 +1937,7 @@ function renderRunningStrip(runningWorkers, indexMap, wf) {
               <span class="hm-running-title">${esc(b.title || b.id)}</span>
               <span class="hm-running-meta">
                 <span class="hm-run-status-wrap">
-                  ${renderLivingBeeSvg({ size: 18, variant: beeRoleVariant(b), active: true })}
+                  ${renderWorkerAvatar(b, 18)}
                   <span class="hm-run-pill ${pillCls}">${esc(pillLabel)}</span>
                 </span>
                 <span class="hm-run-handle">
@@ -1953,7 +1982,7 @@ function renderQueenStrip(usage, swarm, wf) {
       <div class="hm-queen-strip ${activeQueen ? 'is-active' : ''}">
         <button class="${uiPrefs.queenHoloCard !== false ? 'hm-queen-holo-trigger' : 'hm-queen-plain-trigger'}" style="display:inline-flex;align-items:center;gap:9px;background:none;border:0;padding:0;cursor:pointer;flex-shrink:0" data-action="toggle-queen-menu"
                 aria-label="Queen Bee Orchestrator — click to switch model">
-          <span class="hm-queen-icon">${renderCalm2DQueenSvg(24)}</span>
+          <span class="hm-queen-icon">${renderArcadeBeeAvatar({ isQueen: true, active: Boolean(activeQueen), size: 24 })}</span>
           <span class="hm-queen-name">${esc(queenTitle)}</span>
         </button>
 
@@ -2062,23 +2091,26 @@ function renderBoardSubView(boardEntries) {
       <section class="hm-board-feed" aria-label="Swarm Message Board">
         ${visible.length ? visible.slice(0, 60).map((e) => `
           <article class="hm-board-card"${e.beeId ? ` data-action="inspect-bee" data-bee-id="${esc(e.beeId)}" role="button" tabindex="0"` : ''}>
-            <div class="hm-board-card-head">
-              <div class="hm-board-card-left">
-                <span class="hm-id-badge">#${e.seq}</span>
-                <span class="hm-board-agent">
-                  <span class="hm-dot" style="background:${modelDotColor(e.model, e.provider)}"></span>
-                  <span>@${esc(e.agent)}</span>
-                </span>
-                ${e.model ? `<span class="hm-board-model">${esc(e.model)}</span>` : ''}
-                <span class="hm-gate ${esc(e.tagCls)}">${esc(e.tag)}</span>
+            ${renderWorkerAvatar(e.avatar)}
+            <div class="hm-board-card-content">
+              <div class="hm-board-card-head">
+                <div class="hm-board-card-left">
+                  <span class="hm-id-badge">#${e.seq}</span>
+                  <span class="hm-board-agent">
+                    <span class="hm-dot" style="background:${modelDotColor(e.model, e.provider)}"></span>
+                    <span>@${esc(e.agent)}</span>
+                  </span>
+                  ${e.model ? `<span class="hm-board-model">${esc(e.model)}</span>` : ''}
+                  <span class="hm-gate ${esc(e.tagCls)}">${esc(e.tag)}</span>
+                </div>
+                <div class="hm-board-card-right">
+                  <span class="mono" style="font-size:11px;color:var(--muted)">${esc(fmtShortClock(e.timeIso))}</span>
+                  ${e.beeId ? `<span class="hm-board-chevron" aria-hidden="true">›</span>` : ''}
+                </div>
               </div>
-              <div class="hm-board-card-right">
-                <span class="mono" style="font-size:11px;color:var(--muted)">${esc(fmtShortClock(e.timeIso))}</span>
-                ${e.beeId ? `<span class="hm-board-chevron" aria-hidden="true">›</span>` : ''}
-              </div>
+              ${e.title && e.title !== e.agent ? `<div class="hm-board-title">${esc(e.title)}</div>` : ''}
+              <p class="hm-board-text">${esc(e.text)}</p>
             </div>
-            ${e.title && e.title !== e.agent ? `<div class="hm-board-title">${esc(e.title)}</div>` : ''}
-            <p class="hm-board-text">${esc(e.text)}</p>
           </article>
         `).join('') : '<div class="hm-helper-bar" style="justify-content:center;color:var(--muted)">No board posts match the current filter.</div>'}
       </section>
@@ -2138,7 +2170,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
         <!-- Pinned Queen Bee Orchestrator Row -->
         <button class="hm-members-row is-queen" data-action="${queenBee?.id ? 'inspect-bee' : 'toggle-queen-menu'}" ${queenBee?.id ? `data-bee-id="${esc(queenBee.id)}"` : ''}>
           <span class="hm-member-id">
-            ${renderQueenBeeSvg(20, Boolean(swarm.queen?.active))}
+            ${renderArcadeBeeAvatar({ isQueen: true, active: Boolean(swarm.queen?.active) })}
             <span style="min-width:0">
               <div class="hm-stream-task-title">Queen Bee</div>
               <div class="hm-stream-task-sub">${esc(cleanSummaryText(swarm.queen?.lastSummary) || 'Autonomous orchestrator & final sign-off gate')}</div>
@@ -2151,7 +2183,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
           </span>
           <span class="mono" style="font-size:11px;color:var(--muted)">≥${wf.targetQualityScore}/10 gate · ${approvedCount} ok</span>
           <span class="hm-row-status ${swarm.queen?.active ? 'working' : 'approved'}">${swarm.queen?.active ? 'Working' : 'Standby'}</span>
-          <span class="hm-row-time">${esc(fmtShortClock(swarm.queen?.lastReviewedAt))}</span>
+          <span class="hm-row-time">${esc(swarm.queen?.active ? fmtElapsed(queenBee?.elapsedSec) : fmtShortClock(swarm.queen?.lastReviewedAt))}</span>
         </button>
 
         ${filteredWorkers.slice(0, 60).map((b) => {
@@ -2164,7 +2196,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
           return `
             <button class="hm-members-row ${selectedBeeId === b.id ? 'selected' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
               <span class="hm-member-id">
-                <span class="hm-dot" style="background:${modelDotColor(b.model, b.provider)};width:8px;height:8px"></span>
+                ${renderWorkerAvatar(b)}
                 <span style="min-width:0">
                   <div class="hm-stream-task-title">@${esc(b.id)}</div>
                   <div class="hm-stream-task-sub">${esc(b.title || cleanSummaryText(b.summary) || b.id)}</div>
@@ -3050,11 +3082,35 @@ function renderModelActions(provider) {
             ${open ? 'aria-controls="hm-floating-dropdown"' : ''} ${busy ? 'disabled' : ''}>⋯</button>`;
 }
 
-function renderProjectSettingsButton(project, sidebar = false) {
-  return `<button type="button" class="hm-icon-btn hm-project-gear ${sidebar ? 'is-sidebar' : ''}"
+function renderProjectSettingsButton(project, status) {
+  return `<button type="button" class="${status ? `hm-proj-status is-${status}` : 'hm-icon-btn hm-project-gear'}"
                   data-action="open-project-settings" data-project-id="${esc(project.id)}"
-                  tabindex="0" aria-label="Open project settings for ${esc(project.name)}"
-                  aria-haspopup="dialog" ${busy ? 'disabled' : ''}>⚙</button>`;
+                  aria-label="Open project settings for ${esc(project.name)}"
+                  aria-haspopup="dialog" ${busy ? 'disabled' : ''}>
+            ${status ? '<span class="hm-proj-status-dot" aria-hidden="true"></span><span class="hm-proj-status-gear" aria-hidden="true">⚙︎</span>' : '⚙'}
+          </button>`;
+}
+
+function renderRetryThreshold(field, label, body, value) {
+  return `
+    <div class="hm-threshold-block">
+      <div class="hm-threshold-head">
+        <span class="hm-field-label">${label} ${renderInfoTip(label, body)}</span>
+        <label class="hm-threshold-val hm-retry-value">
+          <input class="hm-retry-input" type="number" min="1" max="50" step="1" value="${value}"
+                 data-action="number-workflow" data-field="${field}" aria-label="${label} (1 to 50)" ${busy ? 'disabled' : ''}>
+          <span>tries</span>
+        </label>
+      </div>
+      <div class="hm-range-row">
+        <button type="button" class="hm-step-circle" data-action="step-workflow" data-field="${field}" data-delta="-1"
+                ${busy || value <= 1 ? 'disabled' : ''} aria-label="Decrease ${label.toLowerCase()}">−</button>
+        <input class="hm-range" type="range" min="1" max="20" step="1" value="${Math.min(20, value)}"
+               data-action="range-workflow" data-field="${field}" aria-label="${label} (slider)" ${busy ? 'disabled' : ''}>
+        <button type="button" class="hm-step-circle" data-action="step-workflow" data-field="${field}" data-delta="1"
+                ${busy || value >= 50 ? 'disabled' : ''} aria-label="Increase ${label.toLowerCase()}">+</button>
+      </div>
+    </div>`;
 }
 
 function renderProjectSettings(usage, swarm, wf) {
@@ -3154,17 +3210,20 @@ function renderProjectSettings(usage, swarm, wf) {
         </header>
         <div class="hm-project-settings-content" data-scroll="project-settings">
           <div class="hm-project-workflow-head">
-            <h3 class="hm-card-title">Pipeline Workflow</h3>
+            <h3 class="hm-card-title">Pipeline Workflow ${renderInfoTip('Pipeline Workflow', 'Choose who performs the optional pre-check, implementation, escalation, review, and final sign-off for this project.')}</h3>
             <span class="hm-settings-status" role="status">${esc(settingsStatus)}</span>
           </div>
         <div class="hm-wf-list">
+          ${renderQuickDecisionStep({ rolesConfig, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor })}
+
           <!-- Step 1: Iterator (Required) -->
           <div class="hm-wf-row">
-            <div class="hm-wf-left" ${tipAttrs('Step 1 · Iterator (Required)', `Your primary coding engine. Builds features quickly and runs up to ${wf.maxSelfLoopTries} iterative self-review tries fixing its own bugs before escalating to Step 2 (Auto-Escalator).`)}>
+            <div class="hm-wf-left">
               <span class="hm-wf-step-num">1</span>
               <div class="hm-wf-copy">
                 <div class="hm-wf-title-row">
                   <span class="hm-wf-title">Iterator</span>
+                  ${renderInfoTip('Step 1 · Iterator (Required)', `Your primary coding engine. Builds features quickly and runs up to ${wf.maxSelfLoopTries} iterative self-review tries fixing its own bugs before escalating to Step 2 (Auto-Escalator).`)}
                 </div>
                 <div class="hm-wf-desc">Primary implementation engine &amp; iterative self-review loop</div>
               </div>
@@ -3190,11 +3249,12 @@ function renderProjectSettings(usage, swarm, wf) {
 
           <!-- Step 2: Auto-Escalator (Required) -->
           <div class="hm-wf-row">
-            <div class="hm-wf-left" ${tipAttrs('Step 2 · Auto-Escalator (Required)', `Heavy-hitter specialist that automatically takes over with full failure history if Step 1 (Iterator) exhausts all ${wf.maxSelfLoopTries} tries without hitting your target score — capped at ${wf.maxEscalationTries} Auto-Escalator tries.`)}>
+            <div class="hm-wf-left">
               <span class="hm-wf-step-num">2</span>
               <div class="hm-wf-copy">
                 <div class="hm-wf-title-row">
                   <span class="hm-wf-title">Auto-Escalator</span>
+                  ${renderInfoTip('Step 2 · Auto-Escalator (Required)', `Heavy-hitter specialist that automatically takes over with full failure history if Step 1 (Iterator) exhausts all ${wf.maxSelfLoopTries} tries without hitting your target score — capped at ${wf.maxEscalationTries} Auto-Escalator tries.`)}
                 </div>
                 <div class="hm-wf-desc">Automatically takes over with failure history if Step 1 exhausts its tries</div>
               </div>
@@ -3221,11 +3281,12 @@ function renderProjectSettings(usage, swarm, wf) {
           <!-- Step 3: Multi-Model Review Council (Required — synced with High Council) -->
           <div class="hm-wf-row is-council">
             <div class="hm-wf-row-main">
-              <div class="hm-wf-left" ${tipAttrs('Step 3 · Review Council (Required)', 'Multi-model read-only audit & parallel scoring council before Queen Bee sign-off. Select 1, 2, 3, 4, 5+ models — Seat #1 leads High Council while every selected model independently reviews and scores deliverables.')}>
+              <div class="hm-wf-left">
                 <span class="hm-wf-step-num">3</span>
                 <div class="hm-wf-copy">
                   <div class="hm-wf-title-row">
                     <span class="hm-wf-title">Review Council</span>
+                  ${renderInfoTip('Step 3 · Review Council (Required)', 'Multi-model read-only audit & parallel scoring council before Queen Bee sign-off. Select 1, 2, 3, 4, 5+ models — Seat #1 leads High Council while every selected model independently reviews and scores deliverables.')}
                     <span class="hm-mini-chip amber">${councilIds.length} ${councilIds.length === 1 ? 'model' : 'models'}</span>
                   </div>
                   <div class="hm-wf-desc">Multi-model read-only audit &amp; parallel scoring before sign-off · synced with High Council</div>
@@ -3289,11 +3350,12 @@ function renderProjectSettings(usage, swarm, wf) {
 
           <!-- Step 4: Queen Bee Sign-Off (Required) -->
           <div class="hm-wf-row">
-            <div class="hm-wf-left" ${tipAttrs('Step 4 · Queen Bee Sign-Off (Required)', `The autonomous orchestrator and final shipping gate (live-synced with Overview's Queen Bee picker). Independently inspects diffs and proof screenshots, approves clean work scoring ≥ ${Number(wf.targetQualityScore).toFixed(1)}/10, or bounces anything lower back into rework.`)}>
+            <div class="hm-wf-left">
               <span class="hm-wf-step-num">4</span>
               <div class="hm-wf-copy">
                 <div class="hm-wf-title-row">
                   <span class="hm-wf-title">Queen Bee Sign-Off</span>
+                  ${renderInfoTip('Step 4 · Queen Bee Sign-Off (Required)', `The autonomous orchestrator and final shipping gate (live-synced with Overview's Queen Bee picker). Independently inspects diffs and proof screenshots, approves clean work scoring ≥ ${Number(wf.targetQualityScore).toFixed(1)}/10, or bounces anything lower back into rework.`)}
                 </div>
                 <div class="hm-wf-desc">Final orchestrator gate &amp; wave approval · live-synced with Overview</div>
               </div>
@@ -3334,46 +3396,26 @@ function renderProjectSettings(usage, swarm, wf) {
 
             <textarea id="settings-benchmarks" aria-label="Project Quality Benchmarks" class="hm-bench-textarea" placeholder="Name the real external reference products, design systems, performance targets, or acceptance criteria your reviewers should grade 0–10 against…">${esc(benchmarksDraft)}</textarea>
 
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto">
               <button class="hm-btn primary" data-action="save-benchmarks" ${busy ? 'disabled' : ''}>Save Benchmarks</button>
+              ${renderInfoTip('Save Benchmarks', 'Save these reference criteria to this project’s hive.md for future reviews.')}
             </div>
           </div>
 
           <div class="hm-pipeline-subpane hm-gates-pane" aria-label="Quality Gate Thresholds">
             <div class="hm-subpane-head">
               <div>
-                <h3 class="hm-subpane-title">Quality Gate Thresholds</h3>
+                <h3 class="hm-subpane-title">Quality Gate Thresholds ${renderInfoTip('Quality Gate Thresholds', 'Set the retry budgets and minimum score for this project’s quality gates.')}</h3>
                 <div class="hm-subpane-sub">Retry ceilings and minimum shipping bar</div>
               </div>
             </div>
 
-            <div class="hm-threshold-block" ${tipAttrs('Max Iterator Tries', 'Maximum fast iteration passes Step 1 (Iterator) may attempt before HiveMind automatically escalates the task with full failure history to Step 2 (Auto-Escalator).')}>
-              <div class="hm-threshold-head">
-                <span class="hm-field-label">Max Iterator Tries</span>
-                <span class="hm-threshold-val">${wf.maxSelfLoopTries} ${wf.maxSelfLoopTries === 1 ? 'try' : 'tries'}</span>
-              </div>
-              <div class="hm-range-row">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="-1" ${busy || wf.maxSelfLoopTries <= 1 ? 'disabled' : ''} aria-label="Decrease max iterator tries">−</button>
-                <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxSelfLoopTries}" data-action="range-workflow" data-field="maxSelfLoopTries" aria-label="Max iterator tries">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxSelfLoopTries" data-delta="1" ${busy || wf.maxSelfLoopTries >= 5 ? 'disabled' : ''} aria-label="Increase max iterator tries">+</button>
-              </div>
-            </div>
-
-            <div class="hm-threshold-block" ${tipAttrs('Max Auto-Escalator Tries', 'Hard ceiling on how many times Step 2 (Auto-Escalator) may retry an escalated task before stopping cleanly — preventing runaway loops.')}>
-              <div class="hm-threshold-head">
-                <span class="hm-field-label">Max Auto-Escalator Tries</span>
-                <span class="hm-threshold-val">${wf.maxEscalationTries} ${wf.maxEscalationTries === 1 ? 'try' : 'tries'}</span>
-              </div>
-              <div class="hm-range-row">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="-1" ${busy || wf.maxEscalationTries <= 1 ? 'disabled' : ''} aria-label="Decrease max auto-escalator tries">−</button>
-                <input class="hm-range" type="range" min="1" max="5" step="1" value="${wf.maxEscalationTries}" data-action="range-workflow" data-field="maxEscalationTries" aria-label="Max auto-escalator tries">
-                <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="maxEscalationTries" data-delta="1" ${busy || wf.maxEscalationTries >= 5 ? 'disabled' : ''} aria-label="Increase max auto-escalator tries">+</button>
-              </div>
-            </div>
+            ${renderRetryThreshold('maxSelfLoopTries', 'Max Iterator Tries', 'How many passes Step 1 can make before escalating to Step 2. Drag up to 20 or type up to 50.', wf.maxSelfLoopTries)}
+            ${renderRetryThreshold('maxEscalationTries', 'Max Auto-Escalator Tries', 'How many passes Step 2 can make before handing off to the Queen Bee. Drag up to 20 or type up to 50.', wf.maxEscalationTries)}
 
             <div class="hm-threshold-block">
               <div class="hm-threshold-head">
-                <span class="hm-field-label" ${tipAttrs('Queen Bee Fallback', 'Controls what happens if BOTH Step 1 (Iterator) and Step 2 (Auto-Escalator) exhaust their max tries without hitting Target Quality Score.')}>Queen Bee Fallback</span>
+                <span class="hm-field-label">Queen Bee Fallback ${renderInfoTip('Queen Bee Fallback', 'Controls what happens if BOTH Step 1 (Iterator) and Step 2 (Auto-Escalator) exhaust their max tries without hitting Target Quality Score.')}</span>
                 <div class="hm-prio-seg" role="group" aria-label="Queen Bee fallback mode">
                   <button class="hm-prio-btn ${wf.queenFallback === 'orchestrate_only' ? 'active' : ''}"
                           data-action="set-queen-fallback" data-fallback="orchestrate_only"
@@ -3388,9 +3430,9 @@ function renderProjectSettings(usage, swarm, wf) {
             </div>
 
             ${wf.queenFallback === 'take_over' ? `
-              <div class="hm-threshold-block" ${tipAttrs('Max Queen Tries', 'Maximum direct implementation passes the Queen Bee may run when Step In & Take Over is enabled (1–3 tries) before stopping cleanly.')}>
+              <div class="hm-threshold-block">
                 <div class="hm-threshold-head">
-                  <span class="hm-field-label">Max Queen Tries</span>
+                  <span class="hm-field-label">Max Queen Tries ${renderInfoTip('Max Queen Tries', 'Maximum direct implementation passes the Queen Bee may run when Step In & Take Over is enabled (1–3 tries) before stopping cleanly.')}</span>
                   <span class="hm-threshold-val">${wf.maxQueenTries} ${wf.maxQueenTries === 1 ? 'try' : 'tries'}</span>
                 </div>
                 <div class="hm-range-row">
@@ -3401,9 +3443,9 @@ function renderProjectSettings(usage, swarm, wf) {
               </div>
             ` : ''}
 
-            <div class="hm-threshold-block" ${tipAttrs('Target Quality Score', 'Minimum score against your Project Quality Benchmarks required to pass sign-off. Anything lower bounces automatically back into rework.')}>
+            <div class="hm-threshold-block">
               <div class="hm-threshold-head">
-                <span class="hm-field-label">Target Quality Score</span>
+                <span class="hm-field-label">Target Quality Score ${renderInfoTip('Target Quality Score', 'Minimum score against your Project Quality Benchmarks required to pass sign-off. Anything lower bounces automatically back into rework.')}</span>
                 <span class="hm-threshold-val">≥ ${Number(wf.targetQualityScore).toFixed(1)} / 10</span>
               </div>
               <div class="hm-range-row">
@@ -3414,19 +3456,19 @@ function renderProjectSettings(usage, swarm, wf) {
             </div>
           </div>
         </div>
-          ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: { active: diskProject }, busy, esc })}
+          ${renderProjectFolderAndTrustBox({ activeProject: activeProj, projectsState: { active: diskProject }, busy, renderInfoTip, esc })}
         </div>
       </section>
     </div>`;
 }
 
 // --- Settings Tab ---
-function renderSettingsView(usage, swarm, wf) {
+function renderSettingsView(usage, wf) {
   const providers = usage.providers || [];
   const cardWidths = normalizeSettingsCardWidths(uiPrefs.settingsCardWidths);
   const appWidth = cardWidths.appearance;
   const sections = {
-    ...renderCouncilAndGuardrailsCard({ rolesConfig, providers, workflow: wf, usage, projectId: swarm.activeProjectId, cardWidths, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
+    guardrails: renderGuardrailsCard({ rolesConfig, providers, workflow: wf, usage, cardWidth: cardWidths.guardrails, busy, renderCustomDropdown, renderInfoTip, modelDotColor, esc }),
     layout: renderLayoutProfileCard({ uiPrefs, cardWidth: cardWidths.layout, busy, renderCustomDropdown, renderInfoTip, esc }),
     appearance: (() => {
         const autoSeasonKey = detectClockSeason(new Date());
@@ -3469,22 +3511,23 @@ function renderSettingsView(usage, swarm, wf) {
                 <h2 class="hm-card-title" style="display:inline-flex;align-items:center;gap:7px">
                   ${renderSettingsGrip('Appearance &amp; Visual Effects')}
                   <span>Appearance &amp; Visual Effects</span>
+                  ${renderInfoTip('Appearance & Visual Effects', 'Set workspace colors, seasonal backgrounds, and optional graphics and motion.')}
                   <span class="hm-mini-chip teal">${esc(curPal.label)}</span>
                 </h2>
                 <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Color palette, seasonal scrim ambience &amp; GPU visual effects</div>
               </div>
               <div class="hm-settings-card-head-right">
-                ${renderCardWidthToggle('appearance', appWidth, busy)}
+                ${renderCardWidthToggle('appearance', appWidth, busy, renderInfoTip)}
               </div>
             </div>
 
             <div class="hm-season-settings-row">
-              <div class="hm-field-label">Color Mode</div>
+              <div class="hm-field-label">Color Mode ${renderInfoTip("Color Mode", "Switch between light, dark, and your system setting.")}</div>
               ${renderThemeMorphButton({ compact: true })}
             </div>
             <div class="hm-season-settings-row">
               <div style="min-width:0">
-                <div class="hm-field-label">Color Theme</div>
+                <div class="hm-field-label">Color Theme ${renderInfoTip("Color Theme", "Choose the palette for accents, surfaces, and highlights.")}</div>
               </div>
               ${renderCustomDropdown({
                 id: 'palette-theme',
@@ -3498,7 +3541,7 @@ function renderSettingsView(usage, swarm, wf) {
             </div>
 
             <div class="hm-season-settings-row">
-              <div class="hm-field-label">Seasonal Scrim</div>
+              <div class="hm-field-label">Seasonal Scrim ${renderInfoTip("Seasonal Scrim", "Choose the season used for background effects or follow your system clock.")}</div>
               ${renderCustomDropdown({
                 id: 'seasonal-mode',
                 className: 'is-stage-model',
@@ -3510,7 +3553,7 @@ function renderSettingsView(usage, swarm, wf) {
               })}
             </div>
 
-            ${renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floatingQueenEnabled })}
+            ${renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floatingQueenEnabled, renderInfoTip })}
           </section>`;
     })(),
   };
@@ -3522,7 +3565,7 @@ function renderSettingsView(usage, swarm, wf) {
     <div class="hm-stage hm-settings-stage" aria-busy="${busy}">
       <div class="hm-settings-toolbar">
         <div class="hm-settings-status" role="status">${esc(settingsOrderStatus || settingsStatus)}</div>
-        ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout</button>` : ''}
+        ${customized ? `<button type="button" class="hm-btn hm-settings-reset" data-action="reset-settings-order" ${busy ? 'disabled' : ''}>Reset layout</button> ${renderInfoTip('Reset layout', 'Restore the default order and widths for the global settings cards.')}` : ''}
       </div>
       <div class="hm-snap-zone-bar" aria-label="Windows Snap layout drop zones">
         <div class="hm-snap-pill" data-snap-zone="full">
@@ -4012,7 +4055,7 @@ function renderInspectorDrawer(bee, wf) {
           </div>
 
           <div class="hm-drawer-worker">
-            ${renderLivingBeeSvg({ size: 28, variant: bee.isQueen ? 'queen' : beeRoleVariant(bee), active: bee.status === 'working' })}
+            ${renderWorkerAvatar(bee, 28)}
             <div style="min-width:0">
               <h3 id="inspector-title">${esc(bee.title || bee.id)}</h3>
               <code>${esc(bee.id)}</code>
@@ -4197,7 +4240,7 @@ function render() {
   if (activeNav === 'models') {
     mainStageBodyHtml = renderModelsView(usage, wf);
   } else if (activeNav === 'settings') {
-    mainStageBodyHtml = renderSettingsView(usage, swarm, wf);
+    mainStageBodyHtml = renderSettingsView(usage, wf);
   } else {
     const boardEntries = buildSwarmBoardEntries(swarm, nonQueenWorkers, wf);
     subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
@@ -4378,8 +4421,7 @@ async function openProjectSettings(trigger) {
   if (busy) return;
   const projectId = trigger.dataset.projectId;
   if (!projectId) return;
-  const origin = trigger.classList.contains('is-sidebar') ? '.is-sidebar' :
-    trigger.classList.contains('hm-project-pipeline-link') ? '.hm-project-pipeline-link' : '.hm-topbar .hm-project-gear';
+  const origin = trigger.classList.contains('hm-proj-status') ? '.hm-proj-status' : '.hm-topbar .hm-project-gear';
   if (projectId !== payload?.swarm?.activeProjectId) {
     const result = await runTool('app_switch_project', { projectId });
     if (!result.ok || result.structured?.swarm?.activeProjectId !== projectId) return;
@@ -4474,13 +4516,20 @@ async function submitIteration({ beeId, selected, fromIssues }, note) {
   }
 }
 
+function editingRetryCap() {
+  const input = document.activeElement;
+  return input?.matches('.hm-retry-input, #project-settings-modal input[type=range]') &&
+    (input.value !== input.defaultValue || input.validity.badInput || input.matches('input[type=range]:active'));
+}
+
 async function pollSnapshot() {
+  if (editingRetryCap()) return;
   if (inFlightPoll || busy || openDropdownId || settingsDrag || inspectorClosing || stageTransitionActive || Date.now() < themeMorphActiveUntil || scrimDiorama?.isArcadePlaying?.()) return;
   inFlightPoll = true;
   const version = mutationVersion;
   try {
     const res = await app.callServerTool({ name: 'usage_swarm_snapshot', arguments: {} });
-    if (mutationVersion === version && !settingsDrag && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
+    if (mutationVersion === version && !editingRetryCap() && !settingsDrag && !inspectorClosing && !stageTransitionActive && res?.structuredContent?.usage && res?.structuredContent?.swarm) {
       const nextPayload = res.structuredContent;
       // NEVER rebuild 200+ DOM rows via root.innerHTML while playing any arcade game (zero Flappy Bee pipe stutter!)
       if (scrimDiorama?.isArcadePlaying?.()) {
@@ -5879,7 +5928,10 @@ window.addEventListener('scroll', hideFloatingTooltip, true);
 
 // --- Event Wiring ---
 document.addEventListener('input', (e) => {
-  if (e.target.id === SEARCH_ID && !e.isComposing) {
+  if (e.target.matches('.hm-range')) {
+    const numberInput = e.target.closest('.hm-threshold-block')?.querySelector('.hm-retry-input');
+    if (numberInput) numberInput.value = e.target.value;
+  } else if (e.target.id === SEARCH_ID && !e.isComposing) {
     workerSearch = e.target.value;
     render();
   } else if (e.target.id === 'board-search' && !e.isComposing) {
@@ -5907,6 +5959,29 @@ document.addEventListener('input', (e) => {
     }
   }
 });
+
+function saveWorkflowThreshold(field, value) {
+  settingsStatus = 'Saving…';
+  void runTool('app_update_workflow_settings', { [field]: value }).then((res) => {
+    settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update threshold.');
+    render();
+  });
+}
+
+function saveQuickDecision(quickDecision) {
+  settingsStatus = 'Saving…';
+  void runTool('app_update_workflow_settings', { quickDecision }).then((res) => {
+    settingsStatus = res.ok ? 'Saved · project workflow updated' : (res.error || 'Could not update Quick Decision.');
+    render();
+    if (res.ok && quickDecision.enabled && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const tray = document.querySelector('.hm-quick-seats');
+      tray?.animate([{ clipPath: 'inset(0 0 100% 0)', opacity: 0 }, { clipPath: 'inset(0)', opacity: 1 }], {
+        duration: 200,
+        easing: 'ease-out',
+      });
+    }
+  });
+}
 
 document.addEventListener('change', (e) => {
   const el = e.target.closest('[data-action]');
@@ -5948,16 +6023,20 @@ document.addEventListener('change', (e) => {
       settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
       render();
     });
-  } else if (action === 'range-workflow') {
+  } else if (action === 'range-workflow' || action === 'number-workflow') {
     const field = el.dataset.field;
-    const val = Number(el.value);
-    if (!Number.isFinite(val)) return;
-    settingsStatus = 'Saving…';
-    render();
-    void runTool('app_update_workflow_settings', { [field]: val }).then((res) => {
-      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update threshold.');
-      render();
-    });
+    const value = el.valueAsNumber;
+    if (!Number.isFinite(value)) {
+      el.value = el.defaultValue;
+      return;
+    }
+    if (action === 'number-workflow') {
+      const next = Math.min(50, Math.max(1, Math.round(value)));
+      el.value = next;
+      if (next !== getWorkflow(payload?.usage)[field]) saveWorkflowThreshold(field, next);
+    } else {
+      saveWorkflowThreshold(field, value);
+    }
   } else if (action === 'range-roles') {
     const rPath = el.dataset.rolesPath;
     const val = Number(el.value);
@@ -6052,6 +6131,11 @@ async function saveSettingsSectionOrder(order, focusId) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.target.matches?.('.hm-retry-input') && e.key === 'Enter') {
+    e.preventDefault();
+    e.target.blur();
+    return;
+  }
   if (e.target.closest('.hm-settings-grip') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
     e.preventDefault();
     const id = e.target.closest('[data-settings-section]').dataset.settingsSection;
@@ -6307,6 +6391,8 @@ document.addEventListener('click', (e) => {
       } else {
         render();
       }
+    } else if (cfg.onSelectAction === 'set-quick-decision-seat') {
+      saveQuickDecision({ [cfg.extraData.key]: val });
     } else if (cfg.onSelectAction === 'set-roles-config') {
       const rolesPath = cfg.extraData?.rolesPath;
       if (rolesPath) {
@@ -6397,6 +6483,10 @@ document.addEventListener('click', (e) => {
     if (rPath && val != null) patchRolesConfig(rPath, val);
     return;
   }
+  if (action === 'toggle-quick-decision') {
+    saveQuickDecision({ enabled: !rolesConfig.quickDecision.enabled });
+    return;
+  }
   if (action === 'toggle-roles-bool') {
     const rPath = el.dataset.rolesPath;
     if (rPath) {
@@ -6416,9 +6506,15 @@ document.addEventListener('click', (e) => {
       const mode = el.dataset.mode === 'normal' ? 'normal' : 'full_tilt';
       void runTool('app_start_work', { mode }).then(async (res) => {
         if (res.ok && app.getHostCapabilities()?.message) {
+          let text = mode === 'normal' ? 'Start work under NORMAL sequential pace.' : 'Start work under FULL TILT.';
+          const quickDecision = res.structured?.rolesConfig?.quickDecision;
+          if (quickDecision?.enabled) {
+            const { claudeSeat, codexSeat, geminiSeat } = quickDecision;
+            text += ` Run Step 0 Quick Decision first with ${claudeSeat}, ${codexSeat}, and ${geminiSeat} in one parallel read-only round for design tie-breaks, then continue through Steps 1–4.`;
+          }
           await app.sendMessage({
             role: 'user',
-            content: [{ type: 'text', text: mode === 'normal' ? 'Start work under NORMAL sequential pace.' : 'Start work under FULL TILT.' }],
+            content: [{ type: 'text', text }],
           });
         }
       }).catch(console.error);
@@ -6731,6 +6827,7 @@ document.addEventListener('click', (e) => {
       commitState: (res) => {
         if (res?.ok && res.structured) {
           payload = res.structured;
+          syncFromPayload(res.structured);
           activeNav = 'project';
           selectedBeeId = null;
           issuesDrawerOpen = false;
@@ -6800,18 +6897,13 @@ document.addEventListener('click', (e) => {
     const wf = getWorkflow(payload?.usage);
     let next;
     if (field === 'maxSelfLoopTries' || field === 'maxEscalationTries') {
-      next = Math.min(5, Math.max(1, Math.round(wf[field] + delta)));
+      next = Math.min(50, Math.max(1, Math.round(wf[field] + delta)));
     } else if (field === 'maxQueenTries') {
       next = Math.min(3, Math.max(1, Math.round(wf.maxQueenTries + delta)));
     } else {
       next = Math.min(10, Math.max(7, Math.round((wf.targetQualityScore + delta) * 2) / 2));
     }
-    settingsStatus = 'Saving…';
-    render();
-    void runTool('app_update_workflow_settings', { [field]: next }).then((res) => {
-      settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update threshold.');
-      render();
-    });
+    saveWorkflowThreshold(field, next);
   } else if (action === 'set-queen-fallback') {
     const fb = el.dataset.fallback;
     if (!['orchestrate_only', 'take_over'].includes(fb)) return;

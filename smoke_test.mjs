@@ -10,6 +10,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { arcadeBeeHue, renderArcadeBeeAvatar } from './app/src/arcade_bee_avatar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hivemind-smoke-'));
@@ -190,18 +191,18 @@ try {
 
   const defaultSectionOrder = settingsMod.loadUiPrefs().settingsSectionOrder;
   assert.deepEqual(defaultSectionOrder, [
-    'appearance', 'layout', 'guardrails', 'council',
+    'appearance', 'layout', 'guardrails',
   ]);
   // Legacy saved order containing merged benchmarks / quality-gates / project-trust must normalize cleanly with zero duplicates
   assert.deepEqual(
     sectionsMod.normalizeSettingsSectionOrder(['pipeline', 'benchmarks', 'quality-gates', 'project-trust', 'layout', 'council']),
-    ['layout', 'council', 'appearance', 'guardrails'],
+    ['layout', 'appearance', 'guardrails'],
   );
   const customSectionOrder = ['layout', ...defaultSectionOrder.filter((id) => id !== 'layout')];
   for (const invalid of ['layout', null, ['unknown'], ['benchmarks'], ['layout', 'layout'], [1]]) {
     assert.throws(() => settingsMod.patchUiPrefs({ settingsSectionOrder: invalid }), /Invalid uiPrefs\.settingsSectionOrder/);
   }
-  const orderedUi = settingsMod.patchUiPrefs({ settingsSectionOrder: ['layout'] });
+  const orderedUi = settingsMod.patchUiPrefs({ settingsSectionOrder: ['layout', 'council'] });
   assert.deepEqual(orderedUi.settingsSectionOrder, customSectionOrder);
   assert.equal(orderedUi.layoutProfile, 'gen2');
   assert.deepEqual(settingsMod.loadUiPrefs().settingsSectionOrder, customSectionOrder);
@@ -213,18 +214,18 @@ try {
   // Settings card width snap defaults, validation, persistence & reset
   const defaultWidths = settingsMod.loadUiPrefs().settingsCardWidths;
   assert.deepEqual(defaultWidths, {
-    council: 'half', guardrails: 'half', layout: 'half', appearance: 'half',
+    guardrails: 'half', layout: 'half', appearance: 'half',
   });
-  const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', appearance: 'half' } });
-  assert.equal(snappedUi.settingsCardWidths.council, 'full');
-  assert.equal(snappedUi.settingsCardWidths.appearance, 'half');
+  const snappedUi = settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'full', appearance: 'full' } });
+  assert.equal(snappedUi.settingsCardWidths.council, undefined);
+  assert.equal(snappedUi.settingsCardWidths.appearance, 'full');
   assert.deepEqual(sectionsMod.normalizeSettingsCardWidths({ pipeline: 'full', benchmarks: 'full', council: 'full' }),
-    { ...defaultWidths, council: 'full' });
+    defaultWidths);
   assert.equal(snappedUi.settingsCardWidths.guardrails, 'half');
   assert.equal(snappedUi.layoutProfile, 'gen2');
-  assert.equal(settingsMod.applyUiProfile('gen1').settingsCardWidths.council, 'full');
-  assert.equal(settingsMod.applyUiProfile('gen2').settingsCardWidths.council, 'full');
-  assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { council: 'wide' } }), /Invalid uiPrefs\.settingsCardWidths/);
+  assert.equal(settingsMod.applyUiProfile('gen1').settingsCardWidths.appearance, 'full');
+  assert.equal(settingsMod.applyUiProfile('gen2').settingsCardWidths.appearance, 'full');
+  assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { appearance: 'wide' } }), /Invalid uiPrefs\.settingsCardWidths/);
   assert.throws(() => settingsMod.patchUiPrefs({ settingsCardWidths: { unknown: 'half' } }), /Invalid uiPrefs\.settingsCardWidths/);
   const resetWidthsUi = settingsMod.patchUiPrefs({ settingsCardWidths: {} });
   assert.deepEqual(resetWidthsUi.settingsCardWidths, defaultWidths);
@@ -232,11 +233,12 @@ try {
 
   const rolesDef = settingsMod.loadRolesConfig();
   assert.equal(rolesDef.highCouncil.lead, 'fable-5.2-high');
+  assert.equal(rolesDef.quickDecision.enabled, false);
   assert.equal(rolesDef.swarmRoles.claudeQueenReservePct, 85);
   assert.equal(rolesDef.swarmRoles.hardQuotaCapPct, 98);
   const rolesNext = settingsMod.patchRolesConfig({
     swarmRoles: { claudeQueenReservePct: 75, hardQuotaCapPct: 95, codexLightning: 'burn_only' },
-    pipeline: { secondOpinion: true, maxSelfLoopTries: 5, targetQualityScore: 9.5 },
+    pipeline: { secondOpinion: true, maxSelfLoopTries: 50, maxEscalationTries: 50, targetQualityScore: 9.5 },
   });
   assert.equal(rolesNext.swarmRoles.claudeQueenReservePct, 75);
   assert.equal(rolesNext.swarmRoles.queenReservePct, 75);
@@ -249,18 +251,52 @@ try {
   assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { codex: 'max' } } }), /Invalid/);
   assert.throws(() => settingsMod.patchRolesConfig({ swarmRoles: { providerEfforts: { claude: 'xhigh' } } }), /Invalid/);
 
-  const { renderCouncilAndGuardrailsCard } = await import('./app/src/settings_unified.js');
+  const { renderGuardrailsCard, renderQuickDecisionStep, renderLayoutProfileCard, renderVisualEffectsToggles } = await import('./app/src/settings_unified.js');
+  const renderTestTip = (title) => `<button class="hm-info-tip" data-tip-title="${title}">ⓘ</button>`;
+  const renderTestDropdown = ({ id, options }) =>
+    `<button data-dd-id="${id}">${options.map((option) => option.label).join(' / ')}</button>`;
   for (const [id, name] of [['gemini', 'Gemini 4 Neon'], ['codex', 'GPT-6.2-Astra']]) {
-    const { guardrails } = renderCouncilAndGuardrailsCard({
+    const guardrails = renderGuardrailsCard({
       rolesConfig: efforts, providers: [{ id, name }], workflow: { roles: { queen: id } },
-      renderCustomDropdown: () => '', renderInfoTip: () => '', modelDotColor: () => '#ddd', esc: String,
+      renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, modelDotColor: () => '#ddd', esc: String,
     });
-    assert.match(guardrails, /Queen Bee 5h Quota Reserve/);
+    assert.match(guardrails, /aria-label="Codex CLI effort"[\s\S]*?class="hm-codex-fast is-on"[\s\S]*?data-dd-id="codex-fast-mode">Off \/ Queen Decides \/ Burn Only/);
+    assert.doesNotMatch(guardrails, /Codex Lightning|Quick Decision|<select\b/);
+    for (const title of ['Swarm Guardrails & Effort Policy', 'Worker Effort by Provider', 'Codex ⚡ Fast Mode',
+      'Queen Bee 5h Quota Reserve', 'Hard Auto-Skip Cap', 'Auto-Reset Wakeup']) {
+      assert.ok(guardrails.includes(`data-tip-title="${title}"`), title);
+    }
     assert.ok(guardrails.includes('top 25% of ' + name));
     assert.ok(!guardrails.includes(['Claude', '5h Queen Reserve'].join(' ')));
     for (const provider of ['codex', 'claude', 'gemini']) {
       assert.ok(guardrails.includes('swarmRoles.providerEfforts.' + provider));
     }
+  }
+  const rendererArgs = {
+    providers: [], renderCustomDropdown: renderTestDropdown, renderInfoTip: renderTestTip, modelDotColor: () => '#ddd',
+    uiPrefs: settingsMod.loadUiPrefs(), esc: String,
+  };
+  const stepOff = renderQuickDecisionStep({ ...rendererArgs, rolesConfig: rolesDef });
+  assert.match(stepOff, /role="switch"\s+aria-checked="false"/);
+  assert.doesNotMatch(stepOff, /hm-quick-seat/);
+  const stepOn = renderQuickDecisionStep({
+    ...rendererArgs, rolesConfig: { quickDecision: { ...rolesDef.quickDecision, enabled: true } },
+  });
+  assert.match(stepOn, /role="switch"\s+aria-checked="true"/);
+  for (const title of ['Step 0 · Quick Decision', 'Claude Seat', 'Codex Seat', 'Gemini Seat']) {
+    assert.ok(stepOn.includes(`data-tip-title="${title}"`), title);
+  }
+  const layoutCard = renderLayoutProfileCard(rendererArgs);
+  const effects = renderVisualEffectsToggles(rendererArgs);
+  for (const title of ['Layout Profiles & Workspace Style', 'Workspace Layout Profile', 'Usage Display',
+    'Left Projects Sidebar', 'Worker Board', 'Protocol Bar', 'Slash Shortcut Bar', 'Density', 'Typography', 'Corner Radius']) {
+    assert.ok(layoutCard.includes(`data-tip-title="${title}"`), title);
+  }
+  assert.equal((effects.match(/class="hm-info-tip"/g) || []).length, 8);
+  assert.equal(rolesNext.pipeline.maxSelfLoopTries, 50);
+  assert.equal(rolesNext.pipeline.maxEscalationTries, 50);
+  for (const field of ['maxSelfLoopTries', 'maxEscalationTries']) {
+    assert.throws(() => settingsMod.patchRolesConfig({ pipeline: { [field]: 51 } }), /1\.\.50/);
   }
   assert.equal(rolesNext.swarmRoles.hardQuotaCapPct, 95);
   assert.equal(rolesNext.pipeline.secondOpinion, true);
@@ -469,10 +505,42 @@ try {
   const htmlRes = await client.readResource({ uri: 'ui://hivemind/panel.html' });
   const htmlText = htmlRes.contents[0]?.text || '';
   assert.equal(htmlRes.contents[0]?.mimeType, 'text/html;profile=mcp-app');
+  const activeAvatar = renderArcadeBeeAvatar({ status: 'working', hueHex: arcadeBeeHue('worker-a', 'codex_sol') });
+  const restingAvatar = renderArcadeBeeAvatar({ status: 'done' });
+  const failedAvatar = renderArcadeBeeAvatar({ status: 'failed', active: true });
+  const queenAvatar = renderArcadeBeeAvatar({ isQueen: true, active: true });
+  const brandAvatar = renderArcadeBeeAvatar({ variant: 'brand' });
+  for (const avatar of [activeAvatar, restingAvatar, failedAvatar, queenAvatar, brandAvatar]) {
+    assert.match(avatar, /width="36" height="36" viewBox="0 0 16 16" shape-rendering="crispEdges"/);
+  }
+  assert.match(activeAvatar, /hm-arcade-wings-down/);
+  assert.match(activeAvatar, /#58ed95/);
+  assert.match(restingAvatar, /hm-arcade-sleep/);
+  assert.doesNotMatch(restingAvatar, /hm-arcade-wings-down|hm-arcade-pip/);
+  assert.match(failedAvatar, /#f77678/);
+  assert.doesNotMatch(failedAvatar, /hm-arcade-sleep|#58ed95/);
+  assert.match(queenAvatar, /is-queen.*data-bee-state="working"/);
+  assert.match(brandAvatar, /is-brand is-queen/);
+  assert.doesNotMatch(brandAvatar, /hm-arcade-pip/);
+  const brandAsset = fs.readFileSync(path.join(__dirname, 'assets/logo.svg'), 'utf8');
+  const stripBadgeMetadata = (svg) => svg
+    .replace(/ (?:class|data-bee-state|aria-hidden)="[^"]*"/g, '').replace(/>\s*</g, '><').trim();
+  assert.equal(stripBadgeMetadata(brandAsset), stripBadgeMetadata(brandAvatar));
+  const panelSource = fs.readFileSync(path.join(__dirname, 'app/src/panel.js'), 'utf8');
+  assert.match(panelSource, /hm-brand-link[^>]*>\s*\$\{renderBrandBeeSvg\(/);
+  assert.match(panelSource, /hm-board-card"[^\r\n]*>\s*\$\{renderWorkerAvatar\(e\.avatar\)\}/);
+  assert.match(panelSource, /hm-member-id">\s*\$\{renderWorkerAvatar\(b\)\}/);
+  assert.match(panelSource, /hm-members-row is-queen[\s\S]*?hm-member-id">\s*\$\{renderArcadeBeeAvatar\(\{ isQueen: true/);
+  const queenSource = fs.readFileSync(path.join(__dirname, 'app/src/floating_queen_bee.js'), 'utf8');
+  assert.match(queenSource, /function buildVoxelMeshes[\s\S]*?new Geometry3D/);
+  assert.match(queenSource, /root\.addChild\(\.\.\.buildVoxelMeshes\(body\)\)/);
+  assert.match(queenSource, /wing\.addChild\(\.\.\.buildVoxelMeshes\(plate\)\)/);
+  assert.doesNotMatch(queenSource, /<(?:svg|img)\b|SphereGeometry|CapsuleGeometry|renderCalm2DQueenSvg/);
   if (process.env.HIVEMIND_SKIP_UI_HTML_CHECKS !== '1') {
     assert.ok(htmlText.length > 5000 && htmlText.includes('HiveMind'), 'Bundled HTML resource must be non-empty');
     assert.ok(htmlText.includes('[data-theme="dark"]') && htmlText.includes('[data-theme="light"]'), 'Bundled HTML must ship both Light and Dark themes');
-    assert.ok(!htmlText.includes('<select'), 'Bundled HTML must have ZERO native <select> elements');
+    assert.doesNotMatch(htmlText, /<select\b/i, 'Bundled HTML must have zero native select elements');
+    assert.match(htmlText, /viewBox="0 0 16 16" shape-rendering="crispEdges"/);
     assert.ok(htmlText.includes('Review Council') && htmlText.includes('role-councilReviewers'), 'Bundled HTML must include multi-model Review Council pipeline editor');
     assert.ok(htmlText.includes('Warm Sandstone'), 'Bundled HTML must include Warm Sandstone');
     assert.ok(htmlText.includes('hm-proj-item') && htmlText.includes('data-action="open-project-settings"'));
@@ -480,9 +548,20 @@ try {
       assert.ok(htmlText.includes(control), 'Missing Project Settings control: ' + control);
     }
     assert.ok(!htmlText.includes('data-settings-section="pipeline"'), 'Pipeline belongs in Project Settings');
-    assert.ok(htmlText.includes('Open Project Pipeline'));
+    assert.doesNotMatch(htmlText, /data-settings-section="council"|Codex Lightning mode|Quick Decision \(1-Round Parallel\)/);
+    assert.match(panelSource, /hm-proj-count[^\n]*\n\s*<\/button>\s*\$\{renderProjectSettingsButton\(p, status\)\}/);
+    assert.match(panelSource, /hm-proj-status is-\$\{status\}[^\n]*\n\s*data-action="open-project-settings"[\s\S]*?hm-proj-status-dot[\s\S]*?hm-proj-status-gear/);
+    assert.match(panelSource, /renderQuickDecisionStep\(\{ rolesConfig,[^\n]*\n\s*\n\s*<!-- Step 1: Iterator/);
+    assert.match(panelSource, /type="number" min="1" max="50"/);
+    assert.match(panelSource, /type="range" min="1" max="20"/);
+    for (const title of ['Appearance & Visual Effects', 'Color Mode', 'Color Theme', 'Seasonal Scrim',
+      'Pipeline Workflow', 'Project Quality Benchmarks', 'Quality Gate Thresholds', 'Queen Bee Fallback', 'Target Quality Score']) {
+      assert.ok(panelSource.includes(`renderInfoTip('${title}'`) || panelSource.includes(`renderInfoTip("${title}"`), title);
+    }
+    for (const title of ['Max Iterator Tries', 'Max Auto-Escalator Tries']) {
+      assert.ok(panelSource.includes(`, '${title}',`), title);
+    }
     assert.ok(htmlText.includes('hm-qorb-3d-mount') && !htmlText.includes('class="hm-qorb-2d"'));
-    assert.ok(htmlText.includes('Quick Decision (1-Round Parallel)'), 'Bundled HTML must rename compact council card to Quick Decision (1-Round Parallel)');
     assert.ok(!htmlText.includes('3-Round Debate'), 'Bundled HTML must NOT contain duplicate High Council 3-Round Debate card UI');
     assert.ok(htmlText.includes('hm-snap-zone-bar') && htmlText.includes('set-settings-card-width'), 'Bundled HTML must include Windows-Snap bar and half/full width controls');
     assert.ok(htmlText.includes('hm-council-scorecard') && htmlText.includes('toggle-inspector-stage'), 'Bundled HTML must include clickable Inspector per-seat Council Scorecard');
@@ -569,10 +648,10 @@ try {
     name: 'app_set_ui_prefs',
     arguments: { patch: { settingsCardWidths: { council: 'full', layout: 'full' } } },
   });
-  assert.equal(widthPatch.structuredContent.uiPrefs.settingsCardWidths.council, 'full');
+  assert.equal(widthPatch.structuredContent.uiPrefs.settingsCardWidths.council, undefined);
   assert.equal(widthPatch.structuredContent.uiPrefs.settingsCardWidths.layout, 'full');
   const widthSnap = await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} });
-  assert.equal(widthSnap.structuredContent.uiPrefs.settingsCardWidths.council, 'full');
+  assert.equal(widthSnap.structuredContent.uiPrefs.settingsCardWidths.layout, 'full');
   const widthReset = await client.callTool({
     name: 'app_set_ui_prefs',
     arguments: { patch: { settingsCardWidths: {} } },
@@ -580,8 +659,10 @@ try {
   assert.deepEqual(widthReset.structuredContent.uiPrefs.settingsCardWidths, defaultWidths);
   console.log('[PASS] Settings section order and half/full card widths round trip through the MCP server');
 
-  const rolesMcp = (await client.callTool({ name: 'app_set_roles_config', arguments: { patch: { swarmRoles: { claudeQueenReservePct: 85, hardQuotaCapPct: 98 } } } })).structuredContent;
+  const rolesMcp = (await client.callTool({ name: 'app_set_roles_config', arguments: { patch: { swarmRoles: { claudeQueenReservePct: 85, hardQuotaCapPct: 98 }, quickDecision: { codexSeat: 'gpt-6.2-sol-medium', enabled: false } } } })).structuredContent;
   assert.equal(rolesMcp.rolesConfig.swarmRoles.claudeQueenReservePct, 85);
+  assert.equal(rolesMcp.rolesConfig.quickDecision.enabled, false);
+  assert.equal(rolesMcp.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-sol-medium');
 
   const pickRes = (await client.callTool({ name: 'app_pick_project_folder', arguments: { path: tmpProjPlanned } })).structuredContent;
   assert.equal(pickRes.ok, true);
@@ -1134,6 +1215,7 @@ try {
   const projectScore = previousScore === 9.5 ? 8.5 : 9.5;
   const scoped = await client.callTool({ name: 'app_update_workflow_settings', arguments: {
     projectId: betaId, targetQualityScore: projectScore, roles: { councilReviewers: ['gemini', 'codex'] },
+    maxSelfLoopTries: 50, maxEscalationTries: 50, quickDecision: { enabled: true, codexSeat: 'gpt-6.2-astra-high' },
   } });
   assert.ok(!scoped.isError, scoped.content?.[0]?.text);
   assert.equal(scoped.structuredContent.usage.workflow.targetQualityScore, projectScore);
@@ -1146,7 +1228,23 @@ try {
     projectId: betaId, targetQualityScore: 7,
   } });
   assert.equal(stale.isError, true);
+  assert.equal(switchedBack.rolesConfig.quickDecision.enabled, false);
+  assert.equal(switchedBack.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-sol-medium');
   const reopened = (await client.callTool({ name: 'app_switch_project', arguments: { projectId: betaId } })).structuredContent;
+  assert.equal(reopened.rolesConfig.quickDecision.enabled, true);
+  assert.equal(reopened.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-astra-high');
+  assert.equal(reopened.usage.workflow.maxSelfLoopTries, 50);
+  assert.equal(reopened.usage.workflow.maxEscalationTries, 50);
+  for (const field of ['maxSelfLoopTries', 'maxEscalationTries']) {
+    const rejected = await client.callTool({ name: 'app_update_workflow_settings', arguments: { projectId: betaId, [field]: 51 } });
+    assert.equal(rejected.isError, true);
+  }
+  const precheckOff = await client.callTool({
+    name: 'app_update_workflow_settings',
+    arguments: { projectId: betaId, quickDecision: { enabled: false } },
+  });
+  assert.equal(precheckOff.structuredContent.rolesConfig.quickDecision.enabled, false);
+  assert.equal(precheckOff.structuredContent.rolesConfig.quickDecision.codexSeat, 'gpt-6.2-astra-high');
   assert.equal(reopened.usage.workflow.targetQualityScore, projectScore);
   assert.deepEqual(reopened.usage.workflow.roles.councilReviewers, ['gemini', 'codex']);
   await client.callTool({ name: 'app_switch_project', arguments: { projectId: origProjectId } });
