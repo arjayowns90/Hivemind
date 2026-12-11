@@ -1163,24 +1163,27 @@ function workerRound(bee) {
 }
 
 function neonGate(bee, targetScore = 9) {
-  if (bee.historicalShipped || bee.queenStatus === 'approved') {
+  if (bee.queenStatus === 'approved') {
     return ['approved', 'Approved'];
   }
-  const vRaw = String(bee.neonVerdict || '').toLowerCase();
+  const vRaw = String(bee.neonVerdict || bee.verdict?.status || '').trim().toLowerCase();
+  const explicitlyApproved = vRaw === 'approve' || vRaw === 'approved';
   const isDenied = bee.queenStatus === 'denied' ||
-    vRaw === 'bounce' || vRaw === 'reject' || vRaw === 'deny' ||
+    ['bounce', 'reject', 'rejected', 'deny', 'denied', 'rework'].includes(vRaw) ||
     /^NEON REJECTED\b/i.test(bee.summary || '') ||
-    (Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
+    (!explicitlyApproved && Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
     bee.status === 'failed';
   if (isDenied) return ['rework', 'Denied'];
 
-  const isApproved = vRaw === 'approve' ||
-    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore) ||
-    (bee.status === 'done' && !bee.archivedFailure && !bee.needsNeonReview);
+  const isApproved = explicitlyApproved ||
+    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore);
   if (isApproved) return ['approved', 'Approved'];
 
   if (bee.queenStatus === 'reviewing' || (bee.needsNeonReview && !bee.historicalShipped)) {
     return ['waiting', 'Reviewing'];
+  }
+  if (bee.queenStatus === 'unscored' || (bee.status === 'done' && !bee.archivedFailure)) {
+    return ['neutral', 'Unscored'];
   }
   if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   return ['neutral', 'Pending'];
@@ -1196,7 +1199,7 @@ function statusDisplay(bee, targetScore = 9) {
   if (gate === 'approved') return ['approved', 'Approved'];
   if (gate === 'waiting') return ['queued', 'Reviewing'];
   if (gate === 'rework') return ['failed', 'Denied'];
-  return ['done', label || 'Done'];
+  return ['done', label === 'Unscored' ? 'Done' : label];
 }
 
 function findBeeById(id) {
@@ -3834,11 +3837,7 @@ function renderInspectorDrawer(bee, wf) {
     ? (parsedSolReportScore ?? (Number.isFinite(bee.solScore) ? bee.solScore : null))
     : (Number.isFinite(bee.solScore) ? bee.solScore : (parsedSolReportScore ?? parsedSummarySolScore));
   const astraScore = parseSelfScore(astraReport?.text);
-  const queenScore = Number.isFinite(bee.neonScore)
-    ? bee.neonScore
-    : (Number.isFinite(Number(bee.verdict?.score)) && bee.verdict?.score !== null
-      ? Math.round(Number(bee.verdict.score) * 10) / 10
-      : (Number.isFinite(bee.score) ? bee.score : null));
+  const queenScore = Number.isFinite(bee.neonScore) ? bee.neonScore : null;
 
   const summary = bee.summary || '';
   const carbonNote = /^CARBON 2ND-OPINION\b/i.test(summary) ? summary : '';
@@ -3903,7 +3902,7 @@ function renderInspectorDrawer(bee, wf) {
     const rec = findRecordedForSeat(pid, prov);
     const name = rec?.name || prov?.name || cleanModelName(pid, pid);
     const modelSub = rec?.model || prov?.modelId || pid;
-    const score = rec && rec.score !== null && rec.score !== undefined && Number.isFinite(Number(rec.score))
+    const score = rec && rec.score != null && rec.score !== '' && Number.isFinite(Number(rec.score))
       ? Math.round(Number(rec.score) * 10) / 10
       : null;
     councilSeatRows.push({
@@ -3914,7 +3913,7 @@ function renderInspectorDrawer(bee, wf) {
       name,
       dotColor: modelDotColor(name, rec?.provider || prov?.vendor || pid),
       score,
-      verdict: rec?.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : (gate === 'approved' ? 'pass' : 'pending')),
+      verdict: rec?.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : 'unscored'),
       summary: rec?.summary || '',
       blockers: Array.isArray(rec?.blockers) ? rec.blockers : [],
       hasRecord: Boolean(rec),
@@ -3922,7 +3921,7 @@ function renderInspectorDrawer(bee, wf) {
   });
   recordedCouncil.forEach((r, idx) => {
     if (matchedRecorded.has(idx)) return;
-    const score = r.score !== null && r.score !== undefined && Number.isFinite(Number(r.score))
+    const score = r.score != null && r.score !== '' && Number.isFinite(Number(r.score))
       ? Math.round(Number(r.score) * 10) / 10
       : null;
     const name = r.name || cleanModelName(r.model, r.provider);
@@ -3951,6 +3950,8 @@ function renderInspectorDrawer(bee, wf) {
 
   // Stage 03 status follows the Review Council policy & live per-seat scores.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
+  const allRecordedSeatsPassed = recordedCouncil.length > 0 && recordedCouncil.every((r) =>
+    ['approved', 'approve', 'pass'].includes(String(r.verdict || '').trim().toLowerCase()));
   let secondStageState = 'Required · Pending';
   let secondStageCls = 'waiting';
   if (secondPolicy === 'off') {
@@ -3962,12 +3963,15 @@ function renderInspectorDrawer(bee, wf) {
       ? `${loggedN}/${councilSeatRows.length} seats · Avg`
       : (secondPolicy === 'mandatory' ? 'Required · Scored' : 'Optional · Scored');
     secondStageCls = councilAvgScore >= wf.targetQualityScore ? 'approved' : 'waiting';
+  } else if (allRecordedSeatsPassed) {
+    secondStageState = secondPolicy === 'mandatory' ? 'Required · Cleared' : 'Optional · Cleared';
+    secondStageCls = 'approved';
   } else if (secondPolicy === 'optional') {
     secondStageState = 'Optional · Standby';
     secondStageCls = 'neutral';
-  } else if (bee.historicalShipped || gate === 'approved') {
-    secondStageState = 'Required · Cleared';
-    secondStageCls = 'approved';
+  } else if (bee.status === 'done' && recordedCouncil.length === 0) {
+    secondStageState = 'Unscored';
+    secondStageCls = bee.needsNeonReview ? 'waiting' : 'neutral';
   }
 
   const councilSeatCount = Math.max(councilIds.length, councilSeatRows.length);
@@ -3977,8 +3981,18 @@ function renderInspectorDrawer(bee, wf) {
     if (low === 'approved' || low === 'approve') return ['approved', 'Approved'];
     if (low === 'pass' || low === 'passed' || low === 'cleared') return ['approved', 'Pass'];
     if (low === 'rework' || low === 'reject' || low === 'denied') return ['rework', 'Rework'];
+    if (low === 'unscored' || low === 'not_reviewed') return ['neutral', 'Unscored'];
     return ['neutral', 'Pending'];
   };
+  const seatReviewPending = bee.needsNeonReview || ['working', 'queued', 'reviewing'].includes(bee.status);
+  const queenSummary = cleanSummaryText(neonNote) || {
+    Unscored: 'No Queen Bee review recorded.',
+    Reviewing: 'Queued for autonomous Queen Bee verification — no manual approval required.',
+    Approved: bee.historicalShipped
+      ? 'Shipped in earlier round.'
+      : (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.'),
+    Denied: 'Denied by quality gate — queued for rework.',
+  }[verdict] || 'Managed autonomously by the Queen Bee orchestrator.';
 
   const renderStageDetail = (idx) => {
     if (idx === '01') {
@@ -4021,7 +4035,7 @@ function renderInspectorDrawer(bee, wf) {
             <span class="hm-council-sc-title">${councilSeatRows.length} Council ${councilSeatRows.length === 1 ? 'Seat' : 'Seats'}</span>
             ${Number.isFinite(councilAvgScore)
               ? `<span class="hm-council-sc-avg">Composite avg <strong class="hm-gate-score-pill ${scorePillClass(councilAvgScore, wf.targetQualityScore)}">${esc(scoreLabel(councilAvgScore))}</strong></span>`
-              : `<span class="mono" style="font-size:10.5px;color:var(--muted)">${bee.historicalShipped ? 'Shipped in earlier round' : 'No individual score logged'}</span>`}
+              : '<span class="mono" style="font-size:10.5px;color:var(--muted)">No individual score logged</span>'}
           </div>
           <div class="hm-council-sc-list">
             ${councilSeatRows.map((seat) => {
@@ -4029,9 +4043,7 @@ function renderInspectorDrawer(bee, wf) {
               const seatScoreCls = scorePillClass(seat.score, wf.targetQualityScore);
               const fallbackNote = seat.hasRecord
                 ? 'Audit recorded with no additional written notes.'
-                : (bee.historicalShipped
-                  ? 'Shipped in earlier round.'
-                  : (gate === 'approved' ? 'Approved autonomously · no individual council score logged yet.' : 'Awaiting seat review.'));
+                : (seatReviewPending ? 'Awaiting seat review.' : 'No council review recorded for this seat.');
               return `
                 <div class="hm-council-sc-row ${seat.hasRecord ? 'is-logged' : ''}">
                   <div class="hm-council-sc-top">
@@ -4042,7 +4054,7 @@ function renderInspectorDrawer(bee, wf) {
                     </div>
                     <div class="hm-council-sc-badges">
                       <span class="hm-gate ${vCls}">${esc(vLbl)}</span>
-                      <span class="hm-gate-score-pill ${seatScoreCls}">${esc(scoreLabel(seat.score))}</span>
+                      <span class="hm-gate-score-pill ${seatScoreCls}">${seat.score === null ? '—/10' : `${seat.score.toFixed(1)}/10`}</span>
                     </div>
                   </div>
                   <p class="hm-council-sc-note">${esc(cleanSummaryText(seat.summary) || fallbackNote)}</p>
@@ -4057,13 +4069,6 @@ function renderInspectorDrawer(bee, wf) {
     }
     const qProv = providers.find((p) => p.id === (wf.roles.queen || payload?.usage?.queen?.providerId));
     const qName = qProv?.name || 'Queen Bee';
-    const qSummary = cleanSummaryText(neonNote) || (bee.historicalShipped
-      ? 'Shipped in earlier round.'
-      : (verdict === 'Reviewing'
-        ? 'Queued for autonomous Queen Bee verification — no manual approval required.'
-        : (verdict === 'Approved'
-          ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.')
-          : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.'))));
     return `
       <div class="hm-stage-detail-panel">
         <div class="hm-stage-detail-meta">
@@ -4073,7 +4078,7 @@ function renderInspectorDrawer(bee, wf) {
           </span>
           <span class="hm-gate ${gate}">${esc(verdict)}</span>
         </div>
-        <p class="hm-stage-detail-text">${esc(qSummary)}</p>
+        <p class="hm-stage-detail-text">${esc(queenSummary)}</p>
       </div>`;
   };
 
@@ -4096,18 +4101,15 @@ function renderInspectorDrawer(bee, wf) {
     if (recordedCouncil.length > 0) {
       const lines = recordedCouncil.map((r) => {
         const nm = r.name || cleanModelName(r.model, r.provider);
-        const sc = Number.isFinite(Number(r.score)) ? ` (${scoreLabel(r.score)})` : '';
+        const sc = r.score != null && r.score !== '' && Number.isFinite(Number(r.score)) ? ` (${scoreLabel(r.score)})` : '';
         return `${nm}${sc}${r.summary ? `: ${cleanSummaryText(r.summary)}` : ''}`;
       });
       return lines.join(' · ');
     }
-    if (carbonNote) return cleanSummaryText(carbonNote);
-    if (Number.isFinite(councilAvgScore)) return `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
-    if (secondPolicy === 'off') return 'Review Council disabled in Settings.';
-    if (bee.historicalShipped) return 'Shipped in earlier round.';
-    if (gate === 'approved') return 'Approved autonomously · no individual council score logged yet.';
-    if (secondPolicy === 'mandatory') return 'Required multi-model council audit pending before final sign-off.';
-    return 'Optional review. No score recorded.';
+    if (Number.isFinite(councilAvgScore)) {
+      return cleanSummaryText(carbonNote) || `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
+    }
+    return 'No individual council review logged.';
   })();
 
   return `
@@ -4209,7 +4211,7 @@ function renderInspectorDrawer(bee, wf) {
               <h4>Queen Bee Autonomous Verdict</h4>
               <span class="hm-gate ${gate}">${esc(verdict)}</span>
             </div>
-            <p class="hm-note-text">${esc(cleanSummaryText(neonNote) || (bee.historicalShipped ? 'Shipped in earlier round.' : (verdict === 'Reviewing' ? 'Queued for autonomous Queen Bee verification — no manual approval required.' : (verdict === 'Approved' ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.') : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.')))))}</p>
+            <p class="hm-note-text">${esc(queenSummary)}</p>
           </article>
 
           <article class="hm-note-card carbon">

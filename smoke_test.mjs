@@ -1209,7 +1209,7 @@ try {
   execFileSync(process.execPath, [
     path.join(__dirname, 'hive_cli.mjs'),
     'upsert', '--id', 'r92-old-shipped', '--model', 'GPT-6.2-Sol', '--provider', 'codex_sol',
-    '--status', 'done', '--needs-neon-review', 'true', '--summary', 'Earlier round shipped slice',
+    '--status', 'done', '--needs-neon-review', 'true', '--summary', 'Superseded by a later worker and shipped',
   ], { env: sharedEnv });
 
   execFileSync(process.execPath, [
