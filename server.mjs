@@ -102,7 +102,7 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
   const globalRolesConfig = loadRolesConfig();
   const uiPrefs = loadUiPrefs();
   const projects = getProjectsSnapshot();
-  const swarm = buildSwarmSnapshot({ projectsStore: projects });
+  const swarm = buildSwarmSnapshot({ projectsStore: projects, rolesConfig: globalRolesConfig });
   const usage = buildUsageSnapshot(Date.now(), { rolesConfig: globalRolesConfig, projectId: swarm.activeProjectId });
   const rolesConfig = { ...usage.rolesConfig };
   if (usage.workflowProjectId) {
@@ -126,7 +126,7 @@ function summarizeCombined(payload) {
   const { usage, swarm, projects, rolesConfig } = payload;
   const activeDiskProj = projects?.active;
   const lines = [
-    `HiveMind | Protocol: ${swarm.protocol.toUpperCase()} | Pace: ${usage.pace.pacePct.toFixed(2)}% (${usage.pace.elapsedDays}d/7d, ${usage.pace.ratePctPerHour}%/h)`,
+    `HiveMind | Protocol: ${swarm.protocol.toUpperCase()} | Workflow mode: ${rolesConfig.orchestrationMode} | Pace: ${usage.pace.pacePct.toFixed(2)}% (${usage.pace.elapsedDays}d/7d, ${usage.pace.ratePctPerHour}%/h)`,
     'Providers:',
     ...usage.providers.map((p) => {
       const bars = p.switchOnly
@@ -1001,7 +1001,7 @@ server.registerTool(
   'app_set_roles_config',
   {
     title: 'App Set Roles & Council Config',
-    description: 'App-only action persisting High Council, Quick Decision, Swarm roles, Queen reserve %, hard quota cap %, and pipeline toggles to roles_config.json.',
+    description: 'App-only action persisting project workflow mode and Swarm configuration, role assignments, quota guardrails, and pipeline toggles to roles_config.json.',
     inputSchema: {
       patch: z.record(z.string(), z.unknown()),
       projectId: z.string().min(1).optional(),

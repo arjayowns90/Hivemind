@@ -3003,6 +3003,7 @@ code {
  * CENTER MAIN STAGE
  * ========================================================= */
 .hm-main {
+  --hm-content-inset: 24px;
   min-width: 0;
   max-width: 100%;
   display: flex;
@@ -3212,7 +3213,7 @@ code {
 
 /* Main Content Body */
 .hm-stage {
-  padding: 20px 24px 28px;
+  padding: 20px var(--hm-content-inset) 28px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -6586,9 +6587,8 @@ code {
     flex-wrap: wrap;
   }
 
-  .hm-stage {
-    padding: 14px 12px 22px;
-  }
+  .hm-main { --hm-content-inset: 12px; }
+  .hm-stage { padding-block: 14px 22px; }
 
   .hm-grid-2 {
     grid-template-columns: minmax(0, 1fr);
@@ -9030,16 +9030,18 @@ code {
 }
 
 /* Density, Typography & Radius preferences */
+[data-density="compact"] .hm-main { --hm-content-inset: 14px; }
+[data-density="spacious"] .hm-main { --hm-content-inset: 24px; }
 [data-density="compact"] .hm-stage {
   gap: 10px;
-  padding: 10px 14px 18px;
+  padding-block: 10px 18px;
 }
 [data-density="compact"] .hm-card {
   padding: 11px 13px;
 }
 [data-density="spacious"] .hm-stage {
   gap: 20px;
-  padding: 20px 24px 32px;
+  padding-block: 20px 32px;
 }
 [data-density="spacious"] .hm-card {
   padding: 18px 20px;
@@ -10140,6 +10142,70 @@ code {
   gap: 8px;
   margin-bottom: 10px;
 }
+.hm-workflow-mode-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 18px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.hm-workflow-mode-card .hm-settings-status.is-saved { color: var(--muted); }
+.hm-workflow-mode-seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(82px, 1fr));
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--input-bg);
+}
+.hm-workflow-mode-seg button,
+.hm-workflow-mode-badge {
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hm-workflow-mode-seg button {
+  min-height: 31px;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+}
+.hm-workflow-mode-seg button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-sm);
+}
+.hm-workflow-mode-seg button[aria-pressed="false"]:hover { background: var(--btn-bg); }
+.hm-workflow-mode-seg button[aria-disabled="true"] { cursor: wait; }
+.hm-workflow-mode-badge {
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.hm-workflow-mode-badge:hover { border-color: var(--accent); }
+.hm-workflow-mode-seg button:focus-visible,
+.hm-workflow-mode-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hm-swarm-config .hm-wf-row { min-height: 53px; flex-wrap: wrap; gap: 8px 12px; }
+.hm-swarm-config .hm-wf-title { margin: 0; }
+.hm-swarm-worker-controls,
+.hm-swarm-stepper,
+.hm-swarm-board-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hm-swarm-stepper output { min-width: 2ch; text-align: center; font-variant-numeric: tabular-nums; }
+.hm-swarm-note { margin: 10px 0 0; color: var(--text-soft); font-size: 12px; }
+.hm-project-settings-content .hm-pipeline-subgrid.is-swarm { grid-template-columns: minmax(0, 1fr); }
 .hm-project-settings-content .hm-pipeline-subgrid { margin-top: 14px; }
 .hm-project-settings-content .hm-command-trust-banner { margin-top: 14px; }
 .hm-project-settings-open :is(.hm-stage-wave-canvas, .hm-scrim-diorama-canvas, .hm-scrim-wave-canvas, .hm-qorb, .hm-qorb-popover, .hm-queen-holo-card, .hm-qorb-trails) {
@@ -10293,7 +10359,7 @@ code {
 .hm-scout-toggle .hm-scout-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--border-strong); transition: background 0.15s; }
 .hm-scout-toggle.is-on { color: var(--text); border-color: var(--accent-border); background: var(--accent-soft); }
 .hm-scout-toggle.is-on .hm-scout-knob { background: var(--accent); }
-.hm-quick-dispatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.hm-quick-dispatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px var(--hm-content-inset) 6px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-sizing: border-box; }
 .hm-qd-label { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .hm-qd-input { flex: 1 1 220px; min-width: 160px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font: inherit; font-size: 12px; }
 .hm-qd-input:focus-visible, .hm-qd-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

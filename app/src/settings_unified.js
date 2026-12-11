@@ -123,6 +123,8 @@ export function normalizeRolesConfig(raw) {
   const hcRaw = src.highCouncil && typeof src.highCouncil === 'object' ? src.highCouncil : {};
   return {
     ...src,
+    orchestrationMode: src.orchestrationMode === 'swarm' ? 'swarm' : 'pipeline',
+    swarmConfig: { coordinator: null, worker: null, queen: null, maxParallelWorkers: 4, sharedBoard: true, autoReview: true, ...src.swarmConfig },
     highCouncil: {
       ...ROLES_DEFAULTS.highCouncil,
       ...hcRaw,
@@ -394,7 +396,7 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
     },
     {
       label: 'Quota Rail Bee Swarm',
-      desc: 'Buzzing HiveMind bees push and pull the Quota Rail',
+      desc: 'Buzzing HiveMind bees push/pull the Quota Rail and ride the Nano Banana wave',
       showDescription: true,
       checked: uiPrefs.railBees !== false,
       action: 'toggle-ui-pref',

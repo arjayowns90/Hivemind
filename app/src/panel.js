@@ -134,6 +134,7 @@ let seasonalMode = readSavedSeasonalMode();
 let scrimCrittersEnabled = readSavedBool(CRITTERS_STORAGE_KEY, true);
 let floatingQueenEnabled = readSavedBool(FLOATING_QUEEN_KEY, false); // Default OFF per user feedback; Holo Hover Card stays active!
 let graphMode = 'hive'; // 'hive' (default PixiJS WebGL2 Honeycomb Hive Graph) | 'pipeline' (4-stage Quality Gate)
+let graphModeChosen = false;
 let graphReplayRatio = 1; // 1 = live, 0..0.99 = scrubbed replay
 let graphReplayPlaying = false;
 let graphReplaySpeed = 1;
@@ -214,6 +215,7 @@ function syncFromPayload(sc) {
   }
   if (sc.rolesConfig && typeof sc.rolesConfig === 'object') {
     rolesConfig = normalizeRolesConfig(sc.rolesConfig);
+    if (rolesConfig.orchestrationMode === 'swarm' && !graphModeChosen && uiPrefs.honeycombGraph !== false) graphMode = 'hive';
   }
   if (sc.cliProbe) {
     cliProbeAt = Date.now();
@@ -325,7 +327,8 @@ function saveProjectGuardrails(patch, resetSwarmRoles = false) {
   const projectId = projectSettingsId;
   settingsStatus = 'Saving…';
   void runTool('app_set_roles_config', { projectId, patch, resetSwarmRoles }).then((res) => {
-    settingsStatus = res.ok ? 'Saved · swarm routing updated' : (res.error || 'Could not update setting.');
+    if (projectSettingsId !== projectId) return;
+    settingsStatus = res.ok ? 'Saved' : (res.error || 'Could not update setting.');
     render();
   });
 }
@@ -1623,6 +1626,7 @@ function renderTopBar(swarm, meta) {
       <div class="hm-topbar-title-row">
         <h1 class="hm-topbar-title" title="${esc(headline)}">${esc(headline)}</h1>
         ${liveBadge}
+        ${activeProj ? renderWorkflowModeBadge(activeProj) : ''}
         ${activeProj ? renderProjectSettingsButton(activeProj) : ''}
       </div>
       <div class="hm-stage-sub" title="${esc(subline)}">${esc(subline)}</div>`;
@@ -2020,17 +2024,19 @@ function renderQueenStrip(usage, swarm, wf) {
   const providers = usage.providers || [];
   const activeQueen = swarm.queen?.active ? swarm.queen.bee : null;
   const queenInspectId = activeQueen?.id || swarm.queen?.bee?.id || null;
-  const selectedProvId = wf.roles.queen || usage.queen?.providerId || 'gemini';
+  const isSwarm = rolesConfig.orchestrationMode === 'swarm';
+  const signoffEnabled = isSwarm || wf.stages.queenSignoff;
+  const selectedProvId = (isSwarm && rolesConfig.swarmConfig.queen) || wf.roles.queen || usage.queen?.providerId || 'gemini';
   const selectedProv = providers.find((p) => p.id === selectedProvId) || providers[0];
   const effortTag = providerEffortTag(selectedProv);
   const queenBadgeLabel = activeQueen
     ? `${cleanModelName(activeQueen.model, activeQueen.provider)}`
     : `${selectedProv?.name || 'Gemini 4 Neon'}${effortTag ? ` (${effortTag})` : ''}`;
 
-  const queenTitle = !wf.stages.queenSignoff
+  const queenTitle = !signoffEnabled
     ? 'Queen Bee · Paused'
     : (activeQueen ? 'Queen Bee · Active' : 'Queen Bee · Standby');
-  const queenSummary = !wf.stages.queenSignoff
+  const queenSummary = !signoffEnabled
     ? 'Sign-off stage disabled in Settings — click badge to change orchestrator.'
     : (activeQueen
       ? `${activeQueen.title || activeQueen.id} — ${cleanSummaryText(activeQueen.latestActivity || activeQueen.summary || 'Reviewing…')}`
@@ -2046,7 +2052,7 @@ function renderQueenStrip(usage, swarm, wf) {
           <span class="hm-queen-name">${esc(queenTitle)}</span>
         </button>
 
-        <button class="hm-queen-badge-btn ${activeQueen ? 'active' : (!wf.stages.queenSignoff ? 'warn' : '')}"
+        <button class="hm-queen-badge-btn ${activeQueen ? 'active' : (!signoffEnabled ? 'warn' : '')}"
                 data-action="toggle-queen-menu" aria-expanded="${queenMenuOpen}" aria-haspopup="menu"
                 ${tipAttrs('Switch Queen Bee Model', 'Choose which eligible provider leads wave orchestration and final sign-off. Respects all Save locks.')}>
           <span>${esc(queenBadgeLabel)}</span>
@@ -2061,8 +2067,8 @@ function renderQueenStrip(usage, swarm, wf) {
         <div class="hm-queen-popover" role="menu" aria-label="Select Queen Bee orchestrator model">
           <div class="hm-queen-pop-head">
             <div>
-              <div class="hm-queen-pop-title">Queen Bee (Orchestrator)</div>
-              <div class="hm-queen-pop-sub">Routes lead &amp; final sign-off · respects Save locks</div>
+              <div class="hm-queen-pop-title">${isSwarm ? 'Queen Bee Final Sign-Off' : 'Queen Bee (Orchestrator)'}</div>
+              <div class="hm-queen-pop-sub">${isSwarm ? 'Final sign-off · respects Save locks' : 'Routes lead &amp; final sign-off · respects Save locks'}</div>
             </div>
             <button class="hm-icon-btn" style="width:24px;height:24px" data-action="close-queen-menu" aria-label="Close model menu">${ICONS.close}</button>
           </div>
@@ -2477,20 +2483,21 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
 
   // LIVE SYNC with Settings: render ONLY enabled pipeline KPI columns!
   const kpiCells = [];
-  if (wf.stages.secondReviewer) {
+  const isSwarm = rolesConfig.orchestrationMode === 'swarm';
+  if (!isSwarm && wf.stages.secondReviewer) {
     const councilCount = (wf.roles.councilReviewers || []).length;
     kpiCells.push([councilCount > 1 ? `Council (${councilCount})` : 'Review Council', Number.isFinite(carbonVal) ? `${carbonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
   }
-  if (wf.stages.queenSignoff) {
+  if (!isSwarm && wf.stages.queenSignoff) {
     kpiCells.push(['Queen Sign-Off', Number.isFinite(neonVal) ? `${neonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
   }
-  if (wf.stages.fastBuilder) {
+  if (!isSwarm && wf.stages.fastBuilder) {
     kpiCells.push(['Fast passed', String(solPassedCount)]);
   }
-  if (wf.stages.escalation) {
+  if (!isSwarm && wf.stages.escalation) {
     kpiCells.push(['Escalated', String(astraEscalatedCount)]);
   }
-  if (wf.stages.queenSignoff) {
+  if (!isSwarm && wf.stages.queenSignoff) {
     kpiCells.push(['Approved', String(neonApprovedCount)]);
   }
   if (kpiCells.length === 0) {
@@ -3160,6 +3167,13 @@ function renderProjectSettingsButton(project, status) {
           </button>`;
 }
 
+function renderWorkflowModeBadge(project) {
+  const label = rolesConfig.orchestrationMode === 'swarm' ? 'Swarm' : 'Pipeline';
+  return `<button type="button" class="hm-workflow-mode-badge" data-action="open-project-settings"
+                  data-project-id="${esc(project.id)}" aria-haspopup="dialog"
+                  aria-label="${label} workflow mode. Open Project Settings" ${busy ? 'disabled' : ''}>${label}</button>`;
+}
+
 function renderRetryThreshold(field, label, body, value) {
   return `
     <div class="hm-threshold-block">
@@ -3221,6 +3235,31 @@ function renderProjectSettings(usage, swarm, wf) {
   });
 
   const findProv = (id) => providers.find((p) => p.id === id) || providers[0];
+  const mode = rolesConfig.orchestrationMode === 'swarm' ? 'swarm' : 'pipeline';
+  const config = rolesConfig.swarmConfig;
+  const modelPicker = (key, title, fallback) => {
+    const selected = config[key] || 'inherit';
+    const provider = providers.find((p) => p.id === (config[key] || fallback));
+    return renderCustomDropdown({
+      id: `swarm-${key}`, className: 'is-stage-model',
+      label: provider?.name || config[key] || fallback,
+      dotColor: modelDotColor(provider?.name, provider?.vendor || provider?.id),
+      subTag: selected === 'inherit' ? 'Default' : priorityDisplayLabel(provider?.priority),
+      disabled: busy, ariaLabel: `Model for ${title}`,
+      onSelectAction: 'set-roles-config', extraData: { rolesPath: `swarmConfig.${key}` },
+      options: [
+        { value: 'inherit', label: 'Use project default', sub: providers.find((p) => p.id === fallback)?.name || fallback, selected: selected === 'inherit' },
+        ...buildModelOptions(selected, true),
+      ],
+    });
+  };
+  const boardToggle = (key, label) => `<button type="button" class="hm-scout-toggle ${config[key] ? 'is-on' : ''}"
+    role="switch" aria-checked="${config[key]}" data-action="toggle-roles-bool" data-roles-path="swarmConfig.${key}"
+    ${busy ? 'disabled' : ''}><span class="hm-scout-knob" aria-hidden="true"></span>${label}</button>`;
+  const protocol = swarm.protocol;
+  const concurrencyNote = protocol === 'normal' ? 'NORMAL allows 1 worker at a time.'
+    : ['wind_down', 'end_now'].includes(protocol) ? 'The current protocol blocks new workers.'
+      : `FULL TILT allows up to ${config.maxParallelWorkers} workers.`;
   const pWorker = findProv(wf.roles.worker);
   const pEsc = findProv(wf.roles.escalation);
   const pQueen = findProv(wf.roles.queen);
@@ -3280,9 +3319,19 @@ function renderProjectSettings(usage, swarm, wf) {
           <button type="button" class="hm-icon-btn" data-action="close-project-settings" aria-label="Close project settings">×</button>
         </header>
         <div class="hm-project-settings-content" data-scroll="project-settings">
+          <div class="hm-workflow-mode-card">
+            <div>
+              <h3 class="hm-card-title" id="hm-workflow-mode-title">Workflow Mode ${renderInfoTip('Workflow Mode', 'Pipeline runs Quick Decision, Iterator, Scout, Auto-Escalator, Review Council, and Queen Bee sign-off. In Swarm, a coordinator assigns independent work to specialists who collaborate on the shared Swarm Board.')}</h3>
+              <span class="hm-settings-status${settingsStatus === 'Saved' ? ' is-saved' : ''}" role="status">${esc(settingsStatus)}</span>
+            </div>
+            <div class="hm-workflow-mode-seg" role="group" aria-labelledby="hm-workflow-mode-title">
+              ${[['pipeline', 'Pipeline'], ['swarm', 'Swarm']].map(([value, label]) => `<button type="button"
+                data-action="set-orchestration-mode" data-mode="${value}" aria-pressed="${mode === value}" aria-disabled="${busy}">${label}</button>`).join('')}
+            </div>
+          </div>
+          ${mode === 'pipeline' ? `
           <div class="hm-project-workflow-head">
             <h3 class="hm-card-title">Pipeline Workflow ${renderInfoTip('Pipeline Workflow', 'Choose who performs the optional pre-check, implementation, escalation, review, and final sign-off for this project.')}</h3>
-            <span class="hm-settings-status" role="status">${esc(settingsStatus)}</span>
           </div>
         <div class="hm-wf-list">
           ${renderQuickDecisionStep({ rolesConfig, providers, busy, renderCustomDropdown, renderInfoTip, modelDotColor })}
@@ -3453,8 +3502,55 @@ function renderProjectSettings(usage, swarm, wf) {
           </div>
         </div>
 
-        <!-- Unified Sub-Grid: Project Quality Benchmarks (left) + Quality Gate Thresholds (right) -->
-        <div class="hm-pipeline-subgrid">
+          ` : `
+          <section aria-labelledby="hm-swarm-config-title">
+            <div class="hm-project-workflow-head"><h3 class="hm-card-title" id="hm-swarm-config-title">Swarm Configuration</h3></div>
+            <div class="hm-wf-list hm-swarm-config">
+              <div class="hm-wf-row">
+                <div class="hm-wf-copy">
+                  <h4 class="hm-wf-title">Swarm Coordinator / Lead</h4>
+                  <div class="hm-wf-desc">Assigns specialist tasks and coordinates handoffs.</div>
+                </div>
+                ${modelPicker('coordinator', 'Swarm Coordinator / Lead', config.queen || wf.roles.queen)}
+              </div>
+              <div class="hm-wf-row">
+                <div class="hm-wf-copy">
+                  <h4 class="hm-wf-title">Worker Pool &amp; Concurrency</h4>
+                  <div class="hm-wf-desc">Default worker model and FULL TILT worker limit</div>
+                </div>
+                <div class="hm-swarm-worker-controls">
+                  ${modelPicker('worker', 'Default Worker', wf.roles.worker)}
+                  <div class="hm-swarm-stepper" role="group" aria-label="Max parallel workers">
+                    <button type="button" class="hm-step-circle" data-action="step-swarm-workers" data-delta="-1"
+                      aria-label="Decrease max parallel workers" ${busy || config.maxParallelWorkers <= 1 ? 'disabled' : ''}>−</button>
+                    <output aria-label="Configured worker limit">${config.maxParallelWorkers}</output>
+                    <button type="button" class="hm-step-circle" data-action="step-swarm-workers" data-delta="1"
+                      aria-label="Increase max parallel workers" ${busy || config.maxParallelWorkers >= 8 ? 'disabled' : ''}>+</button>
+                  </div>
+                </div>
+              </div>
+              <div class="hm-wf-row">
+                <div class="hm-wf-copy">
+                  <h4 class="hm-wf-title">Board Coordination</h4>
+                  <div class="hm-wf-desc">Share handoffs and verify work before sign-off.</div>
+                </div>
+                <div class="hm-swarm-board-toggles">
+                  ${boardToggle('sharedBoard', 'Shared Message Board')}
+                  ${boardToggle('autoReview', 'Auto-Review / Verifier')}
+                </div>
+              </div>
+              <div class="hm-wf-row">
+                <div class="hm-wf-copy">
+                  <h4 class="hm-wf-title">Queen Bee Final Sign-Off</h4>
+                  <div class="hm-wf-desc">Reviews the final deliverables and signs off.</div>
+                </div>
+                ${modelPicker('queen', 'Queen Bee Final Sign-Off', wf.roles.queen)}
+              </div>
+            </div>
+            <p class="hm-swarm-note">${concurrencyNote} BURN / NORMAL / SAVE priorities, quota caps, Queen reserve, effort overrides, and Protocol Switches apply in both modes.</p>
+          </section>`}
+
+        <div class="hm-pipeline-subgrid ${mode === 'swarm' ? 'is-swarm' : ''}">
           <div class="hm-pipeline-subpane hm-bench-pane" aria-label="Project Quality Benchmarks">
             <div class="hm-subpane-head">
               <div>
@@ -3475,7 +3571,7 @@ function renderProjectSettings(usage, swarm, wf) {
             </div>
           </div>
 
-          <div class="hm-pipeline-subpane hm-gates-pane" aria-label="Quality Gate Thresholds">
+          ${mode === 'pipeline' ? `<div class="hm-pipeline-subpane hm-gates-pane" aria-label="Quality Gate Thresholds">
             <div class="hm-subpane-head">
               <div>
                 <h3 class="hm-subpane-title">Quality Gate Thresholds ${renderInfoTip('Quality Gate Thresholds', 'Set the retry budgets and minimum score for this project’s quality gates.')}</h3>
@@ -3527,7 +3623,7 @@ function renderProjectSettings(usage, swarm, wf) {
                 <button class="hm-step-circle" style="width:26px;height:26px;font-size:14px" data-action="step-workflow" data-field="targetQualityScore" data-delta="0.5" ${busy || wf.targetQualityScore >= 10 ? 'disabled' : ''} aria-label="Increase target score">+</button>
               </div>
             </div>
-          </div>
+          </div>` : ''}
         </div>
           ${renderGuardrailsCard({
             rolesConfig, providers, workflow: wf, usage, cliCapabilities: payload?.cliCapabilities || usage.cliCapabilities,
@@ -3831,11 +3927,7 @@ function renderInspectorDrawer(bee, wf) {
     return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n * 10) / 10 : null;
   };
   const reportScore = (r) => r?.text?.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/im)?.[1];
-  const parsedSolReportScore = parseSelfScore(solReport?.text);
-  const parsedSummarySolScore = parseSelfScore(bee.summary);
-  const solScore = bee.escalatedToAstra
-    ? (parsedSolReportScore ?? (Number.isFinite(bee.solScore) ? bee.solScore : null))
-    : (Number.isFinite(bee.solScore) ? bee.solScore : (parsedSolReportScore ?? parsedSummarySolScore));
+  const solScore = Number.isFinite(bee.solScore) ? bee.solScore : null;
   const astraScore = parseSelfScore(astraReport?.text);
   const queenScore = Number.isFinite(bee.neonScore) ? bee.neonScore : null;
 
@@ -3867,7 +3959,7 @@ function renderInspectorDrawer(bee, wf) {
     queued: `Queued · 0/${builderMax}`,
   };
   const iteratorState = bee.solAttempts > 0
-    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}`
+    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}${bee.status === 'done' && solScore === null ? ' · Unscored' : ''}`
     : initialIteratorStates[bee.status];
   const escalatorState = bee.escalatedToAstra
     ? `Auto-Escalator tries ${escCount}/${escMax}`
@@ -4021,7 +4113,7 @@ function renderInspectorDrawer(bee, wf) {
       const escModel = providers.find((p) => p.id === wf.roles.escalation)?.name || 'Auto-Escalator';
       const escNote = bee.escalatedToAstra
         ? (cleanSummaryText(astraReport?.text || summary) || `Escalated for ${escCount}/${escMax} specialist pass${escCount === 1 ? '' : 'es'}.`)
-        : 'Not needed — Step 1 Iterator cleared without hitting the escalation ceiling.';
+        : (solPassedTarget ? 'Iterator met the quality target.' : 'No escalation was recorded.');
       return `
         <div class="hm-stage-detail-panel">
           <div class="hm-stage-detail-meta">
@@ -4313,6 +4405,7 @@ function render() {
   const showClassicProto = activeNav === 'project' && uiPrefs.protocolBarStyle === 'classic';
   const showRail = activeNav === 'project' && uiPrefs.usageDisplay === 'rail' && !railCollapsed;
   const activeProjObj = payload?.projects?.active || (swarm.projects || []).find((p) => p.id === swarm.activeProjectId) || (swarm.projects || [])[0] || null;
+  const activeTrackedProject = swarm.projects?.find((project) => project.id === swarm.activeProjectId);
   const renderState = captureRenderState(root);
   dropdownRegistry = new Map();
 
@@ -4369,6 +4462,7 @@ function render() {
         uiPrefs,
         activeNav,
         activeProject: activeProjObj,
+        workflowModeBadge: activeNav === 'project' && activeTrackedProject ? renderWorkflowModeBadge(activeTrackedProject) : '',
         projectsState: payload?.projects,
         projMenuOpen,
         manualPath,
@@ -4389,7 +4483,11 @@ function render() {
   const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip() : '';
   const stackedUsageHtml = showStackedUsage ? renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc }) : '';
   const classicProtoHtml = showClassicProto ? renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }) : '';
-  const quickDispatchHtml = renderQuickDispatch({ providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus, queuedCount: payload?.dispatchQueue?.queuedCount ?? 0, busy, esc, renderCustomDropdown, modelDotColor });
+  const quickDispatchHtml = renderQuickDispatch({
+    providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus,
+    queuedCount: payload?.dispatchQueue?.queuedCount ?? 0, busy, orchestrationMode: rolesConfig.orchestrationMode,
+    esc, renderCustomDropdown, modelDotColor,
+  });
 
   domRenderCount += 1;
   root.innerHTML = `
@@ -4512,7 +4610,8 @@ async function openProjectSettings(trigger) {
   if (busy) return;
   const projectId = trigger.dataset.projectId;
   if (!projectId) return;
-  const origin = trigger.classList.contains('hm-proj-status') ? '.hm-proj-status' : '.hm-topbar .hm-project-gear';
+  const origin = trigger.classList.contains('hm-workflow-mode-badge') ? '.hm-workflow-mode-badge'
+    : trigger.classList.contains('hm-proj-status') ? '.hm-proj-status' : '.hm-topbar .hm-project-gear';
   if (projectId !== payload?.swarm?.activeProjectId) {
     const result = await runTool('app_switch_project', { projectId });
     if (!result.ok || result.structured?.swarm?.activeProjectId !== projectId) return;
@@ -5450,8 +5549,10 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 }
 
 // --- Quota Rail slide and bee swarm ---
-const RAIL_BEE_COUNT = 12;
+const RAIL_BEE_GUTTER = 44;
+const RAIL_VANGUARD_COUNT = 12;
 let railWaveCanvasEl = null;
+let railPanelWaveCanvasEl = null;
 let railTransitionRaf = null;
 let railTransition = null;
 
@@ -5460,71 +5561,81 @@ function stopRailWaveOverlay() {
     cancelAnimationFrame(railTransitionRaf);
     railTransitionRaf = null;
   }
-  if (railWaveCanvasEl) {
-    railWaveCanvasEl.style.display = 'none';
-    railWaveCanvasEl.width = railWaveCanvasEl.height = 0;
+  for (const canvas of [railWaveCanvasEl, railPanelWaveCanvasEl]) {
+    if (!canvas) continue;
+    canvas.style.display = 'none';
+    canvas.width = canvas.height = 0;
   }
-  if (railTransition) {
-    railTransition.element.style.transform = '';
-    railTransition.element.style.willChange = '';
+  if (railTransition?.element) {
+    const { style } = railTransition.element;
+    style.transform = '';
+    style.opacity = '';
+    style.willChange = '';
   }
   railTransition = null;
 }
 
-function ensureRailWaveCanvas() {
-  if (!railWaveCanvasEl) {
-    const canvas = document.createElement('canvas');
-    canvas.id = 'hm-rail-wave-canvas';
-    canvas.className = 'hm-wave-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
-    Object.assign(canvas.style, { left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48' });
-    document.body.appendChild(canvas);
-    railWaveCanvasEl = canvas;
-  }
-  return railWaveCanvasEl;
+function ensureRailWaveCanvas(id, canvas) {
+  if (canvas) return canvas;
+  canvas = document.createElement('canvas');
+  canvas.id = id;
+  canvas.className = 'hm-wave-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(canvas);
+  return canvas;
 }
 
-function paintRailSwarm(ctx, frames, rect, viewportW, t, isOpening, origins) {
-  const positions = [];
-  const depart = smoothstep(isOpening ? 0.72 : 0.80, 1, t);
-  const arc = Math.sin(depart * Math.PI);
-  const phase = t * 64;
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < RAIL_BEE_COUNT; i++) {
-    const row = (i + 0.5) / RAIL_BEE_COUNT;
+function positionRailWaveCanvas(canvas, left, top, w, h, dpr) {
+  canvas.style.left = `${left}px`;
+  canvas.style.top = `${top}px`;
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.style.zIndex = '46';
+  canvas.style.borderRadius = '0px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.display = 'block';
+  const ctx = canvas.getContext('2d');
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+function paintRailVanguard(ctx, frames, seamX, height, t, phase, isOpening) {
+  const scatter = smoothstep(0.82, 1, t);
+  const pad = Math.min(16, height * 0.1);
+  const right = isOpening ? 1 : -1;
+  ctx.fillStyle = '#f5b942';
+  for (let i = 0; i < RAIL_VANGUARD_COUNT; i++) {
+    const arrival = smoothstep(i % 4 * 0.015, 0.18, t);
     const size = 14 + i % 4 * 2;
-    const arrive = smoothstep(i % 4 * 0.012, 0.18, t);
-    const startX = origins?.[i].x ?? (isOpening ? viewportW + 60 + i * 4 : -60 - i * 4);
-    const seamY = rect.top + row * rect.height;
-    const startY = origins?.[i].y ?? (isOpening ? seamY + (0.5 - row) * 64 : -16 + row * rect.height * 0.64);
+    const row = (i + 0.5) / RAIL_VANGUARD_COUNT;
+    const spread = row - 0.5;
     const buzz = phase + i * 2.4;
-    const seamX = rect.left - size * 0.35 + Math.sin(buzz) * 2.2;
-    const approachX = startX + (seamX - startX) * arrive;
-    const approachY = startY + (seamY + Math.cos(buzz * 0.8) * 3.2 - startY) * arrive
-      - Math.sin(arrive * Math.PI) * (22 + i % 4 * 9);
-
-    const exitsUp = isOpening && i < RAIL_BEE_COUNT * 0.65;
-    const exitX = exitsUp ? seamX - 70 - i * 14 : viewportW + 104 + i * 4;
-    const exitY = exitsUp ? -104 - i * 4 : seamY + (row - 0.5) * 88;
-    const x = approachX + (exitX - approachX) * depart;
-    const y = approachY + (exitY - approachY) * depart + (exitsUp ? -32 : (row - 0.5) * 130) * arc;
-    const facingLeft = isOpening && (t <= 0.72 || exitsUp);
-    drawHiveCanvasBee(ctx, frames[Number(facingLeft)][((phase * 0.37 | 0) + i) & 1], x, y, size);
-    positions.push({ x, y });
+    const x = seamX - size * 0.35 + right * (1 - arrival) * (32 + i % 3 * 4)
+      + right * scatter * (31 + i % 3 * 8) + Math.sin(buzz) * 1.4;
+    const y = pad + row * (height - 2 * pad) + spread * (1 - arrival) * 20
+      + spread * scatter * 94 + Math.cos(buzz * 0.8) * 2.1;
+    const alpha = (0.5 + arrival * 0.5) * (1 - scatter);
+    ctx.globalAlpha = alpha;
+    drawHiveCanvasBee(ctx, frames[((phase * 0.76 | 0) + i) & 1], x, y, size);
+    ctx.globalAlpha = alpha * (0.24 + scatter * 0.58);
+    ctx.fillRect(x + right * (7 + scatter * 12), y + 4 + (i % 3), 1.5, 1.5);
+    ctx.fillRect(x + right * (12 + scatter * 25), y - 3 - (i % 4), 1, 1);
   }
-  return positions;
+  ctx.globalAlpha = 1;
 }
 
-function applyRailSlide(motion) {
-  const { style } = motion.element;
-  style.willChange = 'transform';
-  style.transform = `translate3d(${motion.slideX.toFixed(2)}px, 0, 0)`;
+function applyRailSlide({ element, slideX, opacity }) {
+  const { style } = element;
+  style.willChange = 'transform, opacity';
+  style.transform = `translate3d(${slideX.toFixed(2)}px, 0, 0)`;
+  style.opacity = opacity.toFixed(3);
 }
 
 function runRailBloomTransition() {
   const isOpening = railTransition ? !railTransition.isOpening : railCollapsed;
   const interruptedSlide = railTransition?.slideX;
-  const origins = railTransition?.beePositions;
+  const interruptedOpacity = railTransition?.opacity;
   stopRailWaveOverlay();
 
   const commit = () => {
@@ -5532,7 +5643,7 @@ function runRailBloomTransition() {
     saveRailCollapsed(railCollapsed);
     render();
   };
-  if (reducedMotionQuery?.matches) {
+  if (uiPrefs.dotWaveTransitions === false || reducedMotionQuery?.matches) {
     commit();
     return;
   }
@@ -5546,57 +5657,86 @@ function runRailBloomTransition() {
   }
 
   const showBees = waveBeesEnabled();
-  const canvas = showBees ? ensureRailWaveCanvas() : null;
-  const ctx = canvas?.getContext('2d');
-  const frames = ctx ? getRailBeeStampFrames() : null;
-  const durationMs = frames ? 920 : 360;
-  const startX = interruptedSlide ?? (isOpening ? rect.width : 0);
-  const motion = { isOpening, element, slideX: startX, beePositions: origins };
+  const durationMs = showBees ? 580 : 360;
+  const gutter = showBees ? RAIL_BEE_GUTTER : 0;
+  const w = Math.round(rect.width);
+  const h = Math.min(Math.round(rect.height), window.innerHeight);
+  const motion = {
+    isOpening,
+    element,
+    slideX: interruptedSlide ?? (isOpening ? w : 0),
+    opacity: interruptedOpacity ?? 1,
+  };
   railTransition = motion;
+  const startX = motion.slideX;
+  const startOpacity = motion.opacity;
+  const endX = isOpening ? 0 : w;
   applyRailSlide(motion);
 
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const waveW = window.innerWidth;
+  const waveH = window.innerHeight;
+  let swarmCtx = null;
+  if (showBees) {
+    railWaveCanvasEl = ensureRailWaveCanvas('hm-rail-wave-canvas', railWaveCanvasEl);
+    swarmCtx = positionRailWaveCanvas(railWaveCanvasEl, Math.round(rect.left) - gutter,
+      Math.round(rect.top), w + gutter, h, dpr);
+    railWaveCanvasEl.style.zIndex = '47';
+  }
+  // The panel-wide wave and the seam have different clipping bounds.
+  railPanelWaveCanvasEl = ensureRailWaveCanvas('hm-rail-panel-wave-canvas', railPanelWaveCanvasEl);
+  const waveCtx = positionRailWaveCanvas(railPanelWaveCanvasEl, 0, 0, waveW, waveH, dpr);
+  const grid = createDotGrid(waveW, waveH, 6.5, 20);
+  const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+  const seed = { ...nextPearlWaveSeed(), angle: 0.12, dir: isOpening ? -1 : 1 };
+  const palette = readThemeWavePalette();
+  const frames = showBees ? getRailBeeStampFrames()[Number(isOpening)] : null;
+  if (frames) getMicroBeeStampAtlas(palette);
   let startT = null;
+
   const stepFrame = (now) => {
     if (railTransition !== motion) return;
+    startT ??= now;
+    const t = Math.min(1, (now - startT) / durationMs);
+    if (t >= 1 || uiPrefs.dotWaveTransitions === false || reducedMotionQuery?.matches) {
+      stopRailWaveOverlay();
+      if (!isOpening) commit();
+      return;
+    }
     const currentRail = motion.element.isConnected ? motion.element : document.querySelector('.hm-rail');
-    if (!currentRail || reducedMotionQuery?.matches) {
+    if (!currentRail) {
       stopRailWaveOverlay();
       if (!isOpening) commit();
       return;
     }
     motion.element = currentRail;
 
-    startT ??= now;
-    const t = Math.min(1, (now - startT) / durationMs);
-    const slide = isOpening
-      ? 1 - (1 - Math.min(1, t / (frames ? 0.72 : 1))) ** 3
-      : smoothstep(frames && interruptedSlide === undefined ? 0.16 : 0, frames ? 0.82 : 1, t);
-    const endX = isOpening ? 0 : currentRail.getBoundingClientRect().width;
-    motion.slideX = startX + (endX - startX) * slide;
+    const pull = 1 - (1 - t) ** 3;
+    const push = smoothstep(frames ? 0.12 : 0, 0.93, t);
+    motion.slideX = startX + (endX - startX) * (isOpening ? pull : push);
+    motion.opacity = isOpening
+      ? startOpacity + (1 - startOpacity) * smoothstep(0, 0.35, t)
+      : startOpacity * (1 - 0.9 * smoothstep(0.68, 1, t));
     applyRailSlide(motion);
 
-    if (frames) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelW = Math.round(w * dpr);
-      const pixelH = Math.round(h * dpr);
-      if (canvas.width !== pixelW || canvas.height !== pixelH) {
-        canvas.width = pixelW;
-        canvas.height = pixelH;
-      }
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      canvas.style.display = 'block';
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-      motion.beePositions = paintRailSwarm(ctx, frames, currentRail.getBoundingClientRect(), w, t, isOpening, origins);
+    const ribbonEnv = smoothstep(0, 0.14, t) * (1 - smoothstep(0.67, 1, t));
+    if (waveCtx) {
+      waveCtx.clearRect(0, 0, waveW, waveH);
+      paintPearlSilkRibbon(waveCtx, waveW, waveH, grid, bucketPts, {
+        phase: t * 2.4,
+        veilAlpha: 0.13 * ribbonEnv,
+        ribbonEnv,
+        ribbonPos: (t - 0.5) * 1.85,
+        seed,
+        palette,
+      });
     }
-
-    if (t >= 1) {
-      stopRailWaveOverlay();
-      if (!isOpening) commit();
-      return;
+    if (swarmCtx) {
+      swarmCtx.clearRect(0, 0, w + gutter, h);
+      if (frames && waveBeesEnabled()) {
+        const seamX = gutter + motion.slideX;
+        paintRailVanguard(swarmCtx, frames, seamX, h, t, t * 36, isOpening);
+      }
     }
     railTransitionRaf = requestAnimationFrame(stepFrame);
   };
@@ -6443,6 +6583,16 @@ document.addEventListener('click', (e) => {
     void openProjectSettings(el);
     return;
   }
+  if (action === 'set-orchestration-mode') {
+    const mode = el.dataset.mode;
+    if (el.getAttribute('aria-pressed') !== 'true') saveProjectGuardrails({ orchestrationMode: mode });
+    return;
+  }
+  if (action === 'step-swarm-workers') {
+    const limit = rolesConfig.swarmConfig.maxParallelWorkers + Number(el.dataset.delta);
+    if (limit >= 1 && limit <= 8) saveProjectGuardrails({ swarmConfig: { maxParallelWorkers: limit } });
+    return;
+  }
   if (action === 'close-project-settings' || action === 'close-project-settings-backdrop') {
     if (action === 'close-project-settings' || e.target === el) closeProjectSettings();
     return;
@@ -6598,7 +6748,7 @@ document.addEventListener('click', (e) => {
     } else if (cfg.onSelectAction === 'set-roles-config') {
       const rolesPath = cfg.extraData?.rolesPath;
       if (rolesPath) {
-        patchRolesConfig(rolesPath, val);
+        patchRolesConfig(rolesPath, rolesPath.startsWith('swarmConfig.') && val === 'inherit' ? null : val);
       } else {
         render();
       }
@@ -6714,7 +6864,9 @@ document.addEventListener('click', (e) => {
         if (res.ok && app.getHostCapabilities()?.message) {
           let text = mode === 'normal' ? 'Start work under NORMAL sequential pace.' : 'Start work under FULL TILT.';
           const quickDecision = res.structured?.rolesConfig?.quickDecision;
-          if (quickDecision?.enabled) {
+          if (res.structured?.rolesConfig?.orchestrationMode === 'swarm') {
+            text += ' This project uses Swarm. Read the current policy with hive_cli.mjs mode --json and coordinate specialists using the configured worker limit, verifier, and Queen Bee sign-off.';
+          } else if (quickDecision?.enabled) {
             const { claudeSeat, codexSeat, geminiSeat } = quickDecision;
             text += ` Run Step 0 Quick Decision first with ${claudeSeat}, ${codexSeat}, and ${geminiSeat} in one parallel read-only round for design tie-breaks, then continue through Steps 1–4.`;
           }
@@ -6821,6 +6973,7 @@ document.addEventListener('click', (e) => {
   }
   if (action === 'graph-mode') {
     const next = el.dataset.mode === 'pipeline' ? 'pipeline' : 'hive';
+    graphModeChosen = true;
     if (next !== graphMode) {
       if (next === 'pipeline') pixiHiveGraph?.stop();
       graphMode = next;
@@ -7055,7 +7208,10 @@ document.addEventListener('click', (e) => {
     if (!pid) return;
     queenActionStatus = 'Updating Queen Bee…';
     render();
-    void runTool('app_set_queen_model', { provider: pid }).then((res) => {
+    const change = rolesConfig.orchestrationMode === 'swarm'
+      ? runTool('app_set_roles_config', { projectId: payload.swarm.activeProjectId, patch: { swarmConfig: { queen: pid } } })
+      : runTool('app_set_queen_model', { provider: pid });
+    void change.then((res) => {
       if (res.ok) {
         queenMenuOpen = false;
         queenActionStatus = '';

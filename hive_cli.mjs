@@ -7,6 +7,7 @@ import {
   recordNeonReview,
   registerWorkspaceProject,
   removeBee,
+  resolveSwarmDispatch,
   setSwarmHeader,
   setSwarmProtocol,
   updateSolLoopState,
@@ -14,7 +15,7 @@ import {
   upsertBee,
 } from './lib/swarm_core.mjs';
 import { openHeadlessLogin, runHeadlessSync } from './lib/headless_reader.mjs';
-import { activeWorkflowProjectId, loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
+import { loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
 import { normalizeEffort } from './lib/swarm_role_prefs.mjs';
 import { enqueueDispatch, markDispatch, readDispatchQueue, resolvePipeline, runPipeline, syncPipelineConfigs } from './lib/pipeline_core.mjs';
 import { buildScoutDigest } from './lib/scout_core.mjs';
@@ -51,18 +52,23 @@ try {
   // Automatically register the calling Antigravity workspace whenever hive_cli runs in a real project
   const autoTrackCmds = new Set([
     'set-protocol', 'set-header', 'upsert', 'sol-loop',
-    'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt', 'run-pipeline',
+    'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt',
   ]);
   const previewPipeline = cmd === 'run-pipeline' && flags['dry-run'];
-  if (!previewPipeline && (autoTrackCmds.has(cmd) || flags.cwd)) {
+  if (!previewPipeline && !flags.project && (autoTrackCmds.has(cmd) || flags.cwd)) {
     try {
       registerWorkspaceProject(flags.cwd || process.cwd(), { activate: true });
     } catch { /* non-fatal */ }
   }
 
-  if (cmd === 'protocol') {
+  if (cmd === 'protocol' || cmd === 'mode') {
     const st = readSwarmState();
-    console.log(st.protocol);
+    const projectId = flags.project || st.activeProjectId;
+    const { orchestrationMode } = loadActiveRolesConfig(projectId);
+    console.log(flags.json
+      ? JSON.stringify({ protocol: st.protocol, projectId, orchestrationMode,
+          ...(orchestrationMode === 'swarm' && cmd === 'mode' ? { swarm: resolveSwarmDispatch(projectId, { state: st }) } : {}) })
+      : cmd === 'mode' ? orchestrationMode : st.protocol);
     process.exit(0);
   }
 
@@ -72,6 +78,7 @@ try {
     const res = setSwarmProtocol(proto, flags.reason || '');
     console.log(JSON.stringify({
       protocol: res.protocol,
+      orchestrationMode: loadActiveRolesConfig(res.state.activeProjectId).orchestrationMode,
       lastRunProtocol: res.lastRunProtocol,
       killedPids: res.killedPids,
       stoppedIds: res.stoppedIds,
@@ -253,7 +260,8 @@ try {
   }
 
   if (cmd === 'resolve-pipeline') {
-    console.log(JSON.stringify(resolvePipeline({ projectId: flags.project }), null, 2));
+    const projectId = flags.project || readSwarmState().activeProjectId;
+    console.log(JSON.stringify(resolvePipeline({ projectId }), null, 2));
     process.exit(0);
   }
 
@@ -283,14 +291,14 @@ try {
     const prompt = flags.prompt || flags.task || (args[1] && !args[1].startsWith('--') ? args[1] : '');
     const item = enqueueDispatch({
       prompt, model: flags.model, effort: flags.effort || 'med',
-      projectId: flags.project || activeWorkflowProjectId(), mode: flags.send ? 'send' : 'queue',
+      projectId: flags.project || readSwarmState().activeProjectId, mode: flags.send ? 'send' : 'queue',
     });
     console.log(JSON.stringify(item));
     process.exit(0);
   }
 
   if (cmd === 'dispatch-list') {
-    const projectId = flags.project || activeWorkflowProjectId();
+    const projectId = flags.project || readSwarmState().activeProjectId;
     console.log(JSON.stringify(readDispatchQueue({ projectId }).items, null, 2));
     process.exit(0);
   }
@@ -298,23 +306,30 @@ try {
   if (cmd === 'dispatch-claim' || cmd === 'dispatch-done') {
     const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : '');
     if (typeof id !== 'string' || !id) throw new Error(`${cmd} requires --id <dispatch-id>`);
-    const projectId = flags.project || activeWorkflowProjectId();
+    const projectId = flags.project || readSwarmState().activeProjectId;
+    const { orchestrationMode } = loadActiveRolesConfig(projectId);
+    const swarm = cmd === 'dispatch-claim' && orchestrationMode === 'swarm' ? resolveSwarmDispatch(projectId) : null;
+    if (swarm && (!swarm.availableWorkerSlots || !swarm.worker.ok || !swarm.coordinator.ready)) {
+      throw new Error(`Swarm dispatch blocked: protocol=${swarm.protocol}, slots=${swarm.availableWorkerSlots}, worker=${swarm.worker.reason || 'ready'}, coordinator=${swarm.coordinator.reason || 'ready'}`);
+    }
     const item = markDispatch(id, cmd === 'dispatch-claim' ? 'claimed' : 'done', { projectId });
-    console.log(JSON.stringify(item));
+    console.log(JSON.stringify({ ...item, orchestrationMode, ...(swarm ? { swarm } : {}) }));
     process.exit(0);
   }
 
   if (cmd === 'json') {
     const snapshot = buildSwarmSnapshot();
-    console.log(JSON.stringify({ ...snapshot, swarmRoles: loadActiveRolesConfig(snapshot.activeProjectId).swarmRoles }, null, 2));
+    const { orchestrationMode, swarmRoles, swarmConfig } = loadActiveRolesConfig(snapshot.activeProjectId);
+    console.log(JSON.stringify({ ...snapshot, orchestrationMode, swarmRoles, swarmConfig }, null, 2));
     process.exit(0);
   }
 
   if (cmd === 'status') {
     const snap = buildSwarmSnapshot();
-    const policy = loadActiveRolesConfig(snap.activeProjectId).swarmRoles;
+    const { orchestrationMode, swarmRoles: policy } = loadActiveRolesConfig(snap.activeProjectId);
     const awaiting = snap.counts.awaitingNeonReview || 0;
     console.log(`HiveMind [${snap.protocol.toUpperCase()}] | ${snap.header.title} (${snap.counts.finished}/${snap.counts.total} done, ${snap.counts.working} working, ${snap.counts.failed} failed, ${snap.counts.queued} queued, ${awaiting} awaiting Neon >=9/10)`);
+    console.log(`  Workflow mode: ${orchestrationMode === 'swarm' ? 'Swarm' : 'Pipeline'}`);
     console.log(`  Worker effort: ${Object.entries(policy.providerEfforts).map(([provider, effort]) => `${provider}=${effort}`).join(', ')} | Codex speed=${policy.codexSpeedTier} | reserve=${policy.claudeQueenReservePct}% | cap=${policy.hardQuotaCapPct}% | auto-wakeup=${policy.autoResetWakeup}`);
     if (snap.wave?.ok && snap.wave.title) {
       console.log(`  Wave: ${snap.wave.title} (${snap.wave.done}/${snap.wave.total})`);
@@ -344,7 +359,7 @@ try {
     '  dispatch-list [--project <id>]   list dispatch items for the active or selected project',
     '  dispatch-claim --id <dispatch-id> [--project <id>]   claim a queued dispatch',
     '  dispatch-done --id <dispatch-id> [--project <id>]   complete a claimed dispatch',
-    '  protocol',
+    '  protocol [--json] | mode [--project <id>] [--json]',
     '  set-protocol [--mode] <full_tilt|full_send|normal|wind_down|end_now> [--reason "..."]',
     '  headless-sync [--force] | refresh-usage | headless-login',
     '  set-header --title "..." --subtitle "..." --badge "..."',

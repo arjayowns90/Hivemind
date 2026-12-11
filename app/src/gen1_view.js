@@ -219,6 +219,7 @@ export function renderCompactTopStrip({
   uiPrefs,
   activeNav,
   activeProject,
+  workflowModeBadge,
   projectsState,
   projMenuOpen,
   manualPath,
@@ -317,6 +318,7 @@ export function renderCompactTopStrip({
           ${projMenuHtml}
         </span>
 
+        ${workflowModeBadge || ''}
         <button type="button" class="hm-g1-chip hive ${hiveEnabled && !hiveBusy ? 'enabled' : ''}" data-action="enable-hive"
                 title="${hiveEnabled ? 'Hive is enabled in this chat' : 'Enable Hive in this chat (/hive)'}" ${hiveBusy ? 'disabled' : ''}>
           ${hiveBusy ? '🐝 Enabling…' : (hiveEnabled ? '🐝 Hive Enabled' : '🐝 Enable Hive')}
