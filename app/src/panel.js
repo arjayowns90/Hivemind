@@ -3831,11 +3831,7 @@ function renderInspectorDrawer(bee, wf) {
     return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n * 10) / 10 : null;
   };
   const reportScore = (r) => r?.text?.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/im)?.[1];
-  const parsedSolReportScore = parseSelfScore(solReport?.text);
-  const parsedSummarySolScore = parseSelfScore(bee.summary);
-  const solScore = bee.escalatedToAstra
-    ? (parsedSolReportScore ?? (Number.isFinite(bee.solScore) ? bee.solScore : null))
-    : (Number.isFinite(bee.solScore) ? bee.solScore : (parsedSolReportScore ?? parsedSummarySolScore));
+  const solScore = Number.isFinite(bee.solScore) ? bee.solScore : null;
   const astraScore = parseSelfScore(astraReport?.text);
   const queenScore = Number.isFinite(bee.neonScore) ? bee.neonScore : null;
 
@@ -3867,7 +3863,7 @@ function renderInspectorDrawer(bee, wf) {
     queued: `Queued · 0/${builderMax}`,
   };
   const iteratorState = bee.solAttempts > 0
-    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}`
+    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}${bee.status === 'done' && solScore === null ? ' · Unscored' : ''}`
     : initialIteratorStates[bee.status];
   const escalatorState = bee.escalatedToAstra
     ? `Auto-Escalator tries ${escCount}/${escMax}`
@@ -4021,7 +4017,7 @@ function renderInspectorDrawer(bee, wf) {
       const escModel = providers.find((p) => p.id === wf.roles.escalation)?.name || 'Auto-Escalator';
       const escNote = bee.escalatedToAstra
         ? (cleanSummaryText(astraReport?.text || summary) || `Escalated for ${escCount}/${escMax} specialist pass${escCount === 1 ? '' : 'es'}.`)
-        : 'Not needed — Step 1 Iterator cleared without hitting the escalation ceiling.';
+        : (solPassedTarget ? 'Iterator met the quality target.' : 'No escalation was recorded.');
       return `
         <div class="hm-stage-detail-panel">
           <div class="hm-stage-detail-meta">

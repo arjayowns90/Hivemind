@@ -308,6 +308,30 @@ test('reusing a CLI pipeline run ID in two projects keeps both manifests, digest
   }
 });
 
+test('CLI pipeline defaults to the active project when reusing a run ID', (t) => {
+  const originalProject = swarm.readSwarmState().activeProjectId;
+  t.after(() => swarm.switchProject(originalProject));
+  const runs = ['A', 'B'].map((name) => {
+    const projectId = swarm.addProject({ name: `Default Run Scope ${name}` }).project.id;
+    swarm.switchProject(projectId);
+    core.updateWorkflowSettings({ projectId, scout: { model: 'gemini' } });
+    const task = `verifyCitations project ${name}`;
+    const args = ['run-pipeline', '--run-id', 'default-demo', '--task', task, '--files', 'lib/scout_core.mjs'];
+    const run = JSON.parse(cli(...args));
+    assert.equal(run.projectId, projectId);
+    assert.equal(run.id, JSON.parse(cli(...args, '--project', projectId, '--dry-run')).id);
+    return run;
+  });
+  assert.notEqual(runs[0].id, runs[1].id);
+  const trails = JSON.parse(fs.readFileSync(path.join(cfg, 'attempt_trails.json'), 'utf8')).trails;
+  for (const run of runs) {
+    const base = path.join(cfg, 'pipeline_runs', run.id);
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${base}.json`, 'utf8')), run);
+    assert.match(fs.readFileSync(`${base}.scout.md`, 'utf8'), /verifyCitations/);
+    assert.equal(trails[run.id].attempts.length, run.log.length);
+  }
+});
+
 test('run-pipeline preview creates no files and sanitizes output IDs', () => {
   const previewDir = fs.mkdtempSync(path.join(cfg, 'preview-'));
   const options = { task: 'where is verifyCitations', files: ['lib/scout_core.mjs'], runId: '../evil', cwd: root };
@@ -323,22 +347,22 @@ test('run-pipeline preview creates no files and sanitizes output IDs', () => {
     const usageBefore = fs.readFileSync(usageFile, 'utf8');
     const rolesBefore = fs.readFileSync(rolesFile, 'utf8');
     const preview = pipe.runPipeline({ ...options, dryRun: true });
-    assert.equal(preview.id, 'evil');
+    assert.match(preview.id, /^project-[0-9a-f]{16}-evil$/);
     assert.ok(preview.scoutTokens > 0);
     assert.match(preview.log.find((entry) => entry.stage === 'scout').note, /citations verbatim/);
     const args = ['run-pipeline', '--dry-run', '--cwd', root, '--task', options.task, '--files', options.files[0], '--id', options.runId];
     const cliPreview = JSON.parse(execFileSync(process.execPath, [path.join(root, 'hive_cli.mjs'), ...args], {
       cwd: root, env: { ...env, HIVEMIND_CONFIG_DIR: previewDir }, encoding: 'utf8',
     }));
-    assert.equal(cliPreview.id, 'evil');
+    assert.equal(cliPreview.id, preview.id);
     assert.deepEqual(fs.readdirSync(previewDir).sort(), ['roles_config.json', 'usage_state.json']);
     assert.equal(fs.readFileSync(usageFile, 'utf8'), usageBefore);
     assert.equal(fs.readFileSync(rolesFile, 'utf8'), rolesBefore);
 
     const run = pipe.runPipeline(options);
-    assert.equal(run.id, 'evil');
-    assert.deepEqual(fs.readdirSync(path.join(previewDir, 'pipeline_runs')).sort(), ['evil.json', 'evil.scout.md']);
-    assert.equal(fs.existsSync(path.join(previewDir, 'evil.json')), false);
+    assert.equal(run.id, preview.id);
+    assert.deepEqual(fs.readdirSync(path.join(previewDir, 'pipeline_runs')).sort(), [`${run.id}.json`, `${run.id}.scout.md`]);
+    assert.equal(fs.existsSync(path.join(previewDir, `${run.id}.json`)), false);
   } finally {
     process.env.HIVEMIND_CONFIG_DIR = prevConfigDir;
   }
@@ -383,20 +407,54 @@ test('dispatch queue: validates effort, claims and completes through the CLI', (
   assert.equal(pipe.readDispatchQueue().items.find((item) => item.id === it.id).status, 'done');
 });
 
-test('dispatch preserves fresh active locks and recovers old or dead-owner locks', () => {
+test('dispatch preserves live locks at any age and recovers dead or stale unowned locks', () => {
   const lock = path.join(cfg, 'dispatch_queue.json.lock');
   fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }));
   assert.throws(() => pipe.enqueueDispatch({ prompt: 'locked' }), /Dispatch queue is busy/);
-  const old = new Date(Date.now() - 16_000);
-  fs.utimesSync(lock, old, old);
-  const recovered = pipe.enqueueDispatch({ prompt: 'recovered from stale timestamp' });
-  assert.equal(fs.existsSync(lock), false);
+  const stale = new Date(Date.now() - 16_000);
+  fs.utimesSync(lock, stale, stale);
+  assert.throws(() => pipe.enqueueDispatch({ prompt: 'still locked' }), /Dispatch queue is busy/);
+  assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, process.pid);
 
   const exited = spawnSync(process.execPath, ['-e', '']);
   assert.equal(exited.status, 0);
   fs.writeFileSync(lock, JSON.stringify({ pid: exited.pid }));
+  const recovered = pipe.enqueueDispatch({ prompt: 'recovered from dead owner' });
+  assert.equal(fs.existsSync(lock), false);
+
+  fs.writeFileSync(lock, '{');
+  assert.throws(() => pipe.markDispatch(recovered.id, 'claimed'), /Dispatch queue is busy/);
+  fs.utimesSync(lock, stale, stale);
   assert.equal(pipe.markDispatch(recovered.id, 'claimed').status, 'claimed');
   assert.equal(fs.existsSync(lock), false);
+});
+
+test('dispatch verifies its lock token after staging a queue write', (t) => {
+  const file = path.join(cfg, 'dispatch_queue.json');
+  const lock = `${file}.lock`;
+  const newerOwner = JSON.stringify({ pid: process.pid, token: 'new-owner' });
+  const newerQueue = pipe.readDispatchQueue();
+  newerQueue.items.push({ id: 'new-owner-item' });
+  const writeFile = fs.writeFileSync;
+  const fstat = fs.fstatSync;
+  let ownerStat;
+  t.after(() => fs.rmSync(lock, { force: true }));
+  t.mock.method(fs, 'fstatSync', (fd, ...args) => {
+    const stat = fstat(fd, ...args);
+    return ownerStat && stat.dev === ownerStat.dev && stat.ino === ownerStat.ino ? ownerStat : stat;
+  });
+  t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    writeFile(target, ...args);
+    if (!target.startsWith(`${file}.tmp-`)) return;
+    // Keep the original file metadata visible to the writer to exercise token comparison.
+    ownerStat = fs.statSync(lock);
+    writeFile(lock, newerOwner);
+    writeFile(file, JSON.stringify(newerQueue));
+  });
+  assert.throws(() => pipe.enqueueDispatch({ prompt: 'stale write' }), /Dispatch queue lock expired/);
+  assert.deepEqual(pipe.readDispatchQueue(), newerQueue);
+  assert.equal(fs.readFileSync(lock, 'utf8'), newerOwner);
+  assert.ok(!fs.readdirSync(cfg).some((entry) => entry.startsWith('dispatch_queue.json.tmp-')));
 });
 
 test('MCP status exposes active and unassigned dispatch metadata without prompts', async (t) => {
@@ -520,6 +578,28 @@ test('completed bee without reviews stays finished and renders unscored review s
     assert.match(html, /No individual council review logged\./);
     assert.doesNotMatch(html, />Pass<|Cleared|>Approved<|Shipped in earlier round|9\.8\/10/);
   }
+});
+
+test('completed bee needs a recorded Iterator score for Stage 01 and 02 approval', () => {
+  const id = 'r2-iterator-score';
+  swarm.upsertBee({ id, status: 'done', solAttempts: 1, summary: 'Finished. SELF_SCORE: 9.8/10' });
+  const readBee = () => swarm.buildSwarmSnapshot().finished.find((bee) => bee.id === id);
+  assert.equal(readBee().solScore, null);
+  const unscored = renderInspector(readBee());
+  assert.match(unscored, /<b>Iterator<\/b>\s*<span class="hm-gate neutral">1\/\d+ try · Unscored<\/span>/);
+  assert.match(unscored, /<b>Auto-Escalator<\/b>\s*<span class="hm-gate neutral">Not triggered<\/span>/);
+  assert.doesNotMatch(unscored, /First try|Skipped · Passed/);
+
+  swarm.upsertAttempt(id, { solScore: 8.5 });
+  assert.doesNotMatch(renderInspector(readBee()), /First try|Skipped · Passed/);
+
+  swarm.upsertAttempt(id, { solScore: 9.8 });
+  const scored = renderInspector(readBee());
+  assert.match(scored, /<b>Iterator<\/b>\s*<span class="hm-gate approved">1\/\d+ · First try<\/span>/);
+  assert.match(scored, /<b>Auto-Escalator<\/b>\s*<span class="hm-gate approved">Skipped · Passed<\/span>/);
+
+  swarm.upsertBee({ id, solAttempts: 2 });
+  assert.doesNotMatch(renderInspector(readBee()), /First try/);
 });
 
 test('completed bee with three Council scores and an approved Queen verdict renders recorded sign-off', () => {
