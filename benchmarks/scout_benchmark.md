@@ -1,13 +1,13 @@
 # Step 1.1 Scout / Reader benchmark
 
-Generated 2026-12-11T06:04:18.720Z by `node benchmarks/scout_benchmark.mjs` (Node v24.18.0).
+Generated 2026-12-11T06:55:58.362Z by `node benchmarks/scout_benchmark.mjs` (Node v24.18.0).
 
 | Task | Files | Direct tok (in) | Scout tok (in to frontier) | Saved | Direct ms | Scout ms | Citations | Verbatim accuracy | Needle recall (scout / direct) | Tamper caught |
 |---|---|---|---|---|---|---|---|---|---|---|
-| T1 code: where is maxEscalationTries clamped & persisted | 4 | 123530 | 3091 | 97.5% | 3.45 | 13.77 | 156 | 100.0% | 2/2 / 2/2 | yes |
-| T2 code: which MCP tool persists roles_config.json | 4 | 26037 | 830 | 96.8% | 1.01 | 3.95 | 49 | 100.0% | 2/2 / 2/2 | yes |
-| T3 doc: what does /hive do when invoked with no task | 4 | 5754 | 3420 | 40.6% | 0.31 | 2.91 | 129 | 100.0% | 1/1 / 1/1 | yes |
-| **Total** | | **155321** | **7341** | **95.3%** | | | 334 | | | |
+| T1 code: where is maxEscalationTries clamped & persisted | 4 | 124014 | 3091 | 97.5% | 5.74 | 25.19 | 156 | 100.0% | 2/2 / 2/2 | yes |
+| T2 code: which MCP tool persists roles_config.json | 4 | 26078 | 830 | 96.8% | 0.72 | 5.32 | 49 | 100.0% | 2/2 / 2/2 | yes |
+| T3 doc: what does /hive do when invoked with no task | 4 | 5754 | 3420 | 40.6% | 0.29 | 4.46 | 129 | 100.0% | 1/1 / 1/1 | yes |
+| **Total** | | **155846** | **7341** | **95.3%** | | | 334 | | | |
 
 ## Method and honest caveats
 - Tokens = `ceil(chars/4)` estimates with LF line endings for reproducible counts across checkouts. Treat as +/-20%.

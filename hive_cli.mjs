@@ -13,7 +13,6 @@ import {
   upsertAttempt,
   upsertBee,
 } from './lib/swarm_core.mjs';
-import path from 'node:path';
 import { openHeadlessLogin, runHeadlessSync } from './lib/headless_reader.mjs';
 import { activeWorkflowProjectId, loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
 import { normalizeEffort } from './lib/swarm_role_prefs.mjs';
@@ -263,7 +262,7 @@ try {
     const files = typeof flags.files === 'string' ? flags.files.split(',').map((s) => s.trim()).filter(Boolean) : [];
     const res = runPipeline({
       task, files, projectId: flags.project, cwd: flags.cwd || process.cwd(),
-      runId: flags.id, dryRun: Boolean(flags['dry-run']),
+      runId: flags['run-id'] || flags.id, dryRun: Boolean(flags['dry-run']),
     });
     console.log(JSON.stringify(res, null, 2));
     process.exit(0);
@@ -273,7 +272,8 @@ try {
     const files = typeof flags.files === 'string' ? flags.files.split(',').map((s) => s.trim()).filter(Boolean) : [];
     if (!flags.query || !files.length) throw new Error('scout requires --query "..." --files a,b,c');
     const root = flags.cwd || process.cwd();
-    const d = buildScoutDigest({ files: files.map((f) => path.resolve(root, f)), query: String(flags.query), root });
+    const d = buildScoutDigest({ files, query: String(flags.query), root });
+    if (d.verification.accuracy < 1) throw new Error(`Scout digest rejected: ${d.verification.verified}/${d.verification.total} citations verbatim`);
     console.log(d.digest);
     console.error(`[scout] ~${d.tokens} tok, citations ${d.verification.verified}/${d.verification.total} verbatim`);
     process.exit(0);
@@ -338,7 +338,7 @@ try {
 
   console.error([
     'Usage: node hive_cli.mjs <command> [flags]   (/hive is the unified chat command; /hivemind is an alias)',
-    '  run-pipeline --task "..." [--files a,b] [--project <id>] [--dry-run]   resolve configured Step 1.1 Scout -> 1 Iterator -> 2 Escalator -> 3 Council -> 4 Queen and log attempts',
+    '  run-pipeline --task "..." [--files a,b] [--project <id>] [--run-id <id>] [--dry-run]   resolve configured Step 1.1 Scout -> 1 Iterator -> 2 Escalator -> 3 Council -> 4 Queen and log attempts',
     '  resolve-pipeline [--project <id>] | sync-config [--dry-run] | scout --query "..." --files a,b',
     '  dispatch --prompt "..." [--model <id>] [--effort low|med|high|extra] [--send] [--project <id>]   save to dispatch_queue.json (queue mode by default)',
     '  dispatch-list [--project <id>]   list dispatch items for the active or selected project',

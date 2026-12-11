@@ -394,7 +394,7 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
     },
     {
       label: 'Quota Rail Bee Swarm',
-      desc: 'Buzzing HiveMind bees push/pull the Quota Rail and ride the Nano Banana wave',
+      desc: 'Buzzing HiveMind bees push and pull the Quota Rail',
       showDescription: true,
       checked: uiPrefs.railBees !== false,
       action: 'toggle-ui-pref',

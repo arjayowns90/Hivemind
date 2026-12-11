@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -42,41 +42,42 @@ test('rail bees default on, persist a disabled value, and reset with either UI p
   }
 });
 
-test('the built panel includes the bee setting and both Quota Rail wave layers', () => {
+test('the built panel keeps Nano Banana view transitions and gives the Quota Rail its own bee layer', () => {
   const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
   assert.match(html, /Quota Rail Bee Swarm/);
   assert.match(html, /data-pref-key=\\?"railBees/);
-  assert.match(html, /Buzzing HiveMind bees push\/pull the Quota Rail and ride the Nano Banana wave/);
+  assert.match(html, /Buzzing HiveMind bees push and pull the Quota Rail/);
   assert.match(html, /hm-rail-wave-canvas/);
-  assert.match(html, /hm-rail-panel-wave-canvas/);
-  assert.match(html, /willChange="transform, opacity"/);
-  assert.match(html, /\.railBees!==!1/);
+  assert.doesNotMatch(html, /hm-rail-panel-wave-canvas/);
+  assert.match(html, /hm-stage-wave-canvas/);
 });
 
-test('Quota Rail reverses from its current slide and clears both wave layers', () => {
+test('Quota Rail slides with full-opacity bees from off-screen entry to off-screen exit', () => {
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
-  const railSource = source.slice(source.indexOf('const RAIL_BEE_GUTTER'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
+  const railSource = source.slice(source.indexOf('const RAIL_BEE_COUNT'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
   const frames = new Map();
   const canvases = [];
   const stamps = [];
   const stateChanges = [];
+  const slide = () => Number(element.style.transform?.match(/translate3d\(([^p]+)/)?.[1] || 0);
   const element = {
     style: {}, isConnected: true,
-    getBoundingClientRect: () => ({ left: 800, top: 0, width: 300, height: 500 }),
+    getBoundingClientRect: () => ({ left: 800 + slide(), top: 0, width: 300, height: 500 }),
   };
-  const uiPrefs = { railBees: true };
+  const uiPrefs = { railBees: true, dotWaveTransitions: false };
   const reducedMotionQuery = { matches: false };
+  const viewport = { innerWidth: 1100, innerHeight: 500, devicePixelRatio: 2 };
   let nextFrame = 0;
   const toggle = vm.runInNewContext(`${railSource}\nrunRailBloomTransition`, {
-    railCollapsed: true,
+    railCollapsed: false,
     uiPrefs,
     reducedMotionQuery,
-    window: { innerWidth: 1100, innerHeight: 500 },
+    window: viewport,
     document: {
       querySelector: () => element,
       createElement: () => ({
         style: {}, setAttribute() {},
-        getContext: () => ({ setTransform() {}, clearRect() {}, fillRect() {} }),
+        getContext: () => ({ setTransform() {}, clearRect() {} }),
       }),
       body: { appendChild: (canvas) => canvases.push(canvas) },
     },
@@ -85,57 +86,81 @@ test('Quota Rail reverses from its current slide and clears both wave layers', (
     saveRailCollapsed: (value) => stateChanges.push(value),
     render() {},
     waveBeesEnabled: () => uiPrefs.railBees,
-    createDotGrid() {},
-    DOT_WAVE_BUCKETS: 24,
-    nextPearlWaveSeed() {},
-    readThemeWavePalette() {},
     getRailBeeStampFrames: () => [['right-up', 'right-down'], ['left-up', 'left-down']],
-    getMicroBeeStampAtlas() {},
     smoothstep: (start, end, t) => {
       const x = Math.max(0, Math.min(1, (t - start) / (end - start)));
       return x * x * (3 - 2 * x);
     },
-    paintPearlSilkRibbon() {},
-    drawHiveCanvasBee: (ctx, stamp) => stamps.push(stamp),
+    drawHiveCanvasBee: (ctx, stamp, x, y) => stamps.push({ stamp, x, y, alpha: ctx.globalAlpha }),
   });
-  const advance = (time) => {
+  const advance = (time, count = 12) => {
+    assert.equal(frames.size, 1);
     const [[id, frame]] = frames;
     frames.delete(id);
+    stamps.length = 0;
     frame(time);
+    assert.equal(stamps.length, count);
+    assert.ok(stamps.every(({ alpha }) => alpha === 1));
+    return [...stamps];
   };
 
   toggle();
-  assert.equal(element.style.transform, 'translate3d(300.00px, 0, 0)');
-  assert.equal(canvases[0].style.left, '756px');
-  advance(0);
-  advance(140);
-  assert.equal(stamps.length, 24);
-  assert.ok(stamps.every((stamp) => stamp.startsWith('left')));
-  stamps.length = 0;
-  const atReversal = element.style.transform;
+  assert.equal(slide(), 0);
+  assert.ok(advance(0).every(({ x }) => x < -48));
+  assert.equal(canvases.length, 1);
+  const [canvas] = canvases;
+  assert.equal(canvas.id, 'hm-rail-wave-canvas');
+  assert.deepEqual(canvas.style, {
+    left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48',
+    width: '1100px', height: '500px', display: 'block',
+  });
+  assert.deepEqual([canvas.width, canvas.height], [2200, 1000]);
+  advance(145);
+  assert.equal(slide(), 0);
+  assert.ok(advance(230).every(({ x, stamp }) => Math.abs(x - (800 + slide())) < 12 && stamp.startsWith('right')));
+  assert.ok(slide() > 0 && slide() < 300);
+  advance(755);
+  assert.equal(slide(), 300);
+  assert.ok(advance(920).every(({ x }) => x > viewport.innerWidth + 48));
+
   toggle();
-  assert.equal(element.style.transform, atReversal);
-  assert.equal(frames.size, 1);
-  advance(150);
-  advance(450);
-  assert.equal(stamps.length, 24);
-  assert.ok(stamps.every((stamp) => stamp.startsWith('right')));
-  advance(730);
-  assert.deepEqual(stateChanges, [false, true]);
-  for (const key of ['transform', 'opacity', 'willChange']) assert.equal(element.style[key], '');
-  assert.ok(canvases.every((canvas) => canvas.style.display === 'none' && canvas.width === 0 && canvas.height === 0));
+  assert.equal(slide(), 300);
+  assert.ok(advance(1000).every(({ x, stamp }) => x > viewport.innerWidth + 32 && stamp.startsWith('left')));
+  advance(1250);
+  assert.ok(slide() > 0 && slide() < 300);
+  advance(1663);
+  assert.equal(slide(), 0);
+  assert.ok(advance(1920).every(({ x, y }) => y < -48 || x < -48 || x > viewport.innerWidth + 48));
+  assert.deepEqual(stateChanges, [true, false]);
+  assert.deepEqual([canvas.style.display, canvas.width, canvas.height], ['none', 0, 0]);
+  assert.equal(element.style.transform, '');
   assert.equal(frames.size, 0);
 
-  uiPrefs.railBees = false;
-  stamps.length = 0;
   toggle();
-  advance(800);
-  assert.equal(canvases[0].style.display, 'none');
-  assert.equal(stamps.length, 0);
+  advance(2000);
+  const beforeReverse = advance(2310);
+  const slideAtReversal = slide();
+  toggle();
+  assert.equal(slide(), slideAtReversal);
+  assert.deepEqual(
+    advance(2320).map(({ x, y }) => [x, y]),
+    beforeReverse.map(({ x, y }) => [x, y]),
+  );
+  advance(3240);
+  assert.deepEqual(stateChanges, [true, false]);
+
+  uiPrefs.railBees = false;
+  toggle();
+  advance(3300, 0);
+  advance(3480, 0);
+  assert.ok(slide() > 0 && slide() < 300);
+  advance(3660, 0);
+  assert.equal(canvas.style.display, 'none');
+  assert.deepEqual(stateChanges, [true, false, true]);
   reducedMotionQuery.matches = true;
   toggle();
   assert.equal(frames.size, 0);
-  assert.deepEqual(stateChanges, [false, true, false, true]);
+  assert.deepEqual(stateChanges, [true, false, true, false]);
 });
 
 test('scout: prefilter cites verbatim lines and verifier catches fabrication', () => {
@@ -180,6 +205,33 @@ test('scout: cache matches identical inputs and separates context, citations and
   assert.match(nested.digest, /^scout_core\.mjs:/);
 });
 
+test('scout skips out-of-root paths and links before reading or hashing their contents', (t) => {
+  const workspace = fs.mkdtempSync(path.join(cfg, 'workspace-'));
+  const sibling = `${workspace}-sibling`;
+  fs.mkdirSync(sibling);
+  const outside = path.join(sibling, 'outside.txt');
+  fs.writeFileSync(outside, 'needle outside workspace');
+  fs.writeFileSync(path.join(workspace, 'inside.txt'), 'needle inside workspace');
+  fs.symlinkSync(sibling, path.join(workspace, 'linked'), 'junction');
+  const escapedFiles = [outside, path.relative(workspace, outside), 'linked/outside.txt'];
+  const options = { root: workspace, citations: false, cacheDir: path.join(cfg, 'containment-cache') };
+  const read = fs.readFileSync;
+  const reads = t.mock.method(fs, 'readFileSync', (file, ...args) => read(file, ...args));
+
+  assert.deepEqual(scout.prefilterFiles(escapedFiles, ['needle'], options), []);
+  assert.equal(scout.digestCacheKey(escapedFiles, 'needle', options), scout.digestCacheKey([], 'needle', options));
+  const files = [...escapedFiles, 'inside.txt'];
+  const digest = scout.buildScoutDigest({ ...options, files, query: 'needle' });
+  assert.equal(digest.digest, 'inside.txt:1: needle inside workspace\n--');
+  assert.deepEqual(digest.files, [path.join(workspace, 'inside.txt')]);
+  const hit = scout.buildScoutDigest({ ...options, files: ['inside.txt'], query: 'needle' });
+  assert.equal(hit.cached, true);
+  assert.equal(hit.digest, digest.digest);
+  const pathsRead = reads.mock.calls.map(({ arguments: [file] }) => file);
+  assert.ok(pathsRead.includes(path.join(workspace, 'inside.txt')));
+  assert.ok(pathsRead.every((file) => path.basename(file) !== 'outside.txt'));
+});
+
 test('workflow scout settings persist and normalize', () => {
   core.updateWorkflowSettings({ scout: { model: 'ollama-llama3', verbatimCitations: false } });
   const wf = core.readUsageState().workflow;
@@ -212,6 +264,48 @@ test('run-pipeline resolves configured models without overriding and logs attemp
   assert.equal(out.log.find((l) => l.stage === 'scout').status, 'done');
   const trails = JSON.parse(fs.readFileSync(path.join(cfg, 'attempt_trails.json'), 'utf8'));
   assert.ok(JSON.stringify(trails).includes('Step 3 Review Council'));
+});
+
+test('pipeline and standalone Scout withhold excerpts when citation verification fails', () => {
+  const cwd = fs.mkdtempSync(path.join(cfg, 'failed-citation-'));
+  // A leading space in a filename cannot be parsed as a citation.
+  const file = './ leading.mjs';
+  fs.writeFileSync(path.join(cwd, file), 'needle');
+  core.updateWorkflowSettings({ scout: { model: 'gemini', verbatimCitations: true } });
+  const run = pipe.runPipeline({ task: 'needle', files: [file], cwd, runId: 'failed-citation' });
+  assert.equal(run.log.find((entry) => entry.stage === 'scout').status, 'failed');
+  assert.equal(run.scoutTokens, null);
+  assert.equal(fs.existsSync(path.join(cfg, 'pipeline_runs', `${run.id}.scout.md`)), false);
+
+  const result = spawnSync(process.execPath, [path.join(root, 'hive_cli.mjs'), 'scout', '--cwd', cwd, '--query', 'needle', '--files', file], {
+    cwd: root, env, encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Scout digest rejected/);
+});
+
+test('reusing a CLI pipeline run ID in two projects keeps both manifests, digests and attempt trails', (t) => {
+  const originalProject = swarm.readSwarmState().activeProjectId;
+  t.after(() => swarm.switchProject(originalProject));
+  const projectIds = ['Run Scope A', 'Run Scope B'].map((name) => {
+    const projectId = swarm.addProject({ name }).project.id;
+    core.updateWorkflowSettings({ projectId, scout: { model: 'gemini', verbatimCitations: true } });
+    return projectId;
+  });
+  const task = 'where is verifyCitations';
+  const files = ['lib/scout_core.mjs'];
+  const runs = projectIds.map((projectId) => JSON.parse(cli('run-pipeline', '--run-id', 'demo', '--project', projectId, '--task', task, '--files', files[0])));
+  assert.notEqual(runs[0].id, runs[1].id);
+  const trails = JSON.parse(fs.readFileSync(path.join(cfg, 'attempt_trails.json'), 'utf8')).trails;
+  for (const run of runs) {
+    const preview = pipe.runPipeline({ task, files, cwd: root, projectId: run.projectId, runId: 'demo', dryRun: true });
+    assert.equal(preview.id, run.id);
+    const manifest = JSON.parse(fs.readFileSync(path.join(cfg, 'pipeline_runs', `${run.id}.json`), 'utf8'));
+    assert.equal(manifest.projectId, run.projectId);
+    assert.match(fs.readFileSync(path.join(cfg, 'pipeline_runs', `${run.id}.scout.md`), 'utf8'), /verifyCitations/);
+    assert.ok(trails[run.id]);
+  }
 });
 
 test('run-pipeline preview creates no files and sanitizes output IDs', () => {
@@ -289,6 +383,22 @@ test('dispatch queue: validates effort, claims and completes through the CLI', (
   assert.equal(pipe.readDispatchQueue().items.find((item) => item.id === it.id).status, 'done');
 });
 
+test('dispatch preserves fresh active locks and recovers old or dead-owner locks', () => {
+  const lock = path.join(cfg, 'dispatch_queue.json.lock');
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }));
+  assert.throws(() => pipe.enqueueDispatch({ prompt: 'locked' }), /Dispatch queue is busy/);
+  const old = new Date(Date.now() - 16_000);
+  fs.utimesSync(lock, old, old);
+  const recovered = pipe.enqueueDispatch({ prompt: 'recovered from stale timestamp' });
+  assert.equal(fs.existsSync(lock), false);
+
+  const exited = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(exited.status, 0);
+  fs.writeFileSync(lock, JSON.stringify({ pid: exited.pid }));
+  assert.equal(pipe.markDispatch(recovered.id, 'claimed').status, 'claimed');
+  assert.equal(fs.existsSync(lock), false);
+});
+
 test('MCP status exposes active and unassigned dispatch metadata without prompts', async (t) => {
   const projectId = swarm.readSwarmState().activeProjectId;
   const local = pipe.enqueueDispatch({ prompt: 'Private enqueue in active workspace', projectId });
@@ -319,6 +429,25 @@ test('panel bundle contains Scout row + Quick Dispatch', () => {
   assert.ok(html.includes('Scout / Reader Sub-Agent'));
   assert.ok(html.includes('hm-quick-dispatch'));
   assert.ok(html.includes('app_quick_dispatch'));
+});
+
+test('Quick Dispatch restores focus and selection to the replacement prompt after render', () => {
+  const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
+  const functions = source.slice(source.indexOf('function captureRenderState'), source.indexOf('// --- Formatting & Data Helpers'));
+  const prompt = { tagName: 'INPUT', id: 'qd-prompt', dataset: {}, closest: () => null };
+  const active = { ...prompt, selectionStart: 3, selectionEnd: 11, selectionDirection: 'backward' };
+  const { captureRenderState, restoreRenderState } = vm.runInNewContext(`${functions}\n({ captureRenderState, restoreRenderState })`, {
+    SEARCH_ID: 'worker-search', document: { activeElement: active },
+  });
+  const rootWith = (control) => ({ querySelectorAll: (selector) => selector.includes('#qd-prompt') ? [control] : [] });
+  const state = captureRenderState(rootWith(active));
+  const calls = [];
+  restoreRenderState(rootWith({
+    ...prompt,
+    focus: (options) => calls.push(['focus', options.preventScroll]),
+    setSelectionRange: (...range) => calls.push(range),
+  }), state);
+  assert.deepEqual(calls, [['focus', true], [3, 11, 'backward']]);
 });
 
 const councilRoster = [
@@ -430,6 +559,21 @@ test('mandatory Council with one passing seat stays pending', () => {
   assert.match(html, /<b>Review Council \(3\)<\/b>\s*<span class="hm-gate waiting">1\/3 seats · Pending<\/span>/);
   assert.match(html, /<h4>Review Council \(3\)<\/h4>\s*<span class="hm-gate waiting">1\/3 seats · Pending<\/span>/);
   assert.doesNotMatch(html, /Required · Cleared|Review Council \(3\)<\/[^>]+>\s*<span class="hm-gate approved">/);
+});
+
+test('mandatory Council stays uncleared when any high-scoring seat gives an explicit negative verdict', () => {
+  for (const verdict of ['rework', 'reject', 'rejected', 'deny', 'denied', 'fail', 'failed']) {
+    const html = renderInspector({
+      id: 'high-score-rework',
+      status: 'done',
+      councilReviews: councilRoster.map((p, index) => ({
+        provider: p.id, score: 9.7, verdict: index === 2 ? verdict : 'approved',
+      })),
+    });
+    assert.match(html, /<b>Review Council \(3\)<\/b>\s*<span class="hm-gate waiting">3\/3 seats · Avg<\/span>/, verdict);
+    assert.match(html, /<span class="hm-gate rework">Rework<\/span>/, verdict);
+    assert.doesNotMatch(html, /Review Council \(3\)<\/[^>]+>\s*<span class="hm-gate approved">/, verdict);
+  }
 });
 
 test('archived failures render neutral unless explicitly approved', () => {
