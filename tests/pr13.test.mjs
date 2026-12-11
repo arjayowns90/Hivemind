@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { formatModelDisplayName } from '../app/src/bee_status.js';
+import { esc, renderWorkerRunnerBadge, tipAttrs } from '../app/src/worker_runner.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-pr13-'));
@@ -499,8 +500,8 @@ function renderInspector(bee) {
   // Evaluate the production renderer with both review stages open and no MCP host.
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
   const functions = [
-    'esc', 'fmtElapsed', 'fmtLocalTimestamp', 'buildWorkerTimeTooltip', 'fmtClock',
-    'formatScoreNum', 'scoreLabel', 'scorePillClass', 'tipAttrs', 'modelDotColor',
+    'fmtElapsed', 'fmtLocalTimestamp', 'buildWorkerTimeTooltip', 'fmtClock',
+    'formatScoreNum', 'scoreLabel', 'scorePillClass', 'modelDotColor',
     'cleanModelName', 'cleanSummaryText', 'neonGate', 'renderInspectorDrawer',
   ].map((name) => {
     const match = source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'));
@@ -511,6 +512,9 @@ function renderInspector(bee) {
     bee,
     wf: inspectorWorkflow,
     formatModelDisplayName,
+    esc,
+    tipAttrs,
+    renderWorkerRunnerBadge,
     payload: { usage: { providers: councilRoster } },
     expandedInspectorStages: new Set(['03', '04']),
     selectedBeeLog: null,

@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { runPipeline } from '../lib/pipeline_core.mjs';
 import { loadRolesConfig, patchRolesConfig, resolveProjectRolesConfig } from '../lib/settings_store.mjs';
 import { addProject, resolveSwarmDispatch, setSwarmProtocol, switchProject, upsertBee } from '../lib/swarm_core.mjs';
 import { routeFromProviders } from '../lib/usage_core.mjs';
+import { classifyWorkerRunner, esc, renderWorkerModelCell } from '../app/src/worker_runner.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-pr15-'));
@@ -124,4 +126,69 @@ test('the built Project Settings places the segments directly above Pipeline Wor
   const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
   assert.match(html, /class="hm-project-settings-content"[^]*?class="hm-workflow-mode-card"[^]*?Workflow Mode[^]*?data-action="set-orchestration-mode"[^]*?Pipeline Workflow[^]*?Swarm Configuration/);
   assert.match(html, /\[\["pipeline","Pipeline"\],\["swarm","Swarm"\]\]/);
+});
+
+test('arbitrary reported runner slugs classify as local even with a legacy provider default', () => {
+  const providers = [{ id: 'claude', name: 'Claude Opus', modelId: 'claude-opus-4-6' }];
+  for (const slug of ['local-unity-runner', 'local-unreal-builder', 'custom-docker-test', 'cargo-check-runner', 'workspace-maintenance']) {
+    assert.equal(classifyWorkerRunner({ model: slug, provider: 'claude' }, providers).isLocalProcess, true, slug);
+  }
+  for (const provider of ['local', 'local-runner', 'process', 'script', 'tool', 'shell', 'system', 'cli-runner']) {
+    assert.equal(classifyWorkerRunner({ provider, model: 'claude-opus-4-6' }, providers).isLocalProcess, true, provider);
+  }
+  assert.equal(classifyWorkerRunner({ runner: 'workspace-maintenance', model: 'claude-opus-4-6' }, providers).isLocalProcess, true);
+});
+
+test('known AI families and configured AI models, including local endpoints, classify as AI', () => {
+  for (const model of ['gpt-6.2-sol', 'gemini-4-neon', 'claude-opus-4-6']) {
+    assert.equal(classifyWorkerRunner({ model }).isLocalProcess, false, model);
+  }
+  const providers = [{ id: 'custom_model', name: 'My Model', modelId: 'workspace/model', vendor: 'local' }];
+  for (const model of ['custom_model', 'My Model', 'workspace/model']) {
+    assert.equal(classifyWorkerRunner({ model }, providers).isLocalProcess, false, model);
+  }
+});
+
+test('the worker row renders a focusable runner explanation beside the avatar', () => {
+  const worker = {
+    id: 'verify', runner: 'custom-docker-test', role: 'Verify <artifacts>',
+    status: 'done', exitCode: 0, elapsedSec: 42,
+  };
+  const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
+  const renderer = source.match(/^function renderWorkerTable\([^]*?^}$/m)?.[0];
+  assert.ok(renderer);
+  const html = vm.runInNewContext(`${renderer}\nrenderWorkerTable([worker], new Map(), false, 'show-all')`, {
+    worker,
+    selectedBeeId: null,
+    shimmerRowId: null,
+    statusDisplay: () => ['done', 'Done'],
+    getBeeScore: () => null,
+    fmtCompactDuration: () => '42s',
+    cleanSummaryText: (value) => value,
+    renderWorkerAvatar: () => '<span class="bee-avatar"></span>',
+    renderWorkerModelCell,
+    esc,
+  });
+  assert.match(html, /role="cell"[^]*bee-avatar[^]*data-worker-runner[^]*custom-docker-test[^]*<button type="button" class="hm-info-tip"/);
+  assert.match(html, /data-tip-title="Local Background Process · 0% AI Quota"/);
+  assert.match(html, /Why it’s here:[^\n]*Verify &lt;artifacts&gt;/);
+  assert.match(html, /done · Exit code 0 · Duration 42s/);
+  assert.match(html, /data-runner-tip="verify" aria-expanded="false"/);
+  assert.match(html, /live command output and logs in the Inspector/);
+
+  const ai = renderWorkerModelCell({ id: 'review', model: 'gpt-6.2-sol', provider: 'codex_sol', effort: 'high', status: 'working' }, [], '');
+  assert.match(ai, /GPT-6.2-Sol · AI Worker[^]*Provider:[^\n]*codex_sol[^]*Effort:[^\n]*High[^]*Live status:[^\n]*working/);
+});
+
+test('CLI upsert preserves a custom runner and reports exit code zero in the swarm snapshot', () => {
+  const projectId = addProject({ name: 'Local processes' }).project.id;
+  switchProject(projectId);
+  cli('upsert', '--id', 'asset-check', '--runner', 'asset-check', '--role', 'Verify packaged assets', '--status', 'working');
+  cli('upsert', '--id', 'asset-check', '--status', 'done', '--exit-code', '0');
+  const snapshot = JSON.parse(cli('json'));
+  const worker = snapshot.finished.find((b) => b.id === 'asset-check');
+  assert.equal(worker.runner, 'asset-check');
+  assert.equal(worker.role, 'Verify packaged assets');
+  assert.equal(worker.exitCode, 0);
+  assert.equal(classifyWorkerRunner(worker).isLocalProcess, true);
 });

@@ -585,7 +585,7 @@ export function renderCompactBeeCards({
   esc,
   renderLivingBeeSvg,
   beeRoleVariant,
-  cleanModelName,
+  renderRunnerBadge,
   modelDotColor,
   statusDisplay,
   fmtElapsed,
@@ -600,12 +600,11 @@ export function renderCompactBeeCards({
   const cardHtml = (b) => {
     const [stCls, stText] = statusDisplay(b, targetScore);
     const variant = beeRoleVariant(b);
-    const modelName = cleanModelName(b.model, b.provider);
     const dotCol = modelDotColor(b.model, b.provider);
     const dur = b.status === 'working' ? fmtElapsed(b.elapsedSec) : fmtCompactDuration(b.elapsedSec);
     const tries = `${b.solAttempts || 0}/${b.maxSolAttempts || wf.maxSelfLoopTries}`;
     return `
-      <button type="button" class="hm-g1-bee-card ${selectedBeeId === b.id ? 'selected' : ''} is-${stCls}"
+      <article tabindex="0" class="hm-g1-bee-card ${selectedBeeId === b.id ? 'selected' : ''} is-${stCls}"
               data-action="inspect-bee" data-bee-id="${esc(b.id)}"
               title="Click to inspect ${esc(b.title || b.id)}">
         <div class="hm-g1-bee-card-head">
@@ -615,10 +614,10 @@ export function renderCompactBeeCards({
         </div>
         <div class="hm-g1-bee-sub">${esc(b.latestActivity || b.summary || `@${b.id}`)}</div>
         <div class="hm-g1-bee-foot">
-          <span class="hm-g1-bee-model"><span class="hm-dot" style="background:${dotCol}"></span>${esc(modelName)}</span>
+          <span class="hm-g1-bee-model"><span class="hm-dot" style="background:${dotCol}"></span>${renderRunnerBadge(b)}</span>
           <span class="mono hm-g1-muted">Try ${esc(tries)} · ${esc(dur)}</span>
         </div>
-      </button>`;
+      </article>`;
   };
 
   return `

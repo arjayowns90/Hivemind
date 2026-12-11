@@ -135,6 +135,7 @@ try {
       id,
       title: flags.title ?? flags.name,
       model: flags.model,
+      runner: flags.runner,
       provider: flags.provider,
       role: flags.role,
       effort: flags.effort !== undefined ? normalizeEffort(flags.effort) : (
@@ -143,6 +144,7 @@ try {
           : undefined
       ),
       status: flags.status,
+      exitCode: typeof flags['exit-code'] === 'string' ? Number(flags['exit-code']) : undefined,
       pid: Number.isNaN(pidVal) ? undefined : pidVal,
       log: flags.log,
       summary: flags.summary,
@@ -363,7 +365,7 @@ try {
     '  set-protocol [--mode] <full_tilt|full_send|normal|wind_down|end_now> [--reason "..."]',
     '  headless-sync [--force] | refresh-usage | headless-login',
     '  set-header --title "..." --subtitle "..." --badge "..."',
-    '  upsert --id <id> [--title ...] [--model ...] [--provider ...] [--role worker|queen] [--status working|queued|done|failed|stopped] [--pid <n>] [--log <path>] [--summary "..."]',
+    '  upsert --id <id> [--title ...] [--model ...] [--runner ...] [--provider ...] [--role ...] [--status working|queued|done|failed|stopped] [--pid <n>] [--exit-code <n>] [--log <path>] [--summary "..."]',
     '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--sol-score <n> | --iterator-score <n>] [--note "..."]',
     '  sol-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--neon-signoff pending|approved|rejected] [--escalated-astra true|false] [--summary "..."]',
     '  carbon-review --id <id> --score <0-10> [--summary "..."]',

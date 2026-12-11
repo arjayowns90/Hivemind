@@ -1326,6 +1326,26 @@ code {
   outline: none;
 }
 
+.hm-runner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hm-runner-badge.is-local { color: var(--text-soft); }
+
+.hm-runner-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hm-runner-badge .hm-info-tip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .hm-tooltip-pop {
   position: fixed;
   z-index: 9999;
@@ -1351,6 +1371,14 @@ code {
 .hm-tooltip-pop.visible {
   visibility: visible;
   opacity: 1;
+}
+
+.hm-tooltip-pop.hm-tooltip-runner {
+  box-sizing: border-box;
+  max-height: calc(100vh - 20px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
 }
 
 .hm-tooltip-pop.hm-tooltip-compact {
@@ -7346,17 +7374,17 @@ code {
   gap: 6px;
 }
 
-.hm-board-card[role="button"] {
+.hm-board-card[data-action="inspect-bee"] {
   cursor: pointer;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.hm-board-card[role="button"]:is(:hover, :focus-visible) {
+.hm-board-card[data-action="inspect-bee"]:is(:hover, :focus-visible) {
   border-color: var(--accent-border);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.hm-board-card[role="button"]:focus-visible {
+.hm-board-card[data-action="inspect-bee"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -10212,7 +10240,7 @@ code {
   visibility: hidden;
 }
 
-.hm-settings-queen-pill { max-width: 100%; white-space: normal; }
+.hm-settings-queen-pill { align-items: center; gap: 5px; max-width: 100%; white-space: normal; }
 .hm-settings-effort .hm-threshold-head { flex-wrap: wrap; }
 @media (max-width: 520px) {
   .hm-project-settings-dialog :is(.hm-wf-row, .hm-wf-row-main, .hm-threshold-head) { flex-wrap: wrap; }

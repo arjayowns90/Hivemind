@@ -6,6 +6,7 @@ import { renderQuickDispatch } from './quick_dispatch.js';
 import { createFloatingQueenBee } from './floating_queen_bee.js';
 import { arcadeBeeHue, arcadeBeePixels, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
 import { formatModelDisplayName, getBeeScore, getProjectStatus } from './bee_status.js';
+import { esc, renderInfoTip, renderWorkerModelCell, renderWorkerRunnerBadge, tipAttrs } from './worker_runner.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
 import {
   DEFAULT_SETTINGS_SECTION_ORDER,
@@ -759,7 +760,7 @@ function captureRenderState(root) {
     el.parentElement?.dataset?.detail || '',
     el.closest('#review-inspector, #issues-drawer')?.id || '',
     el.closest('[data-settings-section]')?.dataset.settingsSection || '',
-    { ...el.dataset },
+    el.dataset.runnerTip ?? { ...el.dataset },
   ]);
   const active = document.activeElement;
   const snapshot = controls.includes(active) ? controlKey(active) : null;
@@ -800,14 +801,6 @@ function restoreRenderState(root, state) {
 }
 
 // --- Formatting & Data Helpers ---
-function esc(v) {
-  return String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function fmtElapsed(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
   const h = Math.floor(s / 3600);
@@ -896,14 +889,6 @@ function priorityDisplayLabel(mode) {
   if (mode === 'BURN' || mode === 'PRIMARY') return 'Priority';
   if (mode === 'SAVE') return 'Save';
   return 'Auto';
-}
-
-function renderInfoTip(title, body, extraAttrs = '') {
-  return `<button type="button" class="hm-info-tip" ${tipAttrs(title, body)} ${extraAttrs} aria-label="Info: ${esc(title)}"><svg class="hm-info-svg" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.75" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="4.95" r="0.9" fill="currentColor"/><path d="M8 7.3V11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
-}
-
-function tipAttrs(title, body) {
-  return `data-tip-title="${esc(title)}" data-tip-body="${esc(body)}"`;
 }
 
 function shortCouncilModelName(prov, id = '') {
@@ -1344,7 +1329,7 @@ function matchesWorker(bee, activeFilter, targetScore) {
 
   const q = workerSearch.trim().toLowerCase();
   if (!q) return true;
-  const hay = [bee.id, bee.title, bee.model, bee.provider, bee.summary, bee.latestActivity].join(' ').toLowerCase();
+  const hay = [bee.id, bee.title, bee.runner, bee.model, bee.provider, bee.summary, bee.latestActivity].join(' ').toLowerCase();
   return q.split(/\s+/).every((term) => hay.includes(term));
 }
 
@@ -1693,8 +1678,9 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
     entries.push({
       seq: m.seq || (i + 1),
       agent: m.agent || 'coordinator',
-      model: m.model || '',
+      model: worker?.runner || m.model || worker?.model || '',
       provider: m.provider || worker?.provider || '',
+      worker,
       avatar: worker || {
         id: m.beeId || m.agent,
         provider: m.provider,
@@ -1771,8 +1757,9 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
       seq: seqCursor--,
       agent: b.id,
       avatar: b,
+      worker: b,
       title: b.title || b.id,
-      model: cleanModelName(b.model, b.provider),
+      model: b.runner || cleanModelName(b.model, b.provider),
       provider: b.provider,
       category,
       tag,
@@ -1922,7 +1909,7 @@ function renderActiveAndFailed(swarm, visibleWorkers, totalWorkerCount) {
   return chunks.join('');
 }
 
-function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLimit = 25, targetScore = 9, showProjectTags = false, activeFilter = 'all') {
+function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLimit = 25, targetScore = 9, showProjectTags = false, activeFilter = 'all', providers = []) {
   if (!rows.length) {
     const emptyMsg = activeFilter === 'active'
       ? 'No active workers right now — waiting for the next task'
@@ -1946,28 +1933,24 @@ function renderWorkerTable(rows, indexMap, showAllFlag, toggleAction, defaultLim
         ${sliced.map((bee) => {
           const [stCls, stText] = statusDisplay(bee, targetScore);
           const rowNum = indexMap.get(bee.id) ?? '—';
-          const modelLabel = cleanModelName(bee.model, bee.provider);
           const score = bee.status === 'done' && !bee.archivedFailure && ['approved', 'done'].includes(stCls) ? getBeeScore(bee) : null;
           const stateLabel = stText === 'Pending' && bee.status === 'done' ? 'Done' : stText;
           const duration = bee.status === 'working' ? fmtElapsed(bee.elapsedSec) : fmtCompactDuration(bee.elapsedSec);
           const subLine = cleanSummaryText(bee.latestActivity || bee.summary || '');
           return `
-            <button class="hm-worker-row hm-stream-row ${selectedBeeId === bee.id ? 'selected' : ''} ${shimmerRowId === bee.id ? 'is-shimmer-row' : ''}"
-                    role="row" data-action="inspect-bee" data-bee-id="${esc(bee.id)}" title="${esc(bee.id)} · ${esc(bee.title || '')}">
+            <div class="hm-worker-row hm-stream-row ${selectedBeeId === bee.id ? 'selected' : ''} ${shimmerRowId === bee.id ? 'is-shimmer-row' : ''}"
+                    role="row" tabindex="0" data-action="inspect-bee" data-bee-id="${esc(bee.id)}">
               <span class="hm-row-num" role="cell">#${rowNum}</span>
               <span class="hm-stream-task" role="cell">
                 <span class="hm-stream-task-title">${showProjectTags && bee.projectName ? `<span class="hm-row-proj-pill">${esc(bee.projectName)}</span>` : ''}${esc(bee.title || bee.id)}</span>
                 ${subLine ? `<span class="hm-stream-task-sub">${esc(subLine)}</span>` : ''}
               </span>
-              <span class="hm-row-model" role="cell">
-                ${renderWorkerAvatar(bee, 23)}
-                <span>${esc(modelLabel)}</span>
-              </span>
+              ${renderWorkerModelCell(bee, providers, renderWorkerAvatar(bee, 23))}
               <span class="hm-row-status ${stCls}" role="cell">
                 ${esc(stateLabel)}${score === null ? '' : ` <span class="hm-row-score">${Math.round(score * 100) / 100}/10</span>`}
               </span>
               <span class="hm-row-time" role="cell">${esc(duration)}</span>
-            </button>`;
+            </div>`;
         }).join('')}
       </div>
       ${remaining > 0 ? `
@@ -2118,7 +2101,7 @@ function renderQueenStrip(usage, swarm, wf) {
     </div>`;
 }
 
-function renderBoardSubView(boardEntries) {
+function renderBoardSubView(boardEntries, providers) {
   const filters = [
     ['all', 'All', boardEntries.length],
     ['queen', 'Queen Bee', boardEntries.filter((e) => e.category === 'queen').length],
@@ -2156,7 +2139,7 @@ function renderBoardSubView(boardEntries) {
 
       <section class="hm-board-feed" aria-label="Swarm Message Board">
         ${visible.length ? visible.slice(0, 60).map((e) => `
-          <article class="hm-board-card"${e.beeId ? ` data-action="inspect-bee" data-bee-id="${esc(e.beeId)}" role="button" tabindex="0"` : ''}>
+          <article class="hm-board-card"${e.beeId ? ` data-action="inspect-bee" data-bee-id="${esc(e.beeId)}" tabindex="0"` : ''}>
             ${renderWorkerAvatar(e.avatar)}
             <div class="hm-board-card-content">
               <div class="hm-board-card-head">
@@ -2166,7 +2149,10 @@ function renderBoardSubView(boardEntries) {
                     <span class="hm-dot" style="background:${modelDotColor(e.model, e.provider)}"></span>
                     <span>@${esc(e.agent)}</span>
                   </span>
-                  ${e.model ? `<span class="hm-board-model">${esc(e.model)}</span>` : ''}
+                  ${e.worker || e.model ? `<span class="hm-board-model">${renderWorkerRunnerBadge(
+                    e.worker || { id: e.agent, model: e.model, provider: e.provider, summary: e.text, status: e.tag },
+                    providers, { key: `board-${e.seq}-${e.agent}`, canInspect: Boolean(e.beeId) },
+                  )}</span>` : ''}
                   <span class="hm-gate ${esc(e.tagCls)}">${esc(e.tag)}</span>
                 </div>
                 <div class="hm-board-card-right">
@@ -2196,7 +2182,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
     if (membersFilter === 'escalated' && !b.escalatedToAstra) return false;
     if (membersFilter === 'issues' && !isIssueWorker(b)) return false;
     if (!q) return true;
-    return [b.id, b.title, b.model, b.provider, b.summary].join(' ').toLowerCase().includes(q);
+    return [b.id, b.title, b.runner, b.model, b.provider, b.summary].join(' ').toLowerCase().includes(q);
   });
 
   const filters = [
@@ -2260,7 +2246,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
           const triesStr = `${b.solAttempts || 0}/${b.maxSolAttempts || wf.maxSelfLoopTries}${b.escalatedToAstra ? ` · Esc ${b.escalationAttempts || 1}/${b.maxEscalationAttempts || wf.maxEscalationTries}` : ''}`;
           const duration = b.status === 'working' ? fmtElapsed(b.elapsedSec) : fmtCompactDuration(b.elapsedSec);
           return `
-            <button class="hm-members-row ${selectedBeeId === b.id ? 'selected' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
+            <div class="hm-members-row ${selectedBeeId === b.id ? 'selected' : ''}" tabindex="0" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
               <span class="hm-member-id">
                 ${renderWorkerAvatar(b)}
                 <span style="min-width:0">
@@ -2271,12 +2257,12 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
               <span>${roleChip}</span>
               <span class="hm-row-model">
                 <span class="hm-dot" style="background:${modelDotColor(b.model, b.provider)}"></span>
-                <span style="overflow:hidden;text-overflow:ellipsis">${esc(cleanModelName(b.model, b.provider))}</span>
+                ${renderWorkerRunnerBadge(b, usage.providers)}
               </span>
               <span class="mono" style="font-size:11px;color:var(--muted)">${esc(triesStr)}</span>
               <span class="hm-row-status ${stCls}">${esc(stText)}</span>
               <span class="hm-row-time">${esc(duration)}</span>
-            </button>`;
+            </div>`;
         }).join('')}
       </section>
     </div>`;
@@ -2459,7 +2445,7 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
 
 function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries) {
   if (projectSubTab === 'board') {
-    return renderBoardSubView(boardEntries);
+    return renderBoardSubView(boardEntries, usage.providers);
   }
   if (projectSubTab === 'members') {
     return renderMembersSubView(usage, swarm, nonQueenWorkers, wf);
@@ -2571,13 +2557,13 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
               esc,
               renderLivingBeeSvg,
               beeRoleVariant,
-              cleanModelName,
+              renderRunnerBadge: (bee) => renderWorkerRunnerBadge(bee, usage.providers),
               modelDotColor,
               statusDisplay,
               fmtElapsed,
               fmtCompactDuration,
             })
-          : renderWorkerTable(visibleWorkers, indexMap, overviewShowAll || filtered, 'toggle-overview-all', 25, wf.targetQualityScore, showProjectTags, resolvedFilter)}
+          : renderWorkerTable(visibleWorkers, indexMap, overviewShowAll || filtered, 'toggle-overview-all', 25, wf.targetQualityScore, showProjectTags, resolvedFilter, usage.providers)}
       </section>
     </div>`;
 }
@@ -4238,7 +4224,7 @@ function renderInspectorDrawer(bee, wf) {
           <div class="hm-drawer-meta">
             <span style="display:inline-flex;align-items:center;gap:5px;color:var(--text-soft);font-weight:550">
               <span class="hm-dot" style="background:${modelDotColor(bee.model, bee.provider)}"></span>
-              ${esc([cleanModelName(bee.model, bee.provider), bee.provider].filter(Boolean).join(' · '))}
+              ${renderWorkerRunnerBadge(bee, providers, { key: `inspector-${bee.id}`, inInspector: true })}
             </span>
             <span>·</span>
             ${(() => {
@@ -4490,6 +4476,11 @@ function render() {
   });
 
   domRenderCount += 1;
+  const runnerTooltip = activeTipTrigger?.matches('[data-runner-tip]') ? {
+    key: activeTipTrigger.dataset.runnerTip,
+    open: describedTipTrigger === activeTipTrigger,
+    pinned: Boolean(pinnedRunnerTip),
+  } : null;
   root.innerHTML = `
     <div ${projectSettingsHtml ? 'inert' : ''} class="hm-layout ${showSidebar ? '' : 'no-sidebar'} ${showRail ? '' : 'no-rail'}">
       ${showSidebar ? renderSidebar(swarm) : ''}
@@ -4529,6 +4520,7 @@ function render() {
   }
   triggerThemeMorphIfNeeded();
   restoreRenderState(root, renderState);
+  restoreRunnerTooltip(root, runnerTooltip);
   positionFloatingDropdown();
   document.documentElement.classList.toggle('hm-project-settings-open', Boolean(projectSettingsHtml));
   if (projectSettingsHtml && !document.activeElement.closest('#project-settings-modal, #hm-floating-dropdown')) {
@@ -5909,7 +5901,9 @@ pixiHiveGraph = createPixiHiveGraph({
   fmtCompactDuration,
   onInspectBee: (beeId) => inspectBeeById(beeId, false),
   onShowTooltip: (x, y, title, body) => showFloatingTooltipAt(x, y, title, body),
-  onHideTooltip: () => hideFloatingTooltip(),
+  onHideTooltip: () => {
+    if (!activeTipTrigger?.matches('[data-runner-tip]')) hideFloatingTooltip();
+  },
   onReplayStateChange: (st) => {
     graphReplayRatio = st.replayRatio;
     graphReplayPlaying = st.replayPlaying;
@@ -6092,7 +6086,9 @@ let describedTipTrigger = null;
 
 function describeTipTrigger(trigger) {
   describedTipTrigger?.removeAttribute('aria-describedby');
+  if (describedTipTrigger?.matches('[data-runner-tip]')) describedTipTrigger.setAttribute('aria-expanded', 'false');
   trigger?.setAttribute('aria-describedby', 'hm-floating-tooltip');
+  if (trigger?.matches('[data-runner-tip]')) trigger.setAttribute('aria-expanded', 'true');
   describedTipTrigger = trigger;
 }
 
@@ -6103,11 +6099,13 @@ function showFloatingTooltip(trigger) {
   const pop = ensureFloatingTooltip();
   const speed = trigger.dataset.tipCodexSpeed;
   const compact = Boolean(speed) || trigger.classList.contains('hm-effort-source');
+  const runner = trigger.matches('[data-runner-tip]');
   pop.classList.toggle('hm-tooltip-compact', compact);
+  pop.classList.toggle('hm-tooltip-runner', runner);
   pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}
     ${speed ? renderCodexSpeedTooltip(speed) : formatTooltipBodyHtml(body)}`;
-  describeTipTrigger(compact ? trigger : null);
-  positionFloatingTooltip(pop, trigger.getBoundingClientRect());
+  describeTipTrigger(compact || runner ? trigger : null);
+  positionFloatingTooltip(pop, (runner ? trigger.closest('[data-worker-runner]') : trigger).getBoundingClientRect());
 }
 
 function positionFloatingTooltip(pop, tRect) {
@@ -6123,8 +6121,10 @@ function positionFloatingTooltip(pop, tRect) {
   left = Math.max(pad, Math.min(window.innerWidth - pRect.width - pad, left));
 
   let top = tRect.top - pRect.height - gap;
+  const below = tRect.bottom + gap;
+  if (pop.classList.contains('hm-tooltip-runner') && below + pRect.height <= window.innerHeight - pad) top = below;
   if (top < pad) {
-    top = tRect.bottom + gap;
+    top = below;
     if (top + pRect.height > window.innerHeight - pad) {
       top = Math.max(pad, window.innerHeight - pRect.height - pad);
     }
@@ -6139,7 +6139,7 @@ function showFloatingTooltipAt(clientX, clientY, title, body) {
   if (!title && !body) return;
   const pop = ensureFloatingTooltip();
   describeTipTrigger(null);
-  pop.classList.remove('hm-tooltip-compact');
+  pop.classList.remove('hm-tooltip-compact', 'hm-tooltip-runner');
   pop.innerHTML = `${title ? `<div class="hm-tooltip-title">${esc(title)}</div>` : ''}${formatTooltipBodyHtml(body)}`;
   pop.classList.remove('visible');
   pop.style.left = '0px';
@@ -6163,37 +6163,85 @@ function showFloatingTooltipAt(clientX, clientY, title, body) {
 }
 
 function hideFloatingTooltip() {
+  clearTimeout(runnerTipTimer);
+  pinnedRunnerTip = null;
   describeTipTrigger(null);
   if (floatingTipEl) floatingTipEl.classList.remove('visible');
 }
 
 let activeTipTrigger = null;
+let runnerTipTimer;
+let pinnedRunnerTip = null;
 
-document.addEventListener('mouseover', (e) => {
-  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
-  if (tip && tip !== activeTipTrigger) {
-    activeTipTrigger = tip;
+function hoverTipTrigger(target) {
+  return target?.closest?.('[data-worker-runner]')?.querySelector('[data-runner-tip]')
+    || target?.closest?.('[data-tip-title], [data-tip-body]');
+}
+
+function openHoverTip(tip) {
+  clearTimeout(runnerTipTimer);
+  activeTipTrigger = tip;
+  if (tip.matches('[data-runner-tip]')) {
+    runnerTipTimer = setTimeout(() => {
+      if (tip.isConnected) showFloatingTooltip(tip);
+    }, 140);
+  } else {
     showFloatingTooltip(tip);
   }
+}
+
+function restoreRunnerTooltip(root, state) {
+  if (!state) return;
+  const tip = root.querySelector(`[data-runner-tip="${CSS.escape(state.key)}"]`);
+  clearTimeout(runnerTipTimer);
+  activeTipTrigger = tip;
+  if (tip && state.open && !tip.closest('[inert]')) {
+    pinnedRunnerTip = state.pinned ? state.key : null;
+    showFloatingTooltip(tip);
+  } else if (tip?.closest('[data-worker-runner]:hover')) {
+    openHoverTip(tip);
+  } else {
+    hideFloatingTooltip();
+  }
+}
+
+document.addEventListener('mouseover', (e) => {
+  if (pinnedRunnerTip) return;
+  if (e.target.closest?.('.hm-tooltip-runner')) {
+    clearTimeout(runnerTipTimer);
+    return;
+  }
+  const tip = hoverTipTrigger(e.target);
+  if (tip && tip !== activeTipTrigger) openHoverTip(tip);
 });
 
 document.addEventListener('mouseout', (e) => {
-  const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
-  if (tip && (!e.relatedTarget || !tip.contains(e.relatedTarget))) {
-    const nextTip = e.relatedTarget?.closest?.('[data-tip-title], [data-tip-body]');
-    if (nextTip) {
-      activeTipTrigger = nextTip;
-      showFloatingTooltip(nextTip);
-    } else {
+  if (pinnedRunnerTip) return;
+  const tip = hoverTipTrigger(e.target);
+  const fromRunnerPop = e.target.closest?.('.hm-tooltip-runner');
+  const nextTip = hoverTipTrigger(e.relatedTarget);
+  if (tip === nextTip && !fromRunnerPop) return;
+  if (e.relatedTarget?.closest?.('.hm-tooltip-runner')) return;
+  if (nextTip) {
+    if (nextTip !== activeTipTrigger) openHoverTip(nextTip);
+  } else if (tip?.matches('[data-runner-tip]') || (fromRunnerPop && !fromRunnerPop.contains(e.relatedTarget))) {
+    clearTimeout(runnerTipTimer);
+    runnerTipTimer = setTimeout(() => {
+      if (describedTipTrigger && describedTipTrigger === document.activeElement) return;
       activeTipTrigger = null;
       hideFloatingTooltip();
-    }
+    }, 180);
+  } else if (tip) {
+    activeTipTrigger = null;
+    hideFloatingTooltip();
   }
 });
 
 document.addEventListener('focusin', (e) => {
   const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
   if (tip) {
+    if (pinnedRunnerTip && tip.dataset.runnerTip !== pinnedRunnerTip) hideFloatingTooltip();
+    clearTimeout(runnerTipTimer);
     activeTipTrigger = tip;
     showFloatingTooltip(tip);
   }
@@ -6202,15 +6250,18 @@ document.addEventListener('focusin', (e) => {
 document.addEventListener('focusout', (e) => {
   const tip = e.target.closest?.('[data-tip-title], [data-tip-body]');
   if (tip) {
+    if (tip.dataset.runnerTip && tip.closest('[data-worker-runner]:hover') && !pinnedRunnerTip) return;
     activeTipTrigger = null;
     hideFloatingTooltip();
   }
 });
 
-function updateFloatingTooltipPosition() {
-  if (describedTipTrigger && describedTipTrigger === document.activeElement) {
-    const rect = describedTipTrigger.getBoundingClientRect();
-    if (rect.bottom > 0 && rect.top < window.innerHeight) {
+function updateFloatingTooltipPosition(e) {
+  if (floatingTipEl?.contains(e.target instanceof Node ? e.target : null)) return;
+  const runnerBadge = describedTipTrigger?.closest('[data-worker-runner]');
+  if (describedTipTrigger?.isConnected && (runnerBadge || describedTipTrigger === document.activeElement)) {
+    const rect = (runnerBadge || describedTipTrigger).getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth) {
       positionFloatingTooltip(floatingTipEl, rect);
       return;
     }
@@ -6432,7 +6483,7 @@ async function saveSettingsSectionOrder(order, focusId) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && floatingTipEl?.matches('.hm-tooltip-compact.visible')) {
+  if (e.key === 'Escape' && floatingTipEl?.matches(':is(.hm-tooltip-compact, .hm-tooltip-runner).visible')) {
     activeTipTrigger = null;
     hideFloatingTooltip();
     return;
@@ -6469,7 +6520,7 @@ document.addEventListener('keydown', (e) => {
     focusWorkerSearch();
     return;
   }
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.hm-hive-bee-node, .hm-board-card[role="button"]')) {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.hm-hive-bee-node, [data-action="inspect-bee"][tabindex="0"]')) {
     e.preventDefault();
     const bid = e.target.dataset.beeId;
     if (bid && !e.repeat) inspectBeeById(bid, false);
@@ -6522,6 +6573,25 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  const runnerTip = e.target.closest('[data-runner-tip]');
+  if (runnerTip) {
+    e.stopPropagation();
+    if (pinnedRunnerTip === runnerTip.dataset.runnerTip) {
+      activeTipTrigger = null;
+      hideFloatingTooltip();
+    } else {
+      clearTimeout(runnerTipTimer);
+      pinnedRunnerTip = runnerTip.dataset.runnerTip;
+      activeTipTrigger = runnerTip;
+      showFloatingTooltip(runnerTip);
+    }
+    return;
+  }
+  if (e.target.closest('.hm-tooltip-runner')) return;
+  if (activeTipTrigger?.matches('[data-runner-tip]')) {
+    activeTipTrigger = null;
+    hideFloatingTooltip();
+  }
   // Click-outside closes open popovers cleanly
   if (openDropdownId && !e.target.closest('[data-action="toggle-dropdown"], [data-action="iterate-bee"], .hm-dd-trigger, .hm-dd-menu')) {
     openDropdownId = null;
