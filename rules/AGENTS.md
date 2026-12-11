@@ -47,6 +47,7 @@ Configured in `usage_state.json` (`workflow`) and `roles_config.json`:
 
 ## Direct Slash Shortcuts (Manual Routing)
 Manual shortcuts override `SAVE` for that single requested task only. Add `/low`, `/med`, `/high`, or `/extra` (maps to `xhigh`; shorthands `/l`, `/m`, `/h`, `/x` also supported) right after any worker shortcut to override effort for that task. Any `[context: ...]` directive instructs the coordinator to gather and attach that context first:
+- `/hivemind` — alias of `/hive` (identical behavior; `/hive` is the unified command).
 - `/hive` — Activate HiveMind's built-in Swarm session in the current chat so built-in `gemini` and `gclaude` pools are unlocked alongside CLI workers.
 - `/g <prompt>` — Built-in Google Claude (`gclaude`) subagent worker.
 - `/o <prompt>` — Claude CLI Opus worker (`medium` default; supports `/low`, `/med`, `/high`, `/extra`).

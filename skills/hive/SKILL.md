@@ -1,6 +1,6 @@
 ---
 name: hive
-description: Activate HiveMind in the current chat so built-in multi-model Swarm workers (Gemini Neon/Carbon/Hydrogen and Google Claude) are unlocked alongside external Claude and Codex CLI workers. Trigger whenever the user types /hive, clicks Enable Hive, or clicks START WORK in HiveMind.
+description: Activate HiveMind in the current chat so built-in multi-model Swarm workers (Gemini Neon/Carbon/Hydrogen and Google Claude) are unlocked alongside external Claude and Codex CLI workers. Trigger whenever the user types /hive (the unified command; /hivemind is an alias), clicks Enable Hive, or clicks START WORK in HiveMind.
 ---
 
 # Activate HiveMind (`/hive`)
@@ -20,3 +20,9 @@ This skill explicitly instructs the coordinator to activate the built-in `swarm`
 4. Respect planning and pause gates:
    - **If `/hive` was sent with no task attached:** do **not** spawn workers, edit files, or run builds. Reply briefly confirming Hive is active for this chat and wait for the user's next instruction.
    - **If a task or `Start work` instruction accompanied `/hive`:** check the active project's `trustedCommands` before running any custom `hive.md` commands, and proceed under HiveMind's active protocol (`FULL TILT` / `NORMAL` / `WIND DOWN` / `END NOW`) and strict `SAVE` lock.
+
+## Unified command, Quick Dispatch & pipeline (/hive, alias /hivemind)
+
+- /hive is the single canonical command. /hivemind is kept only as an alias that runs this exact procedure (the hivemind skill covers status/budget lookups).
+- Quick Dispatch: the HiveMind panel bar writes dispatch_queue.json. Read pending items with `node "~/.gemini/config/plugins/hivemind/hive_cli.mjs" dispatch-list` and enqueue with `dispatch --prompt "..." --model <id> --effort low|med|high|extra [--send]`.
+- Run the configured pipeline (Step 1.1 Scout -> 1 Iterator -> 2 Escalator -> 3 Council -> 4 Queen) with `run-pipeline --task "..." [--files a,b]`; it never substitutes a model the user did not choose.

@@ -10283,3 +10283,25 @@ code {
 @media (max-width: 580px) {
   .hm-quick-seats { padding-inline-start: 0; grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- PR13: Step 1.1 Scout row + Quick Dispatch bar ---- */
+.hm-wf-scout .hm-wf-step-sub { width: 34px; border-radius: 14px; font-size: 10px; }
+.hm-wf-scout.is-off .hm-wf-title { opacity: 0.8; }
+.hm-scout-toggles { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.hm-scout-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border-radius: 999px; border: 1px solid var(--border); background: var(--btn-bg); color: var(--muted); font-size: 11px; cursor: pointer; }
+.hm-scout-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+.hm-scout-toggle .hm-scout-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--border-strong); transition: background 0.15s; }
+.hm-scout-toggle.is-on { color: var(--text); border-color: var(--accent-border); background: var(--accent-soft); }
+.hm-scout-toggle.is-on .hm-scout-knob { background: var(--accent); }
+.hm-quick-dispatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.hm-qd-label { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.hm-qd-input { flex: 1 1 220px; min-width: 160px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font: inherit; font-size: 12px; }
+.hm-qd-input:focus-visible, .hm-qd-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hm-qd-select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font: inherit; font-size: 12px; max-width: 190px; }
+.hm-qd-pills { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.hm-qd-pill { padding: 4px 10px; border: 0; background: var(--btn-bg); color: var(--muted); font-size: 11px; cursor: pointer; }
+.hm-qd-pill.is-on { background: var(--accent-soft); color: var(--text); font-weight: 700; }
+.hm-qd-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--btn-bg); color: var(--text); font-size: 12px; cursor: pointer; }
+.hm-qd-btn.is-primary { background: var(--accent); border-color: var(--accent-strong); color: var(--accent-ink); font-weight: 700; }
+.hm-qd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.hm-qd-status { font-size: 11px; color: var(--muted); min-width: 60px; }

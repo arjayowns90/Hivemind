@@ -91,7 +91,7 @@ Manual shortcuts route a single request directly to the named model (and overrid
 
 | Shortcut | Target |
 |---|---|
-| `/hive` | Activate HiveMind Swarm in the current chat |
+| `/hive` (alias `/hivemind`) | Unified command: activate HiveMind Swarm in the current chat |
 | `/g <prompt>` | Built-in Google Claude worker |
 | `/o <prompt>` | Claude CLI Opus worker |
 | `/a <prompt>` | Codex CLI Astra worker |

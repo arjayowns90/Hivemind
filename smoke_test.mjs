@@ -640,7 +640,7 @@ try {
   // B3. Verify ALL unified MCP tools & frontend tool-call parity
   const toolList = await client.listTools();
   const toolNames = new Set(toolList.tools.map((t) => t.name));
-  assert.equal(toolNames.size, 44);
+  assert.equal(toolNames.size, 45);
   for (const expected of [
     // Public tools
     'usage_panel', 'hivemind_panel',
@@ -650,7 +650,7 @@ try {
     'usage_swarm_snapshot', 'app_set_priority', 'app_toggle_reset', 'app_set_swarm_protocol',
     'app_clear_fails', 'app_iterate_bee', 'app_retry_bee', 'app_stop_bee', 'app_prune_stale',
     'app_neon_review', 'app_set_queen_model', 'app_switch_project', 'app_add_project',
-    'app_update_workflow_settings', 'app_set_project_benchmarks',
+    'app_update_workflow_settings', 'app_quick_dispatch', 'app_set_project_benchmarks',
     'app_verify_model_access', 'app_add_provider', 'app_remove_provider',
     'app_set_provider_hidden', 'app_discover_models', 'app_probe_local_endpoint',
     'app_read_bee_log', 'app_read_proof_image',

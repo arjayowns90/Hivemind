@@ -5,6 +5,8 @@ description: Check live multi-provider AI usage budgets, BURN/NORMAL/SAVE priori
 
 # HiveMind
 
+> `/hive` is the unified command; `/hivemind` is an alias that routes to the `hive` skill procedure.
+
 HiveMind manages live AI usage quotas, pace-line routing, customizable Gen 2 and Gen 1 Command Center panels, 4-step pipeline + Queen Bee reviews, project plans (`hive.md` / `planned.md`), local model endpoints, and protocol switches (`FULL TILT` / `NORMAL` / `WIND DOWN` / `END NOW`).
 
 Config directory: `~/.gemini/config/hivemind/` (overrideable with `HIVEMIND_CONFIG_DIR`). On first run, HiveMind reads legacy state from `~/.gemini/config/ai-usage-budget/` and `~/.gemini/config/` without modifying legacy files.

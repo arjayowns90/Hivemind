@@ -63,6 +63,7 @@ import {
   shutdownHeadlessSync,
 } from './lib/headless_reader.mjs';
 import { getCliProbeStatus, runCliProbe } from './lib/cli_probe.mjs';
+import { enqueueDispatch, readDispatchQueue, syncPipelineConfigs } from './lib/pipeline_core.mjs';
 import { probeCliCapabilities } from './lib/cli_capabilities.mjs';
 import { probePlatform } from './lib/platform_probe.mjs';
 
@@ -110,7 +111,7 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
     rolesConfig.highCouncil = councilRolesFromMembers(members);
   }
   const cliProbe = getCliProbeStatus(usage.nowMs);
-  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities };
+  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities, dispatchQueue: readDispatchQueue().items.slice(-20) };
   return extra ? { ...base, ...extra } : base;
 }
 
@@ -877,6 +878,11 @@ server.registerTool(
       maxQueenTries: z.number().min(1).max(3).optional(),
       targetQualityScore: z.number().min(7).max(10).optional(),
       secondReviewPolicy: z.enum(['mandatory', 'optional', 'off']).optional(),
+      scout: z.object({
+        model: z.string().min(2).max(80).optional(),
+        verbatimCitations: z.boolean().optional(),
+        summaryCache: z.boolean().optional(),
+      }).strict().optional(),
       stages: z.object({
         fastBuilder: z.boolean().optional(),
         escalation: z.boolean().optional(),
@@ -898,6 +904,7 @@ server.registerTool(
   async (patch) => {
     try {
       const nextState = updateWorkflowSettings(patch);
+      if (!patch.projectId) { try { syncPipelineConfigs(); } catch { /* non-fatal mirror */ } }
       if (patch.quickDecision) patchRolesConfig({ quickDecision: patch.quickDecision }, { projectId: patch.projectId });
       if (!patch.projectId && patch.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
         const ids = nextState.workflow?.roles?.councilReviewers || [];
@@ -912,6 +919,30 @@ server.registerTool(
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: err?.message || 'Failed to update workflow settings' }] };
+    }
+  },
+);
+
+server.registerTool(
+  'app_quick_dispatch',
+  {
+    title: 'App Quick Dispatch',
+    description: 'App-only: append a task (prompt + worker model + effort low|med|high|extra) to the HiveMind dispatch queue (dispatch_queue.json). The Queen/coordinator picks queued items up via `hive_cli.mjs dispatch-list`.',
+    inputSchema: {
+      prompt: z.string().min(1).max(8000),
+      model: z.string().max(80).optional(),
+      effort: z.enum(['low', 'med', 'high', 'extra']).optional(),
+      mode: z.enum(['queue', 'send']).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ prompt, model, effort, mode }) => {
+    try {
+      const item = enqueueDispatch({ prompt, model, effort: effort || 'med', mode, projectId: readSwarmState().activeProjectId || null });
+      const payload = buildCombinedPayload({ ok: true, dispatched: item });
+      return { content: [{ type: 'text', text: `Dispatch ${item.id} ${item.mode === 'send' ? 'sent' : 'queued'} (${item.model}, ${item.effort}).` }], structuredContent: payload };
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: err?.message || 'Failed to dispatch' }] };
     }
   },
 );
@@ -978,6 +1009,27 @@ server.registerTool(
       const nextRoles = patchRolesConfig(patch, {
         projectId, resetSwarmRoles, capabilities: projectId ? probeCliCapabilities() : undefined,
       });
+      if (!projectId && patch?.pipeline && typeof patch.pipeline === 'object') {
+        // roles_config.pipeline is a mirror: fold edits back into the canonical workflow, then re-mirror (no drift).
+        const p = patch.pipeline;
+        const wfPatch = {};
+        if (p.maxSelfLoopTries !== undefined) wfPatch.maxSelfLoopTries = p.maxSelfLoopTries;
+        if (p.maxEscalationTries !== undefined) wfPatch.maxEscalationTries = p.maxEscalationTries;
+        if (p.targetQualityScore !== undefined) wfPatch.targetQualityScore = p.targetQualityScore;
+        const stages = {};
+        if (typeof p.fastBuilder === 'boolean') stages.fastBuilder = p.fastBuilder;
+        if (typeof p.autoEscalation === 'boolean') stages.escalation = p.autoEscalation;
+        if (typeof p.secondOpinion === 'boolean') stages.secondReviewer = p.secondOpinion;
+        if (typeof p.queenSignOff === 'boolean') stages.queenSignoff = p.queenSignOff;
+        if (Object.keys(stages).length) wfPatch.stages = stages;
+        const scout = {};
+        if (p.scoutModel !== undefined) scout.model = p.scoutModel;
+        if (typeof p.scoutCitations === 'boolean') scout.verbatimCitations = p.scoutCitations;
+        if (typeof p.scoutCache === 'boolean') scout.summaryCache = p.scoutCache;
+        if (Object.keys(scout).length) wfPatch.scout = scout;
+        if (Object.keys(wfPatch).length) updateWorkflowSettings(wfPatch);
+        syncPipelineConfigs();
+      }
       if (patch?.highCouncil && typeof patch.highCouncil === 'object') {
         try {
           const curState = readUsageState();
