@@ -111,7 +111,14 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
     rolesConfig.highCouncil = councilRolesFromMembers(members);
   }
   const cliProbe = getCliProbeStatus(usage.nowMs);
-  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities, dispatchQueue: readDispatchQueue().items.slice(-20) };
+  const projectId = swarm.activeProjectId ?? null;
+  const dispatchItems = readDispatchQueue({ projectId }).items;
+  const dispatchQueue = {
+    queuedCount: dispatchItems.filter((item) => item.status === 'queued').length,
+    projectId,
+    recentIds: dispatchItems.slice(-20).map((item) => item.id),
+  };
+  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities, dispatchQueue };
   return extra ? { ...base, ...extra } : base;
 }
 
@@ -133,6 +140,8 @@ function summarizeCombined(payload) {
   if (activeDiskProj) {
     lines.push(`Project: ${activeDiskProj.name} (${activeDiskProj.path}) | plan=${activeDiskProj.planFile} | trustedCommands=${Boolean(activeDiskProj.trustedCommands)}`);
   }
+  const { queuedCount, projectId, recentIds } = payload.dispatchQueue;
+  lines.push(`Dispatch queue: ${queuedCount} queued | project=${projectId ?? 'unassigned'} | recent=${recentIds.join(', ') || 'none'}`);
   for (const bee of swarm.global?.failedQueued || swarm.failedQueued) {
     if (bee.status !== 'queued' || !bee.iterateRequested) continue;
     const model = bee.iterationModel ? ` · ${bee.iterationModel} (${bee.iterationProvider})` : '';
@@ -904,7 +913,6 @@ server.registerTool(
   async (patch) => {
     try {
       const nextState = updateWorkflowSettings(patch);
-      if (!patch.projectId) { try { syncPipelineConfigs(); } catch { /* non-fatal mirror */ } }
       if (patch.quickDecision) patchRolesConfig({ quickDecision: patch.quickDecision }, { projectId: patch.projectId });
       if (!patch.projectId && patch.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
         const ids = nextState.workflow?.roles?.councilReviewers || [];
@@ -927,7 +935,7 @@ server.registerTool(
   'app_quick_dispatch',
   {
     title: 'App Quick Dispatch',
-    description: 'App-only: append a task (prompt + worker model + effort low|med|high|extra) to the HiveMind dispatch queue (dispatch_queue.json). The Queen/coordinator picks queued items up via `hive_cli.mjs dispatch-list`.',
+    description: 'App-only action saving a task to dispatch_queue.json in send or queue mode. Coordinators use hive_cli.mjs dispatch-list, dispatch-claim, and dispatch-done.',
     inputSchema: {
       prompt: z.string().min(1).max(8000),
       model: z.string().max(80).optional(),
@@ -939,8 +947,8 @@ server.registerTool(
   async ({ prompt, model, effort, mode }) => {
     try {
       const item = enqueueDispatch({ prompt, model, effort: effort || 'med', mode, projectId: readSwarmState().activeProjectId || null });
-      const payload = buildCombinedPayload({ ok: true, dispatched: item });
-      return { content: [{ type: 'text', text: `Dispatch ${item.id} ${item.mode === 'send' ? 'sent' : 'queued'} (${item.model}, ${item.effort}).` }], structuredContent: payload };
+      const payload = buildCombinedPayload({ ok: true, dispatched: { id: item.id, mode: item.mode, status: item.status } });
+      return { content: [{ type: 'text', text: `Dispatch ${item.id} queued in ${item.mode} mode (${item.model}, ${item.effort}).` }], structuredContent: payload };
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: err?.message || 'Failed to dispatch' }] };
     }

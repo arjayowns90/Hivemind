@@ -4,7 +4,7 @@ import { renderCodexSpeedTooltip } from './codex_speed_tooltip.js';
 import { renderScoutStep } from './scout_settings.js';
 import { renderQuickDispatch } from './quick_dispatch.js';
 import { createFloatingQueenBee } from './floating_queen_bee.js';
-import { arcadeBeeHue, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
+import { arcadeBeeHue, arcadeBeePixels, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
 import { formatModelDisplayName, getBeeScore, getProjectStatus } from './bee_status.js';
 import { renderHoneycombHiveShell, createPixiHiveGraph } from './hive_graph_pixi.js';
 import {
@@ -748,7 +748,7 @@ function renderWorkerAvatar(bee, size = 36) {
 
 // --- Render State Preservation (zero focus/scroll jitter on 3s polling) ---
 function captureRenderState(root) {
-  const selector = '[data-action], .hm-settings-grip, .hm-info-tip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, #iteration-note, select, input[type="range"], summary, [tabindex]';
+  const selector = '[data-action], .hm-settings-grip, .hm-info-tip, #worker-search, #board-search, #members-search, #settings-benchmarks, #cm-name, #cm-id, #cm-endpoint, #iteration-note, #qd-prompt, select, input[type="range"], summary, [tabindex]';
   const controls = [...root.querySelectorAll(selector)];
   const controlKey = (el) => JSON.stringify([
     el.tagName,
@@ -760,7 +760,7 @@ function captureRenderState(root) {
   ]);
   const active = document.activeElement;
   const snapshot = controls.includes(active) ? controlKey(active) : null;
-  const textIds = new Set([SEARCH_ID, 'board-search', 'members-search', 'settings-benchmarks', 'cm-name', 'cm-id', 'cm-endpoint', 'iteration-note']);
+  const textIds = new Set([SEARCH_ID, 'board-search', 'members-search', 'settings-benchmarks', 'cm-name', 'cm-id', 'cm-endpoint', 'iteration-note', 'qd-prompt']);
   const isTextInput = active && textIds.has(active.id);
   const belongsToSelection = (el) => !el.closest('#review-inspector') || el.closest('#review-inspector').dataset.worker === selectedBeeId;
   return {
@@ -1106,13 +1106,53 @@ function cleanModelName(model, provider) {
   return formatModelDisplayName(model, provider);
 }
 
+function formatEffortLabel(eff) {
+  const v = String(eff || '').toLowerCase();
+  if (!v) return '';
+  if (v === 'xhigh') return 'XHigh';
+  return v.charAt(0).toUpperCase() + v.slice(1);
+}
+
+function providerDynamicEffort(p) {
+  if (!p) return '';
+  const sr = rolesConfig?.swarmRoles || {};
+  const pe = sr.providerEfforts || {};
+  const drv = String(p.cliDriver || '').toLowerCase();
+  const id = String(p.id || '').toLowerCase();
+  if (drv === 'codex' || id === 'codex' || id === 'codex_sol') return pe.codex || sr.defaultWorkerEffort || p.effort || '';
+  if (drv === 'claude' || id === 'claude' || id === 'claude_sonnet_5_5' || id === 'fable') return pe.claude || sr.defaultWorkerEffort || p.effort || '';
+  if (drv === 'gemini' || id === 'gemini' || id === 'gemini_carbon' || id === 'gemini_hydrogen') return pe.gemini || sr.defaultWorkerEffort || p.effort || '';
+  return p.effort || '';
+}
+
+function providerDynamicSpeed(p) {
+  if (!p) return '';
+  const drv = String(p.cliDriver || '').toLowerCase();
+  const id = String(p.id || '').toLowerCase();
+  if (drv !== 'codex' && id !== 'codex' && id !== 'codex_sol') return '';
+  const tier = String(rolesConfig?.swarmRoles?.codexSpeedTier || 'default').toLowerCase();
+  if (tier === 'priority') return 'Fast';
+  if (tier === 'ultrafast') return 'Ultrafast';
+  return 'Normal';
+}
+
+function dynamicModelLabel(p) {
+  if (!p) return '';
+  const raw = String(p.modelLabel || p.cliLabel || '').replace(/\s*\((?:Fast|High|XHigh|Medium|Low|Normal|Ultrafast)\)/gi, '').trim();
+  const eff = formatEffortLabel(providerDynamicEffort(p));
+  const spd = providerDynamicSpeed(p);
+  const meta = [eff, spd].filter(Boolean).join(' · ');
+  if (!meta) return raw;
+  return raw ? `${raw} · ${meta}` : meta;
+}
+
 function providerEffortTag(p) {
   if (!p) return '';
   if (p.installed === false) return 'Offline';
-  if (p.effort) return p.effort === 'xhigh' ? 'XHigh' : (p.effort.charAt(0).toUpperCase() + p.effort.slice(1));
-  if (p.id === 'gemini') return 'XHigh';
-  if (p.id === 'gemini_carbon' || p.id === 'codex' || p.id === 'claude' || p.id === 'fable') return 'High';
-  if (p.id === 'codex_sol') return 'Fast';
+  const eff = formatEffortLabel(providerDynamicEffort(p));
+  const spd = providerDynamicSpeed(p);
+  if (eff && spd) return `${eff} · ${spd}`;
+  if (eff) return eff;
   if (p.id === 'gclaude') return 'Built-in';
   return '';
 }
@@ -1123,24 +1163,27 @@ function workerRound(bee) {
 }
 
 function neonGate(bee, targetScore = 9) {
-  if (bee.historicalShipped || bee.queenStatus === 'approved') {
+  if (bee.queenStatus === 'approved') {
     return ['approved', 'Approved'];
   }
-  const vRaw = String(bee.neonVerdict || '').toLowerCase();
+  const vRaw = String(bee.neonVerdict || bee.verdict?.status || '').trim().toLowerCase();
+  const explicitlyApproved = vRaw === 'approve' || vRaw === 'approved';
   const isDenied = bee.queenStatus === 'denied' ||
-    vRaw === 'bounce' || vRaw === 'reject' || vRaw === 'deny' ||
+    ['bounce', 'reject', 'rejected', 'deny', 'denied', 'rework'].includes(vRaw) ||
     /^NEON REJECTED\b/i.test(bee.summary || '') ||
-    (Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
+    (!explicitlyApproved && Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
     bee.status === 'failed';
   if (isDenied) return ['rework', 'Denied'];
 
-  const isApproved = vRaw === 'approve' ||
-    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore) ||
-    (bee.status === 'done' && !bee.archivedFailure && !bee.needsNeonReview);
+  const isApproved = explicitlyApproved ||
+    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore);
   if (isApproved) return ['approved', 'Approved'];
 
   if (bee.queenStatus === 'reviewing' || (bee.needsNeonReview && !bee.historicalShipped)) {
     return ['waiting', 'Reviewing'];
+  }
+  if (bee.queenStatus === 'unscored' || (bee.status === 'done' && !bee.archivedFailure)) {
+    return ['neutral', 'Unscored'];
   }
   if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   return ['neutral', 'Pending'];
@@ -1151,12 +1194,12 @@ function statusDisplay(bee, targetScore = 9) {
   if (bee.status === 'failed') return ['failed', 'Failed'];
   if (bee.status === 'queued') return ['queued', 'Queued'];
   if (bee.status === 'stopped') return ['stopped', 'Stopped'];
-  if (bee.archivedFailure) return ['done', 'Cleared'];
   const [gate, label] = neonGate(bee, targetScore);
   if (gate === 'approved') return ['approved', 'Approved'];
+  if (bee.archivedFailure) return ['neutral', 'Archived'];
   if (gate === 'waiting') return ['queued', 'Reviewing'];
   if (gate === 'rework') return ['failed', 'Denied'];
-  return ['done', label || 'Done'];
+  return ['done', label === 'Unscored' ? 'Done' : label];
 }
 
 function findBeeById(id) {
@@ -3158,9 +3201,10 @@ function renderProjectSettings(usage, swarm, wf) {
     const isSave = p.priority === 'SAVE';
     const isUnavail = p.installed === false;
     const locked = blockSave && isSave;
+    const dynLabel = dynamicModelLabel(p);
     const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
-      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
-      : p.modelLabel;
+      ? `${Math.round(p.weeklyPct)}% wk · ${dynLabel}`
+      : dynLabel;
     const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
     const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
     return {
@@ -3189,9 +3233,10 @@ function renderProjectSettings(usage, swarm, wf) {
     const isSelected = councilSet.has(p.id);
     const seatIndex = councilIds.indexOf(p.id);
     const lockedOut = isSave && !isSelected;
+    const dynLabel = dynamicModelLabel(p);
     const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
-      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
-      : p.modelLabel;
+      ? `${Math.round(p.weeklyPct)}% wk · ${dynLabel}`
+      : dynLabel;
     const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
     const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
     return {
@@ -3792,11 +3837,7 @@ function renderInspectorDrawer(bee, wf) {
     ? (parsedSolReportScore ?? (Number.isFinite(bee.solScore) ? bee.solScore : null))
     : (Number.isFinite(bee.solScore) ? bee.solScore : (parsedSolReportScore ?? parsedSummarySolScore));
   const astraScore = parseSelfScore(astraReport?.text);
-  const queenScore = Number.isFinite(bee.neonScore)
-    ? bee.neonScore
-    : (Number.isFinite(Number(bee.verdict?.score)) && bee.verdict?.score !== null
-      ? Math.round(Number(bee.verdict.score) * 10) / 10
-      : (Number.isFinite(bee.score) ? bee.score : null));
+  const queenScore = Number.isFinite(bee.neonScore) ? bee.neonScore : null;
 
   const summary = bee.summary || '';
   const carbonNote = /^CARBON 2ND-OPINION\b/i.test(summary) ? summary : '';
@@ -3816,23 +3857,23 @@ function renderInspectorDrawer(bee, wf) {
     : (escReports.length > 0 ? escReports.length : (bee.escalatedToAstra ? 1 : 0));
   const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
   const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
-  const firstTry = bee.status === 'done' && !(bee.solAttempts > 1);
-  const skippedOnFirstTry = firstTry && !bee.escalatedToAstra && !(bee.solAttempts > 1);
+  const solPassedTarget = Number.isFinite(solScore) && solScore >= wf.targetQualityScore;
+  const firstTry = bee.status === 'done' && bee.solAttempts === 1 && solPassedTarget;
   const initialIteratorStates = {
-    done: `1/${builderMax} · First try`,
+    done: 'Completed · Unscored',
     working: `Try 1/${builderMax} · Running`,
     failed: `1/${builderMax} · Failed`,
     stopped: `1/${builderMax} · Stopped`,
     queued: `Queued · 0/${builderMax}`,
   };
   const iteratorState = bee.solAttempts > 0
-    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : ' tries'}`
+    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}`
     : initialIteratorStates[bee.status];
   const escalatorState = bee.escalatedToAstra
     ? `Auto-Escalator tries ${escCount}/${escMax}`
-    : (Number.isFinite(solScore) && solScore >= wf.targetQualityScore
+    : (solPassedTarget
       ? 'Skipped · Passed'
-      : (skippedOnFirstTry ? 'Skipped · First try' : 'Standby'));
+      : (bee.status === 'done' ? 'Not triggered' : 'Standby'));
 
   // Normalize per-seat Review Council reviews + composite average
   const recordedCouncil = Array.isArray(bee.councilReviews) ? bee.councilReviews.filter((r) => r && typeof r === 'object') : [];
@@ -3861,7 +3902,7 @@ function renderInspectorDrawer(bee, wf) {
     const rec = findRecordedForSeat(pid, prov);
     const name = rec?.name || prov?.name || cleanModelName(pid, pid);
     const modelSub = rec?.model || prov?.modelId || pid;
-    const score = rec && rec.score !== null && rec.score !== undefined && Number.isFinite(Number(rec.score))
+    const score = rec && rec.score != null && rec.score !== '' && Number.isFinite(Number(rec.score))
       ? Math.round(Number(rec.score) * 10) / 10
       : null;
     councilSeatRows.push({
@@ -3872,7 +3913,7 @@ function renderInspectorDrawer(bee, wf) {
       name,
       dotColor: modelDotColor(name, rec?.provider || prov?.vendor || pid),
       score,
-      verdict: rec?.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : (gate === 'approved' ? 'pass' : 'pending')),
+      verdict: rec?.verdict || (Number.isFinite(score) ? (score >= wf.targetQualityScore ? 'approved' : 'rework') : 'unscored'),
       summary: rec?.summary || '',
       blockers: Array.isArray(rec?.blockers) ? rec.blockers : [],
       hasRecord: Boolean(rec),
@@ -3880,7 +3921,7 @@ function renderInspectorDrawer(bee, wf) {
   });
   recordedCouncil.forEach((r, idx) => {
     if (matchedRecorded.has(idx)) return;
-    const score = r.score !== null && r.score !== undefined && Number.isFinite(Number(r.score))
+    const score = r.score != null && r.score !== '' && Number.isFinite(Number(r.score))
       ? Math.round(Number(r.score) * 10) / 10
       : null;
     const name = r.name || cleanModelName(r.model, r.provider);
@@ -3909,34 +3950,55 @@ function renderInspectorDrawer(bee, wf) {
 
   // Stage 03 status follows the Review Council policy & live per-seat scores.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
+  const reworkVerdicts = ['rework', 'reject', 'rejected', 'deny', 'denied', 'fail', 'failed'];
+  const allConfiguredSeatsPassed = councilSeatRows.length > 0 && councilSeatRows.every((s) => {
+    const verdict = String(s.verdict || '').trim().toLowerCase();
+    return s.hasRecord && !reworkVerdicts.includes(verdict) &&
+      (['approved', 'approve', 'pass'].includes(verdict) || (Number.isFinite(s.score) && s.score >= wf.targetQualityScore));
+  });
   let secondStageState = 'Required · Pending';
   let secondStageCls = 'waiting';
   if (secondPolicy === 'off') {
     secondStageState = 'Off (Disabled in Settings)';
     secondStageCls = 'neutral';
+  } else if (secondPolicy === 'mandatory' && scoredSeats.length > 0 && scoredSeats.length < councilSeatRows.length) {
+    secondStageState = `${scoredSeats.length}/${councilSeatRows.length} seats · Pending`;
   } else if (Number.isFinite(councilAvgScore)) {
     const loggedN = scoredSeats.length;
     secondStageState = loggedN > 1
       ? `${loggedN}/${councilSeatRows.length} seats · Avg`
       : (secondPolicy === 'mandatory' ? 'Required · Scored' : 'Optional · Scored');
-    secondStageCls = councilAvgScore >= wf.targetQualityScore ? 'approved' : 'waiting';
+    secondStageCls = allConfiguredSeatsPassed && councilAvgScore >= wf.targetQualityScore ? 'approved' : 'waiting';
+  } else if (allConfiguredSeatsPassed) {
+    secondStageState = secondPolicy === 'mandatory' ? 'Required · Cleared' : 'Optional · Cleared';
+    secondStageCls = 'approved';
   } else if (secondPolicy === 'optional') {
     secondStageState = 'Optional · Standby';
     secondStageCls = 'neutral';
-  } else if (bee.historicalShipped || gate === 'approved') {
-    secondStageState = 'Required · Cleared';
-    secondStageCls = 'approved';
+  } else if (bee.status === 'done' && recordedCouncil.length === 0) {
+    secondStageState = 'Unscored';
+    secondStageCls = bee.needsNeonReview ? 'waiting' : 'neutral';
   }
 
   const councilSeatCount = Math.max(councilIds.length, councilSeatRows.length);
   const councilStageLabel = councilSeatCount > 1 ? `Review Council (${councilSeatCount})` : 'Review Council';
   const verdictMeta = (v) => {
-    const low = String(v || '').toLowerCase();
+    const low = String(v || '').trim().toLowerCase();
     if (low === 'approved' || low === 'approve') return ['approved', 'Approved'];
     if (low === 'pass' || low === 'passed' || low === 'cleared') return ['approved', 'Pass'];
-    if (low === 'rework' || low === 'reject' || low === 'denied') return ['rework', 'Rework'];
+    if (reworkVerdicts.includes(low)) return ['rework', 'Rework'];
+    if (low === 'unscored' || low === 'not_reviewed') return ['neutral', 'Unscored'];
     return ['neutral', 'Pending'];
   };
+  const seatReviewPending = bee.needsNeonReview || ['working', 'queued', 'reviewing'].includes(bee.status);
+  const queenSummary = cleanSummaryText(neonNote) || {
+    Unscored: 'No Queen Bee review recorded.',
+    Reviewing: 'Queued for autonomous Queen Bee verification — no manual approval required.',
+    Approved: bee.historicalShipped
+      ? 'Shipped in earlier round.'
+      : (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.'),
+    Denied: 'Denied by quality gate — queued for rework.',
+  }[verdict] || 'Managed autonomously by the Queen Bee orchestrator.';
 
   const renderStageDetail = (idx) => {
     if (idx === '01') {
@@ -3979,7 +4041,7 @@ function renderInspectorDrawer(bee, wf) {
             <span class="hm-council-sc-title">${councilSeatRows.length} Council ${councilSeatRows.length === 1 ? 'Seat' : 'Seats'}</span>
             ${Number.isFinite(councilAvgScore)
               ? `<span class="hm-council-sc-avg">Composite avg <strong class="hm-gate-score-pill ${scorePillClass(councilAvgScore, wf.targetQualityScore)}">${esc(scoreLabel(councilAvgScore))}</strong></span>`
-              : `<span class="mono" style="font-size:10.5px;color:var(--muted)">${bee.historicalShipped ? 'Shipped in earlier round' : 'No individual score logged'}</span>`}
+              : '<span class="mono" style="font-size:10.5px;color:var(--muted)">No individual score logged</span>'}
           </div>
           <div class="hm-council-sc-list">
             ${councilSeatRows.map((seat) => {
@@ -3987,9 +4049,7 @@ function renderInspectorDrawer(bee, wf) {
               const seatScoreCls = scorePillClass(seat.score, wf.targetQualityScore);
               const fallbackNote = seat.hasRecord
                 ? 'Audit recorded with no additional written notes.'
-                : (bee.historicalShipped
-                  ? 'Shipped in earlier round.'
-                  : (gate === 'approved' ? 'Approved autonomously · no individual council score logged yet.' : 'Awaiting seat review.'));
+                : (seatReviewPending ? 'Awaiting seat review.' : 'No council review recorded for this seat.');
               return `
                 <div class="hm-council-sc-row ${seat.hasRecord ? 'is-logged' : ''}">
                   <div class="hm-council-sc-top">
@@ -4000,7 +4060,7 @@ function renderInspectorDrawer(bee, wf) {
                     </div>
                     <div class="hm-council-sc-badges">
                       <span class="hm-gate ${vCls}">${esc(vLbl)}</span>
-                      <span class="hm-gate-score-pill ${seatScoreCls}">${esc(scoreLabel(seat.score))}</span>
+                      <span class="hm-gate-score-pill ${seatScoreCls}">${seat.score === null ? '—/10' : `${seat.score.toFixed(1)}/10`}</span>
                     </div>
                   </div>
                   <p class="hm-council-sc-note">${esc(cleanSummaryText(seat.summary) || fallbackNote)}</p>
@@ -4015,13 +4075,6 @@ function renderInspectorDrawer(bee, wf) {
     }
     const qProv = providers.find((p) => p.id === (wf.roles.queen || payload?.usage?.queen?.providerId));
     const qName = qProv?.name || 'Queen Bee';
-    const qSummary = cleanSummaryText(neonNote) || (bee.historicalShipped
-      ? 'Shipped in earlier round.'
-      : (verdict === 'Reviewing'
-        ? 'Queued for autonomous Queen Bee verification — no manual approval required.'
-        : (verdict === 'Approved'
-          ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.')
-          : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.'))));
     return `
       <div class="hm-stage-detail-panel">
         <div class="hm-stage-detail-meta">
@@ -4031,13 +4084,13 @@ function renderInspectorDrawer(bee, wf) {
           </span>
           <span class="hm-gate ${gate}">${esc(verdict)}</span>
         </div>
-        <p class="hm-stage-detail-text">${esc(qSummary)}</p>
+        <p class="hm-stage-detail-text">${esc(queenSummary)}</p>
       </div>`;
   };
 
   const stages = [
-    ['01', 'Iterator', iteratorState, solScore, firstTry ? 'approved' : 'neutral'],
-    ['02', 'Auto-Escalator', escalatorState, astraScore, bee.escalatedToAstra ? 'escalated' : (skippedOnFirstTry ? 'approved' : 'neutral')],
+    ['01', 'Iterator', iteratorState, solScore, solPassedTarget ? 'approved' : 'neutral'],
+    ['02', 'Auto-Escalator', escalatorState, astraScore, bee.escalatedToAstra ? 'escalated' : (solPassedTarget ? 'approved' : 'neutral')],
     ['03', councilStageLabel, secondStageState, councilAvgScore, secondStageCls],
     ['04', 'Queen Bee Sign-Off', verdict, queenScore, gate],
   ];
@@ -4054,18 +4107,15 @@ function renderInspectorDrawer(bee, wf) {
     if (recordedCouncil.length > 0) {
       const lines = recordedCouncil.map((r) => {
         const nm = r.name || cleanModelName(r.model, r.provider);
-        const sc = Number.isFinite(Number(r.score)) ? ` (${scoreLabel(r.score)})` : '';
+        const sc = r.score != null && r.score !== '' && Number.isFinite(Number(r.score)) ? ` (${scoreLabel(r.score)})` : '';
         return `${nm}${sc}${r.summary ? `: ${cleanSummaryText(r.summary)}` : ''}`;
       });
       return lines.join(' · ');
     }
-    if (carbonNote) return cleanSummaryText(carbonNote);
-    if (Number.isFinite(councilAvgScore)) return `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
-    if (secondPolicy === 'off') return 'Review Council disabled in Settings.';
-    if (bee.historicalShipped) return 'Shipped in earlier round.';
-    if (gate === 'approved') return 'Approved autonomously · no individual council score logged yet.';
-    if (secondPolicy === 'mandatory') return 'Required multi-model council audit pending before final sign-off.';
-    return 'Optional review. No score recorded.';
+    if (Number.isFinite(councilAvgScore)) {
+      return cleanSummaryText(carbonNote) || `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
+    }
+    return 'No individual council review logged.';
   })();
 
   return `
@@ -4167,7 +4217,7 @@ function renderInspectorDrawer(bee, wf) {
               <h4>Queen Bee Autonomous Verdict</h4>
               <span class="hm-gate ${gate}">${esc(verdict)}</span>
             </div>
-            <p class="hm-note-text">${esc(cleanSummaryText(neonNote) || (bee.historicalShipped ? 'Shipped in earlier round.' : (verdict === 'Reviewing' ? 'Queued for autonomous Queen Bee verification — no manual approval required.' : (verdict === 'Approved' ? (Number.isFinite(queenScore) ? `Approved autonomously at ${scoreLabel(queenScore)}.` : 'Approved autonomously and shipped.') : (verdict === 'Denied' ? 'Denied by quality gate — queued for rework.' : 'Managed autonomously by the Queen Bee orchestrator.')))))}</p>
+            <p class="hm-note-text">${esc(queenSummary)}</p>
           </article>
 
           <article class="hm-note-card carbon">
@@ -4339,7 +4389,7 @@ function render() {
   const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip() : '';
   const stackedUsageHtml = showStackedUsage ? renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc }) : '';
   const classicProtoHtml = showClassicProto ? renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }) : '';
-  const quickDispatchHtml = renderQuickDispatch({ providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus, queue: payload?.dispatchQueue || [], busy, esc, renderCustomDropdown, modelDotColor });
+  const quickDispatchHtml = renderQuickDispatch({ providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus, queuedCount: payload?.dispatchQueue?.queuedCount ?? 0, busy, esc, renderCustomDropdown, modelDotColor });
 
   domRenderCount += 1;
   root.innerHTML = `
@@ -4365,6 +4415,14 @@ function render() {
     ${projectSettingsHtml}
     ${dropdownPortalHtml}
   `;
+
+  if (railTransition) {
+    const rail = root.querySelector('.hm-rail');
+    if (rail) {
+      railTransition.element = rail;
+      applyRailSlide(railTransition);
+    }
+  }
 
   // Upgrade Gen 1 Classic's topbar theme slot into the unified 3-way SVG morph button without modifying gen1_view.js
   const g1ThemeSlot = root.querySelector('.hm-g1-topbar .hm-theme-icons');
@@ -4640,6 +4698,60 @@ const DOT_WAVE_LEVELS = 8;
 const DOT_WAVE_BUCKETS = DOT_WAVE_BANDS * DOT_WAVE_LEVELS;
 const TWO_PI = Math.PI * 2;
 let pearlWaveVariantIdx = 0;
+const microBeeStampAtlases = new WeakMap();
+let railBeeStampFrames;
+
+function waveBeesEnabled() {
+  return uiPrefs.railBees !== false && uiPrefs.animatedBees !== false && !reducedMotionQuery?.matches;
+}
+
+function bakeHiveBeeStamp(wingUp, facingLeft, wingTint, scale) {
+  const stamp = document.createElement('canvas');
+  stamp.width = stamp.height = 16 * scale;
+  const ctx = stamp.getContext('2d');
+  if (!ctx) return stamp;
+  // Use the same worker silhouette, stripes, and antenna as the badges and Pixi graph.
+  ctx.setTransform(facingLeft ? -scale : scale, 0, 0, scale, facingLeft ? stamp.width : 0, 0);
+  const { wings, body } = arcadeBeePixels({ active: true, wingUp });
+  ctx.globalAlpha = wingUp ? 0.86 : 0.65;
+  for (const [x, y, w, h, color] of wings) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = wingTint;
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.globalAlpha = 1;
+  for (const [x, y, w, h, color] of body) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+  return stamp;
+}
+
+function getMicroBeeStampAtlas(palette) {
+  let atlas = microBeeStampAtlases.get(palette);
+  if (!atlas) {
+    atlas = palette.bands.map(([, color]) => [
+      bakeHiveBeeStamp(true, false, rgbaStr(color, 0.34), 2),
+      bakeHiveBeeStamp(false, false, rgbaStr(color, 0.34), 2),
+    ]);
+    microBeeStampAtlases.set(palette, atlas);
+  }
+  return atlas;
+}
+
+function getRailBeeStampFrames() {
+  railBeeStampFrames ??= [false, true].map((facingLeft) => [
+    bakeHiveBeeStamp(true, facingLeft, 'rgba(255, 219, 136, 0.34)', 3),
+    bakeHiveBeeStamp(false, facingLeft, 'rgba(255, 219, 136, 0.14)', 3),
+  ]);
+  return railBeeStampFrames;
+}
+
+function drawHiveCanvasBee(ctx, stamp, x, y, size) {
+  const half = size * 0.5;
+  ctx.drawImage(stamp, x - half, y - half, size, size);
+}
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -4796,18 +4908,16 @@ function readThemeWavePalette() {
   return pal;
 }
 
-function pearlDotBucketColor(b, env, pal) {
+function pearlDotBucketOpacity(b, env, pal) {
   const k = (b % DOT_WAVE_LEVELS) / (DOT_WAVE_LEVELS - 1);
   if (pal.isDark) {
-    const alpha = Math.min(0.76, (0.06 + Math.pow(k, 1.35) * 0.68) * env);
-    return rgbaStr(pal.buckets[b], alpha);
+    return Math.min(0.76, (0.06 + Math.pow(k, 1.35) * 0.68) * env);
   }
   const band = Math.floor(b / DOT_WAVE_LEVELS);
   if (band === 1 && k > 0.74 && pal.coreHighlight) {
-    return rgbaStr(pal.coreHighlight, Math.min(0.96, (0.60 + (k - 0.74) * 1.4) * env));
+    return Math.min(0.96, (0.60 + (k - 0.74) * 1.4) * env);
   }
-  const alpha = Math.min(0.68, (0.12 + Math.pow(k, 1.15) * 0.54) * env);
-  return rgbaStr(pal.buckets[b], alpha);
+  return Math.min(0.68, (0.12 + Math.pow(k, 1.15) * 0.54) * env);
 }
 
 function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
@@ -4878,7 +4988,9 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
   }
   ctx.restore();
 
-  // Ultra-fine circular halftone micro-dots ONLY along the moving S-ribbon crest
+  // Halftone stamps are drawn only along the moving S-ribbon crest.
+  const beeAtlas = waveBeesEnabled() ? getMicroBeeStampAtlas(pal) : null;
+  const wingTick = (phase * 10) | 0;
   for (let b = 0; b < DOT_WAVE_BUCKETS; b++) bucketPts[b].length = 0;
 
   const { count, baseX, baseY, normX, normY } = grid;
@@ -4912,15 +5024,29 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
     else if (d > 0.048) band = 2;
 
     const lvl = Math.min(DOT_WAVE_LEVELS - 1, Math.max(0, (elev * DOT_WAVE_LEVELS) | 0));
-    bucketPts[band * DOT_WAVE_LEVELS + lvl].push(px, py, radius);
+    bucketPts[band * DOT_WAVE_LEVELS + lvl].push(px, py, radius, i);
   }
 
   for (let b = 0; b < DOT_WAVE_BUCKETS; b++) {
     const pts = bucketPts[b];
     if (!pts.length) continue;
-    ctx.fillStyle = pearlDotBucketColor(b, ribbonEnv, pal);
+    const opacity = pearlDotBucketOpacity(b, ribbonEnv, pal);
+    const band = Math.floor(b / DOT_WAVE_LEVELS);
+    if (beeAtlas) {
+      const frames = beeAtlas[band];
+      ctx.globalAlpha = opacity;
+      for (let j = 0; j < pts.length; j += 4) {
+        const frame = (wingTick + pts[j + 3]) & 1;
+        const jitter = frame ? 0.38 : -0.38;
+        const size = Math.min(11, Math.max(5, 5 + (pts[j + 2] - 0.68) * 6.5));
+        drawHiveCanvasBee(ctx, frames[frame], pts[j] + jitter, pts[j + 1] - jitter * 0.55, size);
+      }
+      continue;
+    }
+    const highlight = !isDark && band === 1 && b % DOT_WAVE_LEVELS >= 6;
+    ctx.fillStyle = rgbaStr((highlight && pal.coreHighlight) || pal.buckets[b], opacity);
     ctx.beginPath();
-    for (let j = 0; j < pts.length; j += 3) {
+    for (let j = 0; j < pts.length; j += 4) {
       const x = pts[j];
       const y = pts[j + 1];
       const r = pts[j + 2];
@@ -4929,6 +5055,7 @@ function paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
     }
     ctx.fill();
   }
+  if (beeAtlas) ctx.globalAlpha = 1;
 }
 
 // Organic multi-lobe feathered center cloud-bloom CSS mask (channels Gemini Nano Banana 3 00:13–00:15!)
@@ -5322,10 +5449,11 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
   }
 }
 
-// --- v3.5.1 Right-Rail Silky Prismatic Shimmer + Cloud-Bloom Toggle (~460ms, 0% idle CPU at rest) ---
+// --- Quota Rail slide and bee swarm ---
+const RAIL_BEE_COUNT = 12;
 let railWaveCanvasEl = null;
 let railTransitionRaf = null;
-let railTransitionToken = 0;
+let railTransition = null;
 
 function stopRailWaveOverlay() {
   if (railTransitionRaf !== null) {
@@ -5333,184 +5461,147 @@ function stopRailWaveOverlay() {
     railTransitionRaf = null;
   }
   if (railWaveCanvasEl) {
-    const ctx = railWaveCanvasEl.getContext('2d');
-    if (ctx && railWaveCanvasEl.width > 0 && railWaveCanvasEl.height > 0) {
-      ctx.clearRect(0, 0, railWaveCanvasEl.width, railWaveCanvasEl.height);
-    }
     railWaveCanvasEl.style.display = 'none';
-    railWaveCanvasEl.width = 0;
-    railWaveCanvasEl.height = 0;
+    railWaveCanvasEl.width = railWaveCanvasEl.height = 0;
   }
-  const railEl = document.querySelector('.hm-rail');
-  if (railEl) {
-    railEl.style.opacity = '';
-    railEl.style.filter = '';
-    railEl.style.transform = '';
-    railEl.style.maskImage = '';
-    railEl.style.webkitMaskImage = '';
-    railEl.style.willChange = '';
+  if (railTransition) {
+    railTransition.element.style.transform = '';
+    railTransition.element.style.willChange = '';
   }
+  railTransition = null;
 }
 
 function ensureRailWaveCanvas() {
   if (!railWaveCanvasEl) {
-    railWaveCanvasEl = document.createElement('canvas');
-    railWaveCanvasEl.id = 'hm-rail-wave-canvas';
-    railWaveCanvasEl.className = 'hm-wave-canvas';
-    railWaveCanvasEl.setAttribute('aria-hidden', 'true');
-    railWaveCanvasEl.style.display = 'none';
-    document.body.appendChild(railWaveCanvasEl);
+    const canvas = document.createElement('canvas');
+    canvas.id = 'hm-rail-wave-canvas';
+    canvas.className = 'hm-wave-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, { left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48' });
+    document.body.appendChild(canvas);
+    railWaveCanvasEl = canvas;
   }
   return railWaveCanvasEl;
 }
 
+function paintRailSwarm(ctx, frames, rect, viewportW, t, isOpening, origins) {
+  const positions = [];
+  const depart = smoothstep(isOpening ? 0.72 : 0.80, 1, t);
+  const arc = Math.sin(depart * Math.PI);
+  const phase = t * 64;
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < RAIL_BEE_COUNT; i++) {
+    const row = (i + 0.5) / RAIL_BEE_COUNT;
+    const size = 14 + i % 4 * 2;
+    const arrive = smoothstep(i % 4 * 0.012, 0.18, t);
+    const startX = origins?.[i].x ?? (isOpening ? viewportW + 60 + i * 4 : -60 - i * 4);
+    const seamY = rect.top + row * rect.height;
+    const startY = origins?.[i].y ?? (isOpening ? seamY + (0.5 - row) * 64 : -16 + row * rect.height * 0.64);
+    const buzz = phase + i * 2.4;
+    const seamX = rect.left - size * 0.35 + Math.sin(buzz) * 2.2;
+    const approachX = startX + (seamX - startX) * arrive;
+    const approachY = startY + (seamY + Math.cos(buzz * 0.8) * 3.2 - startY) * arrive
+      - Math.sin(arrive * Math.PI) * (22 + i % 4 * 9);
+
+    const exitsUp = isOpening && i < RAIL_BEE_COUNT * 0.65;
+    const exitX = exitsUp ? seamX - 70 - i * 14 : viewportW + 104 + i * 4;
+    const exitY = exitsUp ? -104 - i * 4 : seamY + (row - 0.5) * 88;
+    const x = approachX + (exitX - approachX) * depart;
+    const y = approachY + (exitY - approachY) * depart + (exitsUp ? -32 : (row - 0.5) * 130) * arc;
+    const facingLeft = isOpening && (t <= 0.72 || exitsUp);
+    drawHiveCanvasBee(ctx, frames[Number(facingLeft)][((phase * 0.37 | 0) + i) & 1], x, y, size);
+    positions.push({ x, y });
+  }
+  return positions;
+}
+
+function applyRailSlide(motion) {
+  const { style } = motion.element;
+  style.willChange = 'transform';
+  style.transform = `translate3d(${motion.slideX.toFixed(2)}px, 0, 0)`;
+}
+
 function runRailBloomTransition() {
-  railTransitionToken += 1;
-  const token = railTransitionToken;
+  const isOpening = railTransition ? !railTransition.isOpening : railCollapsed;
+  const interruptedSlide = railTransition?.slideX;
+  const origins = railTransition?.beePositions;
   stopRailWaveOverlay();
 
-  const opening = railCollapsed; // true -> opening right rail, false -> closing right rail
-  if (uiPrefs.dotWaveTransitions === false || reducedMotionQuery?.matches || typeof window === 'undefined') {
-    railCollapsed = !railCollapsed;
+  const commit = () => {
+    railCollapsed = !isOpening;
     saveRailCollapsed(railCollapsed);
     render();
+  };
+  if (reducedMotionQuery?.matches) {
+    commit();
     return;
   }
 
-  const paintRailOverlay = (rect, durationMs, isOpening) => {
-    if (!rect || rect.width < 24 || rect.height < 24) return;
-    const canvas = ensureRailWaveCanvas();
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  if (isOpening && railCollapsed) commit();
+  const element = document.querySelector('.hm-rail');
+  const rect = element?.getBoundingClientRect();
+  if (!rect || rect.width < 24 || rect.height < 24) {
+    if (!isOpening) commit();
+    return;
+  }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(rect.width));
-    const h = Math.max(1, Math.round(rect.height));
-    canvas.style.left = `${Math.round(rect.left)}px`;
-    canvas.style.top = `${Math.round(rect.top)}px`;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
-    canvas.style.zIndex = '46';
-    canvas.style.borderRadius = '0px';
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    canvas.style.display = 'block';
+  const showBees = waveBeesEnabled();
+  const canvas = showBees ? ensureRailWaveCanvas() : null;
+  const ctx = canvas?.getContext('2d');
+  const frames = ctx ? getRailBeeStampFrames() : null;
+  const durationMs = frames ? 920 : 360;
+  const startX = interruptedSlide ?? (isOpening ? rect.width : 0);
+  const motion = { isOpening, element, slideX: startX, beePositions: origins };
+  railTransition = motion;
+  applyRailSlide(motion);
 
-    const grid = createDotGrid(w, h, 5.5, 20);
-    const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
-    const phase0 = (Date.now() % 6283) / 1000;
-    const seed = nextPearlWaveSeed();
-    let startT = null;
-    let committedClose = false;
+  let startT = null;
+  const stepFrame = (now) => {
+    if (railTransition !== motion) return;
+    const currentRail = motion.element.isConnected ? motion.element : document.querySelector('.hm-rail');
+    if (!currentRail || reducedMotionQuery?.matches) {
+      stopRailWaveOverlay();
+      if (!isOpening) commit();
+      return;
+    }
+    motion.element = currentRail;
 
-    const stepFrame = (now) => {
-      if (token !== railTransitionToken) return;
-      if (startT === null) startT = now;
-      const elapsed = Math.max(0, now - startT);
-      const t = Math.min(1, elapsed / durationMs);
-      const phase = phase0 + t * 1.85;
+    startT ??= now;
+    const t = Math.min(1, (now - startT) / durationMs);
+    const slide = isOpening
+      ? 1 - (1 - Math.min(1, t / (frames ? 0.72 : 1))) ** 3
+      : smoothstep(frames && interruptedSlide === undefined ? 0.16 : 0, frames ? 0.82 : 1, t);
+    const endX = isOpening ? 0 : currentRail.getBoundingClientRect().width;
+    motion.slideX = startX + (endX - startX) * slide;
+    applyRailSlide(motion);
 
-      if (isOpening) {
-        const ease = 1 - Math.pow(1 - t, 2.2);
-        const railEl = document.querySelector('.hm-rail');
-        if (railEl) {
-          railEl.style.willChange = 'opacity, transform';
-          railEl.style.opacity = smoothstep(0.28, 0.88, t).toFixed(3);
-          railEl.style.filter = 'none';
-          railEl.style.transform = t >= 0.95 ? 'none' : `translate3d(${((1 - ease) * 10).toFixed(2)}px, 0, 0)`;
-          railEl.style.webkitMaskImage = 'none';
-          railEl.style.maskImage = 'none';
-        }
-        const veilAlpha = (0.48 + 0.44 * smoothstep(0.0, 0.14, t)) * (1 - smoothstep(0.56, 1.0, t));
-        const ribbonEnv = smoothstep(0.0, 0.14, t) * (1 - smoothstep(0.62, 1.0, t));
-        const ribbonPos = -0.64 + 1.38 * ease;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
-        if (veilAlpha > 0.004 || ribbonEnv > 0.004) {
-          paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
-            phase,
-            veilAlpha,
-            ribbonEnv,
-            ribbonPos,
-            seed,
-          });
-        }
-      } else {
-        if (t < 0.50) {
-          const p1 = t / 0.50;
-          const ease1 = p1 * p1 * (3 - 2 * p1);
-          const railEl = document.querySelector('.hm-rail');
-          if (railEl) {
-            railEl.style.willChange = 'opacity, transform';
-            railEl.style.opacity = Math.max(0, 1 - ease1 * 0.9).toFixed(3);
-            railEl.style.filter = 'none';
-            railEl.style.transform = `translate3d(${(ease1 * 8).toFixed(2)}px, 0, 0)`;
-            railEl.style.webkitMaskImage = 'none';
-            railEl.style.maskImage = 'none';
-          }
-          const veilAlpha = (0.35 + 0.57 * ease1);
-          const ribbonEnv = 0.55 + 0.45 * ease1;
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, w, h);
-          paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
-            phase,
-            veilAlpha,
-            ribbonEnv,
-            ribbonPos: -0.52 + 0.68 * ease1,
-            seed,
-          });
-        } else {
-          if (!committedClose) {
-            committedClose = true;
-            railCollapsed = true;
-            saveRailCollapsed(true);
-            render();
-          }
-          const p2 = (t - 0.50) / 0.50;
-          const fade = 1 - smoothstep(0.0, 1.0, p2);
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, w, h);
-          if (fade > 0.004) {
-            paintPearlSilkRibbon(ctx, w, h, grid, bucketPts, {
-              phase,
-              veilAlpha: 0.90 * fade,
-              ribbonEnv: fade,
-              ribbonPos: 0.16 + 0.62 * p2,
-              seed,
-            });
-          }
-        }
+    if (frames) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelW = Math.round(w * dpr);
+      const pixelH = Math.round(h * dpr);
+      if (canvas.width !== pixelW || canvas.height !== pixelH) {
+        canvas.width = pixelW;
+        canvas.height = pixelH;
       }
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      canvas.style.display = 'block';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      motion.beePositions = paintRailSwarm(ctx, frames, currentRail.getBoundingClientRect(), w, t, isOpening, origins);
+    }
 
-      if (t >= 1) {
-        stopRailWaveOverlay();
-        return;
-      }
-      railTransitionRaf = requestAnimationFrame(stepFrame);
-    };
-
+    if (t >= 1) {
+      stopRailWaveOverlay();
+      if (!isOpening) commit();
+      return;
+    }
     railTransitionRaf = requestAnimationFrame(stepFrame);
   };
 
-  if (opening) {
-    railCollapsed = false;
-    saveRailCollapsed(false);
-    render();
-    const railEl = document.querySelector('.hm-rail');
-    if (railEl) {
-      railEl.style.opacity = '0';
-      paintRailOverlay(railEl.getBoundingClientRect(), 560, true);
-    }
-  } else {
-    const railEl = document.querySelector('.hm-rail');
-    if (railEl) {
-      paintRailOverlay(railEl.getBoundingClientRect(), 560, false);
-    } else {
-      railCollapsed = true;
-      saveRailCollapsed(true);
-      render();
-    }
-  }
+  railTransitionRaf = requestAnimationFrame(stepFrame);
 }
 
 // --- v3.8.1 Inspector Scrim Mode-Switch Frosted-Pearl Silk S-Ribbon Transition (0% idle CPU at rest) ---
@@ -6329,7 +6420,7 @@ document.addEventListener('click', (e) => {
     void runTool('app_quick_dispatch', { prompt, model: dispatchDraft.model, effort: dispatchDraft.effort, mode: action === 'qd-send' ? 'send' : 'queue' }).then((res) => {
       if (res.ok) {
         dispatchDraft.prompt = '';
-        dispatchStatus = action === 'qd-send' ? 'Sent to dispatch queue' : 'Queued';
+        dispatchStatus = action === 'qd-send' ? 'Queued in send mode' : 'Queued for pickup';
       } else {
         dispatchStatus = res.error || 'Could not dispatch.';
       }
