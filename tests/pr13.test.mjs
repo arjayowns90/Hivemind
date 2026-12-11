@@ -7,6 +7,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { formatModelDisplayName } from '../app/src/bee_status.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,12 +16,127 @@ const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-pr13-'));
 process.env.HIVEMIND_CONFIG_DIR = cfg;
 const env = { ...process.env, HIVEMIND_CONFIG_DIR: cfg };
 const cli = (...a) => execFileSync(process.execPath, [path.join(root, 'hive_cli.mjs'), ...a], { env, cwd: root, encoding: 'utf8' });
+test.after(() => fs.rmSync(cfg, { recursive: true, force: true }));
 
 const scout = await import('../lib/scout_core.mjs');
 const core = await import('../lib/usage_core.mjs');
 const pipe = await import('../lib/pipeline_core.mjs');
 const settings = await import('../lib/settings_store.mjs');
 const swarm = await import('../lib/swarm_core.mjs');
+
+test('rail bees default on, persist a disabled value, and reset with either UI profile', async () => {
+  const { normalizeUiPrefs } = await import('../app/src/settings_unified.js');
+  const { getUiPrefsPath } = await import('../lib/paths.mjs');
+  assert.equal(settings.loadUiPrefs().railBees, true);
+  assert.equal(normalizeUiPrefs({}).railBees, true);
+  assert.equal(normalizeUiPrefs({ railBees: false }).railBees, false);
+  assert.equal(normalizeUiPrefs({ railBees: 'false' }).railBees, true);
+  fs.writeFileSync(getUiPrefsPath(), JSON.stringify({ railBees: 'false' }));
+  assert.equal(settings.loadUiPrefs().railBees, true);
+  assert.throws(() => settings.patchUiPrefs({ railBees: 'false' }), /Invalid uiPrefs\.railBees/);
+  for (const profile of ['gen1', 'gen2']) {
+    assert.equal(settings.patchUiPrefs({ railBees: false }).railBees, false);
+    assert.equal(settings.loadUiPrefs().railBees, false);
+    assert.equal(settings.applyUiProfile(profile).railBees, true);
+    assert.equal(settings.loadUiPrefs().railBees, true);
+  }
+});
+
+test('the built panel includes the bee setting and both Quota Rail wave layers', () => {
+  const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
+  assert.match(html, /Quota Rail Bee Swarm/);
+  assert.match(html, /data-pref-key=\\?"railBees/);
+  assert.match(html, /Buzzing HiveMind bees push\/pull the Quota Rail and ride the Nano Banana wave/);
+  assert.match(html, /hm-rail-wave-canvas/);
+  assert.match(html, /hm-rail-panel-wave-canvas/);
+  assert.match(html, /willChange="transform, opacity"/);
+  assert.match(html, /\.railBees!==!1/);
+});
+
+test('Quota Rail reverses from its current slide and clears both wave layers', () => {
+  const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
+  const railSource = source.slice(source.indexOf('const RAIL_BEE_GUTTER'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
+  const frames = new Map();
+  const canvases = [];
+  const stamps = [];
+  const stateChanges = [];
+  const element = {
+    style: {}, isConnected: true,
+    getBoundingClientRect: () => ({ left: 800, top: 0, width: 300, height: 500 }),
+  };
+  const uiPrefs = { railBees: true };
+  const reducedMotionQuery = { matches: false };
+  let nextFrame = 0;
+  const toggle = vm.runInNewContext(`${railSource}\nrunRailBloomTransition`, {
+    railCollapsed: true,
+    uiPrefs,
+    reducedMotionQuery,
+    window: { innerWidth: 1100, innerHeight: 500 },
+    document: {
+      querySelector: () => element,
+      createElement: () => ({
+        style: {}, setAttribute() {},
+        getContext: () => ({ setTransform() {}, clearRect() {}, fillRect() {} }),
+      }),
+      body: { appendChild: (canvas) => canvases.push(canvas) },
+    },
+    requestAnimationFrame: (frame) => { frames.set(++nextFrame, frame); return nextFrame; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+    saveRailCollapsed: (value) => stateChanges.push(value),
+    render() {},
+    waveBeesEnabled: () => uiPrefs.railBees,
+    createDotGrid() {},
+    DOT_WAVE_BUCKETS: 24,
+    nextPearlWaveSeed() {},
+    readThemeWavePalette() {},
+    getRailBeeStampFrames: () => [['right-up', 'right-down'], ['left-up', 'left-down']],
+    getMicroBeeStampAtlas() {},
+    smoothstep: (start, end, t) => {
+      const x = Math.max(0, Math.min(1, (t - start) / (end - start)));
+      return x * x * (3 - 2 * x);
+    },
+    paintPearlSilkRibbon() {},
+    drawHiveCanvasBee: (ctx, stamp) => stamps.push(stamp),
+  });
+  const advance = (time) => {
+    const [[id, frame]] = frames;
+    frames.delete(id);
+    frame(time);
+  };
+
+  toggle();
+  assert.equal(element.style.transform, 'translate3d(300.00px, 0, 0)');
+  assert.equal(canvases[0].style.left, '756px');
+  advance(0);
+  advance(140);
+  assert.equal(stamps.length, 24);
+  assert.ok(stamps.every((stamp) => stamp.startsWith('left')));
+  stamps.length = 0;
+  const atReversal = element.style.transform;
+  toggle();
+  assert.equal(element.style.transform, atReversal);
+  assert.equal(frames.size, 1);
+  advance(150);
+  advance(450);
+  assert.equal(stamps.length, 24);
+  assert.ok(stamps.every((stamp) => stamp.startsWith('right')));
+  advance(730);
+  assert.deepEqual(stateChanges, [false, true]);
+  for (const key of ['transform', 'opacity', 'willChange']) assert.equal(element.style[key], '');
+  assert.ok(canvases.every((canvas) => canvas.style.display === 'none' && canvas.width === 0 && canvas.height === 0));
+  assert.equal(frames.size, 0);
+
+  uiPrefs.railBees = false;
+  stamps.length = 0;
+  toggle();
+  advance(800);
+  assert.equal(canvases[0].style.display, 'none');
+  assert.equal(stamps.length, 0);
+  reducedMotionQuery.matches = true;
+  toggle();
+  assert.equal(frames.size, 0);
+  assert.deepEqual(stateChanges, [false, true, false, true]);
+});
 
 test('scout: prefilter cites verbatim lines and verifier catches fabrication', () => {
   const d = scout.buildScoutDigest({ files: [path.join(root, 'lib/scout_core.mjs')], query: 'verifyCitations mismatches', root });
@@ -29,12 +146,38 @@ test('scout: prefilter cites verbatim lines and verifier catches fabrication', (
   assert.ok(scout.verifyCitations(bad, { root }).mismatches.length > 0);
 });
 
-test('scout: cache hit on identical query + files', () => {
+test('scout: rejects traversal and nonempty digests without citations', () => {
+  const outside = '../../../README.md';
+  const firstLine = fs.readFileSync(path.join(root, 'README.md'), 'utf8').split(/\r?\n/)[0];
+  const escaped = scout.verifyCitations(`${outside}:1: ${firstLine}`, { root: path.join(root, 'app/src/games') });
+  assert.deepEqual(escaped, {
+    total: 1, verified: 0, accuracy: 0,
+    mismatches: [{ citation: `${outside}:1`, expected: '<outside-root>', got: firstLine }],
+  });
+  assert.deepEqual(scout.verifyCitations('Summary with no citation', { root }), {
+    total: 0, verified: 0, accuracy: 0,
+    mismatches: [{ citation: '<none>', expected: 'file:line: verbatim', got: 'no recognizable citations in digest' }],
+  });
+  assert.equal(scout.verifyCitations('', { root }).accuracy, 1);
+});
+
+test('scout: cache matches identical inputs and separates context, citations and root', () => {
   const cacheDir = path.join(cfg, 'sc');
-  const a = scout.buildScoutDigest({ files: [path.join(root, 'README.md')], query: 'hive alias', root, cacheDir });
-  const b = scout.buildScoutDigest({ files: [path.join(root, 'README.md')], query: 'hive alias', root, cacheDir });
+  const options = { files: [path.join(root, 'lib/scout_core.mjs')], query: 'verifyCitations', root, cacheDir };
+  const a = scout.buildScoutDigest(options);
+  const b = scout.buildScoutDigest(options);
   assert.equal(a.cached, false);
   assert.equal(b.cached, true);
+  const narrow = scout.buildScoutDigest({ ...options, context: 0 });
+  assert.equal(narrow.cached, false);
+  assert.ok(narrow.tokens < a.tokens);
+  const withoutCitations = scout.buildScoutDigest({ ...options, citations: false });
+  assert.equal(withoutCitations.cached, false);
+  assert.equal(withoutCitations.verification, null);
+  const nested = scout.buildScoutDigest({ ...options, root: path.join(root, 'lib') });
+  assert.equal(nested.cached, false);
+  assert.equal(nested.verification.accuracy, 1);
+  assert.match(nested.digest, /^scout_core\.mjs:/);
 });
 
 test('workflow scout settings persist and normalize', () => {
@@ -71,12 +214,104 @@ test('run-pipeline resolves configured models without overriding and logs attemp
   assert.ok(JSON.stringify(trails).includes('Step 3 Review Council'));
 });
 
-test('dispatch queue: validates effort and persists', () => {
+test('run-pipeline preview creates no files and sanitizes output IDs', () => {
+  const previewDir = fs.mkdtempSync(path.join(cfg, 'preview-'));
+  const options = { task: 'where is verifyCitations', files: ['lib/scout_core.mjs'], runId: '../evil', cwd: root };
+  const prevConfigDir = process.env.HIVEMIND_CONFIG_DIR;
+  process.env.HIVEMIND_CONFIG_DIR = previewDir;
+  try {
+    pipe.runPipeline({ ...options, dryRun: true });
+    assert.deepEqual(fs.readdirSync(previewDir), []);
+
+    core.updateWorkflowSettings({ scout: { model: 'gemini', summaryCache: true } });
+    const usageFile = path.join(previewDir, 'usage_state.json');
+    const rolesFile = path.join(previewDir, 'roles_config.json');
+    const usageBefore = fs.readFileSync(usageFile, 'utf8');
+    const rolesBefore = fs.readFileSync(rolesFile, 'utf8');
+    const preview = pipe.runPipeline({ ...options, dryRun: true });
+    assert.equal(preview.id, 'evil');
+    assert.ok(preview.scoutTokens > 0);
+    assert.match(preview.log.find((entry) => entry.stage === 'scout').note, /citations verbatim/);
+    const args = ['run-pipeline', '--dry-run', '--cwd', root, '--task', options.task, '--files', options.files[0], '--id', options.runId];
+    const cliPreview = JSON.parse(execFileSync(process.execPath, [path.join(root, 'hive_cli.mjs'), ...args], {
+      cwd: root, env: { ...env, HIVEMIND_CONFIG_DIR: previewDir }, encoding: 'utf8',
+    }));
+    assert.equal(cliPreview.id, 'evil');
+    assert.deepEqual(fs.readdirSync(previewDir).sort(), ['roles_config.json', 'usage_state.json']);
+    assert.equal(fs.readFileSync(usageFile, 'utf8'), usageBefore);
+    assert.equal(fs.readFileSync(rolesFile, 'utf8'), rolesBefore);
+
+    const run = pipe.runPipeline(options);
+    assert.equal(run.id, 'evil');
+    assert.deepEqual(fs.readdirSync(path.join(previewDir, 'pipeline_runs')).sort(), ['evil.json', 'evil.scout.md']);
+    assert.equal(fs.existsSync(path.join(previewDir, 'evil.json')), false);
+  } finally {
+    process.env.HIVEMIND_CONFIG_DIR = prevConfigDir;
+  }
+});
+
+test('the pipeline mirror follows the active project and Council attempts honor SAVE', () => {
+  const original = swarm.readSwarmState().activeProjectId;
+  const first = swarm.addProject({ name: 'PR13 First' }).project.id;
+  core.updateWorkflowSettings({ projectId: first, targetQualityScore: 8 });
+  const second = swarm.addProject({ name: 'PR13 Second' }).project.id;
+  core.updateWorkflowSettings({ projectId: second, targetQualityScore: 10 });
+  assert.equal(pipe.resolvePipeline({ projectId: first }).targetQualityScore, 8);
+  pipe.syncPipelineConfigs({ projectId: first });
+  assert.equal(settings.loadRolesConfig().pipeline.targetQualityScore, 10);
+  swarm.switchProject(first);
+  assert.equal(settings.loadRolesConfig().pipeline.targetQualityScore, 8);
+
+  const member = pipe.resolvePipeline().stages.find((stage) => stage.key === 'council').members[0];
+  const prevPriority = core.readUsageState().providers[member.provider].priority;
+  try {
+    core.setProviderPriority(member.provider, 'SAVE');
+    const review = pipe.runPipeline({ task: 'review changes', dryRun: true }).log.find((entry) => entry.stage === 'council');
+    assert.equal(review.status, 'blocked');
+    assert.match(review.note, /SAVE-locked council seats/);
+    assert.ok(review.note.includes(member.model));
+  } finally {
+    core.setProviderPriority(member.provider, prevPriority);
+    swarm.switchProject(original);
+  }
+});
+
+test('dispatch queue: validates effort, claims and completes through the CLI', () => {
   const it = JSON.parse(cli('dispatch', '--prompt', 'fix bug', '--effort', 'extra', '--model', 'codex_sol'));
   assert.equal(it.effortResolved, 'xhigh');
   assert.throws(() => pipe.enqueueDispatch({ prompt: 'x', effort: 'turbo' }), /Invalid effort/);
   assert.throws(() => pipe.enqueueDispatch({ prompt: '  ' }), /needs a task prompt/);
   assert.ok(JSON.parse(cli('dispatch-list')).some((i) => i.id === it.id));
+  assert.throws(() => pipe.markDispatch(it.id, 'done'), /expected claimed/);
+  assert.equal(JSON.parse(cli('dispatch-claim', '--id', it.id)).status, 'claimed');
+  assert.throws(() => pipe.markDispatch(it.id, 'claimed'), /expected queued/);
+  assert.equal(JSON.parse(cli('dispatch-done', '--id', it.id)).status, 'done');
+  assert.equal(pipe.readDispatchQueue().items.find((item) => item.id === it.id).status, 'done');
+});
+
+test('MCP status exposes active and unassigned dispatch metadata without prompts', async (t) => {
+  const projectId = swarm.readSwarmState().activeProjectId;
+  const local = pipe.enqueueDispatch({ prompt: 'Private enqueue in active workspace', projectId });
+  const shared = pipe.enqueueDispatch({ prompt: 'Private enqueue without a workspace' });
+  const other = pipe.enqueueDispatch({ prompt: 'Private enqueue in another workspace', projectId: 'other-project' });
+  const client = new Client({ name: 'pr13-dispatch-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(root, 'server.mjs')],
+    cwd: root,
+    env: { ...env, HIVEMIND_TEST: '1' },
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  const result = await client.callTool({ name: 'usage_status', arguments: {} });
+  assert.equal(result.isError, undefined);
+  const queue = result.structuredContent.dispatchQueue;
+  assert.equal(queue.projectId, projectId);
+  assert.equal(queue.queuedCount, 2);
+  assert.ok(queue.recentIds.includes(local.id));
+  assert.ok(queue.recentIds.includes(shared.id));
+  assert.doesNotMatch(JSON.stringify(result), /Private enqueue/);
+  assert.ok(!JSON.stringify(result).includes(other.id));
 });
 
 test('panel bundle contains Scout row + Quick Dispatch', () => {
@@ -182,4 +417,25 @@ test('completed bee with three Council scores and an approved Queen verdict rend
     [...html.matchAll(/<span class="hm-gate-score-pill is-pass">(\d\.\d\/10)<\/span>/g)].map((match) => match[1]),
     ['9.4/10', '9.2/10', '9.1/10'],
   );
+});
+
+test('mandatory Council with one passing seat stays pending', () => {
+  const lead = councilRoster[0];
+  const html = renderInspector({
+    id: 'r3-partial-review',
+    status: 'done',
+    councilAvgScore: 9.4,
+    councilReviews: [{ provider: lead.id, model: lead.modelId, score: 9.4, verdict: 'approved' }],
+  });
+  assert.match(html, /<b>Review Council \(3\)<\/b>\s*<span class="hm-gate waiting">1\/3 seats · Pending<\/span>/);
+  assert.match(html, /<h4>Review Council \(3\)<\/h4>\s*<span class="hm-gate waiting">1\/3 seats · Pending<\/span>/);
+  assert.doesNotMatch(html, /Required · Cleared|Review Council \(3\)<\/[^>]+>\s*<span class="hm-gate approved">/);
+});
+
+test('archived failures render neutral unless explicitly approved', () => {
+  const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
+  const functions = ['neonGate', 'statusDisplay'].map((name) => source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'))[0]);
+  const display = vm.runInNewContext(`${functions.join('\n')}\nstatusDisplay`);
+  assert.deepEqual(Array.from(display({ status: 'done', archivedFailure: true })), ['neutral', 'Archived']);
+  assert.deepEqual(Array.from(display({ status: 'done', archivedFailure: true, neonScore: 9.4 })), ['approved', 'Approved']);
 });

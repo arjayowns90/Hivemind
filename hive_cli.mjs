@@ -15,9 +15,9 @@ import {
 } from './lib/swarm_core.mjs';
 import path from 'node:path';
 import { openHeadlessLogin, runHeadlessSync } from './lib/headless_reader.mjs';
-import { loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
+import { activeWorkflowProjectId, loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
 import { normalizeEffort } from './lib/swarm_role_prefs.mjs';
-import { enqueueDispatch, readDispatchQueue, resolvePipeline, runPipeline, syncPipelineConfigs } from './lib/pipeline_core.mjs';
+import { enqueueDispatch, markDispatch, readDispatchQueue, resolvePipeline, runPipeline, syncPipelineConfigs } from './lib/pipeline_core.mjs';
 import { buildScoutDigest } from './lib/scout_core.mjs';
 
 const args = process.argv.slice(2);
@@ -54,7 +54,8 @@ try {
     'set-protocol', 'set-header', 'upsert', 'sol-loop',
     'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt', 'run-pipeline',
   ]);
-  if (autoTrackCmds.has(cmd) || flags.cwd) {
+  const previewPipeline = cmd === 'run-pipeline' && flags['dry-run'];
+  if (!previewPipeline && (autoTrackCmds.has(cmd) || flags.cwd)) {
     try {
       registerWorkspaceProject(flags.cwd || process.cwd(), { activate: true });
     } catch { /* non-fatal */ }
@@ -282,14 +283,24 @@ try {
     const prompt = flags.prompt || flags.task || (args[1] && !args[1].startsWith('--') ? args[1] : '');
     const item = enqueueDispatch({
       prompt, model: flags.model, effort: flags.effort || 'med',
-      projectId: flags.project || null, mode: flags.send ? 'send' : 'queue',
+      projectId: flags.project || activeWorkflowProjectId(), mode: flags.send ? 'send' : 'queue',
     });
     console.log(JSON.stringify(item));
     process.exit(0);
   }
 
   if (cmd === 'dispatch-list') {
-    console.log(JSON.stringify(readDispatchQueue().items, null, 2));
+    const projectId = flags.project || activeWorkflowProjectId();
+    console.log(JSON.stringify(readDispatchQueue({ projectId }).items, null, 2));
+    process.exit(0);
+  }
+
+  if (cmd === 'dispatch-claim' || cmd === 'dispatch-done') {
+    const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : '');
+    if (typeof id !== 'string' || !id) throw new Error(`${cmd} requires --id <dispatch-id>`);
+    const projectId = flags.project || activeWorkflowProjectId();
+    const item = markDispatch(id, cmd === 'dispatch-claim' ? 'claimed' : 'done', { projectId });
+    console.log(JSON.stringify(item));
     process.exit(0);
   }
 
@@ -329,7 +340,10 @@ try {
     'Usage: node hive_cli.mjs <command> [flags]   (/hive is the unified chat command; /hivemind is an alias)',
     '  run-pipeline --task "..." [--files a,b] [--project <id>] [--dry-run]   resolve configured Step 1.1 Scout -> 1 Iterator -> 2 Escalator -> 3 Council -> 4 Queen and log attempts',
     '  resolve-pipeline [--project <id>] | sync-config [--dry-run] | scout --query "..." --files a,b',
-    '  dispatch --prompt "..." [--model <id>] [--effort low|med|high|extra] [--send] | dispatch-list',
+    '  dispatch --prompt "..." [--model <id>] [--effort low|med|high|extra] [--send] [--project <id>]   save to dispatch_queue.json (queue mode by default)',
+    '  dispatch-list [--project <id>]   list dispatch items for the active or selected project',
+    '  dispatch-claim --id <dispatch-id> [--project <id>]   claim a queued dispatch',
+    '  dispatch-done --id <dispatch-id> [--project <id>]   complete a claimed dispatch',
     '  protocol',
     '  set-protocol [--mode] <full_tilt|full_send|normal|wind_down|end_now> [--reason "..."]',
     '  headless-sync [--force] | refresh-usage | headless-login',
