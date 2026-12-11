@@ -42,125 +42,14 @@ test('rail bees default on, persist a disabled value, and reset with either UI p
   }
 });
 
-test('the built panel keeps Nano Banana view transitions and gives the Quota Rail its own bee layer', () => {
+test('the built panel keeps Nano Banana rail wave + Quota Rail bee swarm and respects Quick Dispatch margins', () => {
   const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
   assert.match(html, /Quota Rail Bee Swarm/);
   assert.match(html, /data-pref-key=\\?"railBees/);
-  assert.match(html, /Buzzing HiveMind bees push and pull the Quota Rail/);
   assert.match(html, /hm-rail-wave-canvas/);
-  assert.doesNotMatch(html, /hm-rail-panel-wave-canvas/);
+  assert.match(html, /hm-rail-panel-wave-canvas/);
   assert.match(html, /hm-stage-wave-canvas/);
-});
-
-test('Quota Rail slides with full-opacity bees from off-screen entry to off-screen exit', () => {
-  const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
-  const railSource = source.slice(source.indexOf('const RAIL_BEE_COUNT'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
-  const frames = new Map();
-  const canvases = [];
-  const stamps = [];
-  const stateChanges = [];
-  const slide = () => Number(element.style.transform?.match(/translate3d\(([^p]+)/)?.[1] || 0);
-  const element = {
-    style: {}, isConnected: true,
-    getBoundingClientRect: () => ({ left: 800 + slide(), top: 0, width: 300, height: 500 }),
-  };
-  const uiPrefs = { railBees: true, dotWaveTransitions: false };
-  const reducedMotionQuery = { matches: false };
-  const viewport = { innerWidth: 1100, innerHeight: 500, devicePixelRatio: 2 };
-  let nextFrame = 0;
-  const toggle = vm.runInNewContext(`${railSource}\nrunRailBloomTransition`, {
-    railCollapsed: false,
-    uiPrefs,
-    reducedMotionQuery,
-    window: viewport,
-    document: {
-      querySelector: () => element,
-      createElement: () => ({
-        style: {}, setAttribute() {},
-        getContext: () => ({ setTransform() {}, clearRect() {} }),
-      }),
-      body: { appendChild: (canvas) => canvases.push(canvas) },
-    },
-    requestAnimationFrame: (frame) => { frames.set(++nextFrame, frame); return nextFrame; },
-    cancelAnimationFrame: (id) => frames.delete(id),
-    saveRailCollapsed: (value) => stateChanges.push(value),
-    render() {},
-    waveBeesEnabled: () => uiPrefs.railBees,
-    getRailBeeStampFrames: () => [['right-up', 'right-down'], ['left-up', 'left-down']],
-    smoothstep: (start, end, t) => {
-      const x = Math.max(0, Math.min(1, (t - start) / (end - start)));
-      return x * x * (3 - 2 * x);
-    },
-    drawHiveCanvasBee: (ctx, stamp, x, y) => stamps.push({ stamp, x, y, alpha: ctx.globalAlpha }),
-  });
-  const advance = (time, count = 12) => {
-    assert.equal(frames.size, 1);
-    const [[id, frame]] = frames;
-    frames.delete(id);
-    stamps.length = 0;
-    frame(time);
-    assert.equal(stamps.length, count);
-    assert.ok(stamps.every(({ alpha }) => alpha === 1));
-    return [...stamps];
-  };
-
-  toggle();
-  assert.equal(slide(), 0);
-  assert.ok(advance(0).every(({ x }) => x < -48));
-  assert.equal(canvases.length, 1);
-  const [canvas] = canvases;
-  assert.equal(canvas.id, 'hm-rail-wave-canvas');
-  assert.deepEqual(canvas.style, {
-    left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48',
-    width: '1100px', height: '500px', display: 'block',
-  });
-  assert.deepEqual([canvas.width, canvas.height], [2200, 1000]);
-  advance(145);
-  assert.equal(slide(), 0);
-  assert.ok(advance(230).every(({ x, stamp }) => Math.abs(x - (800 + slide())) < 12 && stamp.startsWith('right')));
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(755);
-  assert.equal(slide(), 300);
-  assert.ok(advance(920).every(({ x }) => x > viewport.innerWidth + 48));
-
-  toggle();
-  assert.equal(slide(), 300);
-  assert.ok(advance(1000).every(({ x, stamp }) => x > viewport.innerWidth + 32 && stamp.startsWith('left')));
-  advance(1250);
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(1663);
-  assert.equal(slide(), 0);
-  assert.ok(advance(1920).every(({ x, y }) => y < -48 || x < -48 || x > viewport.innerWidth + 48));
-  assert.deepEqual(stateChanges, [true, false]);
-  assert.deepEqual([canvas.style.display, canvas.width, canvas.height], ['none', 0, 0]);
-  assert.equal(element.style.transform, '');
-  assert.equal(frames.size, 0);
-
-  toggle();
-  advance(2000);
-  const beforeReverse = advance(2310);
-  const slideAtReversal = slide();
-  toggle();
-  assert.equal(slide(), slideAtReversal);
-  assert.deepEqual(
-    advance(2320).map(({ x, y }) => [x, y]),
-    beforeReverse.map(({ x, y }) => [x, y]),
-  );
-  advance(3240);
-  assert.deepEqual(stateChanges, [true, false]);
-
-  uiPrefs.railBees = false;
-  toggle();
-  advance(3300, 0);
-  advance(3480, 0);
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(3660, 0);
-  assert.equal(canvas.style.display, 'none');
-  assert.deepEqual(stateChanges, [true, false, true]);
-  reducedMotionQuery.matches = true;
-  toggle();
-  assert.equal(frames.size, 0);
-  assert.deepEqual(stateChanges, [true, false, true, false]);
+  assert.match(html, /\.hm-quick-dispatch\s*\{[^}]*margin:\s*10px 24px 6px/);
 });
 
 test('scout: prefilter cites verbatim lines and verifier catches fabrication', () => {

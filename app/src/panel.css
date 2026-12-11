@@ -10293,7 +10293,8 @@ code {
 .hm-scout-toggle .hm-scout-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--border-strong); transition: background 0.15s; }
 .hm-scout-toggle.is-on { color: var(--text); border-color: var(--accent-border); background: var(--accent-soft); }
 .hm-scout-toggle.is-on .hm-scout-knob { background: var(--accent); }
-.hm-quick-dispatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.hm-quick-dispatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 24px 6px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-sizing: border-box; }
+@media (max-width: 720px) { .hm-quick-dispatch { margin: 8px 14px 4px; } }
 .hm-qd-label { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .hm-qd-input { flex: 1 1 220px; min-width: 160px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font: inherit; font-size: 12px; }
 .hm-qd-input:focus-visible, .hm-qd-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

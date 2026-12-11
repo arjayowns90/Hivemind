@@ -4412,14 +4412,6 @@ function render() {
     ${dropdownPortalHtml}
   `;
 
-  if (railTransition) {
-    const rail = root.querySelector('.hm-rail');
-    if (rail) {
-      railTransition.element = rail;
-      applyRailSlide(railTransition);
-    }
-  }
-
   // Upgrade Gen 1 Classic's topbar theme slot into the unified 3-way SVG morph button without modifying gen1_view.js
   const g1ThemeSlot = root.querySelector('.hm-g1-topbar .hm-theme-icons');
   if (g1ThemeSlot) {
@@ -5446,8 +5438,10 @@ function runStageWaveTransition({ commitState, preSwapAsync = null, instantHighl
 }
 
 // --- Quota Rail slide and bee swarm ---
-const RAIL_BEE_COUNT = 12;
+const RAIL_BEE_GUTTER = 44;
+const RAIL_VANGUARD_COUNT = 12;
 let railWaveCanvasEl = null;
+let railPanelWaveCanvasEl = null;
 let railTransitionRaf = null;
 let railTransition = null;
 
@@ -5456,71 +5450,74 @@ function stopRailWaveOverlay() {
     cancelAnimationFrame(railTransitionRaf);
     railTransitionRaf = null;
   }
-  if (railWaveCanvasEl) {
-    railWaveCanvasEl.style.display = 'none';
-    railWaveCanvasEl.width = railWaveCanvasEl.height = 0;
+  for (const canvas of [railWaveCanvasEl, railPanelWaveCanvasEl]) {
+    if (!canvas) continue;
+    canvas.style.display = 'none';
+    canvas.width = canvas.height = 0;
   }
-  if (railTransition) {
-    railTransition.element.style.transform = '';
-    railTransition.element.style.willChange = '';
+  if (railTransition?.element) {
+    const { style } = railTransition.element;
+    style.transform = '';
+    style.opacity = '';
+    style.willChange = '';
   }
   railTransition = null;
 }
 
-function ensureRailWaveCanvas() {
-  if (!railWaveCanvasEl) {
-    const canvas = document.createElement('canvas');
-    canvas.id = 'hm-rail-wave-canvas';
-    canvas.className = 'hm-wave-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
-    Object.assign(canvas.style, { left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48' });
-    document.body.appendChild(canvas);
-    railWaveCanvasEl = canvas;
-  }
-  return railWaveCanvasEl;
+function ensureRailWaveCanvas(id, canvas) {
+  if (canvas) return canvas;
+  canvas = document.createElement('canvas');
+  canvas.id = id;
+  canvas.className = 'hm-wave-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(canvas);
+  return canvas;
 }
 
-function paintRailSwarm(ctx, frames, rect, viewportW, t, isOpening, origins) {
-  const positions = [];
-  const depart = smoothstep(isOpening ? 0.72 : 0.80, 1, t);
-  const arc = Math.sin(depart * Math.PI);
-  const phase = t * 64;
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < RAIL_BEE_COUNT; i++) {
-    const row = (i + 0.5) / RAIL_BEE_COUNT;
+function positionRailWaveCanvas(canvas, left, top, w, h, dpr) {
+  canvas.style.left = `${left}px`;
+  canvas.style.top = `${top}px`;
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.style.zIndex = '46';
+  canvas.style.borderRadius = '0px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.display = 'block';
+  const ctx = canvas.getContext('2d');
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+function paintRailVanguard(ctx, frames, seamX, height, t, phase, isOpening) {
+  const scatter = smoothstep(0.82, 1, t);
+  const pad = Math.min(16, height * 0.1);
+  const right = isOpening ? 1 : -1;
+  ctx.fillStyle = '#f5b942';
+  for (let i = 0; i < RAIL_VANGUARD_COUNT; i++) {
+    const arrival = smoothstep(i % 4 * 0.015, 0.18, t);
     const size = 14 + i % 4 * 2;
-    const arrive = smoothstep(i % 4 * 0.012, 0.18, t);
-    const startX = origins?.[i].x ?? (isOpening ? viewportW + 60 + i * 4 : -60 - i * 4);
-    const seamY = rect.top + row * rect.height;
-    const startY = origins?.[i].y ?? (isOpening ? seamY + (0.5 - row) * 64 : -16 + row * rect.height * 0.64);
+    const row = (i + 0.5) / RAIL_VANGUARD_COUNT;
+    const spread = row - 0.5;
     const buzz = phase + i * 2.4;
-    const seamX = rect.left - size * 0.35 + Math.sin(buzz) * 2.2;
-    const approachX = startX + (seamX - startX) * arrive;
-    const approachY = startY + (seamY + Math.cos(buzz * 0.8) * 3.2 - startY) * arrive
-      - Math.sin(arrive * Math.PI) * (22 + i % 4 * 9);
-
-    const exitsUp = isOpening && i < RAIL_BEE_COUNT * 0.65;
-    const exitX = exitsUp ? seamX - 70 - i * 14 : viewportW + 104 + i * 4;
-    const exitY = exitsUp ? -104 - i * 4 : seamY + (row - 0.5) * 88;
-    const x = approachX + (exitX - approachX) * depart;
-    const y = approachY + (exitY - approachY) * depart + (exitsUp ? -32 : (row - 0.5) * 130) * arc;
-    const facingLeft = isOpening && (t <= 0.72 || exitsUp);
-    drawHiveCanvasBee(ctx, frames[Number(facingLeft)][((phase * 0.37 | 0) + i) & 1], x, y, size);
-    positions.push({ x, y });
+    const x = seamX - size * 0.35 + right * (1 - arrival) * (32 + i % 3 * 4)
+      + right * scatter * (31 + i % 3 * 8) + Math.sin(buzz) * 1.4;
+    const y = pad + row * (height - 2 * pad) + spread * (1 - arrival) * 20
+      + spread * scatter * 94 + Math.cos(buzz * 0.8) * 2.1;
+    const alpha = (0.5 + arrival * 0.5) * (1 - scatter);
+    ctx.globalAlpha = alpha;
+    drawHiveCanvasBee(ctx, frames[((phase * 0.76 | 0) + i) & 1], x, y, size);
+    ctx.globalAlpha = alpha * (0.24 + scatter * 0.58);
+    ctx.fillRect(x + right * (7 + scatter * 12), y + 4 + (i % 3), 1.5, 1.5);
+    ctx.fillRect(x + right * (12 + scatter * 25), y - 3 - (i % 4), 1, 1);
   }
-  return positions;
-}
-
-function applyRailSlide(motion) {
-  const { style } = motion.element;
-  style.willChange = 'transform';
-  style.transform = `translate3d(${motion.slideX.toFixed(2)}px, 0, 0)`;
+  ctx.globalAlpha = 1;
 }
 
 function runRailBloomTransition() {
   const isOpening = railTransition ? !railTransition.isOpening : railCollapsed;
   const interruptedSlide = railTransition?.slideX;
-  const origins = railTransition?.beePositions;
+  const interruptedOpacity = railTransition?.opacity;
   stopRailWaveOverlay();
 
   const commit = () => {
@@ -5528,7 +5525,7 @@ function runRailBloomTransition() {
     saveRailCollapsed(railCollapsed);
     render();
   };
-  if (reducedMotionQuery?.matches) {
+  if (uiPrefs.dotWaveTransitions === false || reducedMotionQuery?.matches) {
     commit();
     return;
   }
@@ -5542,57 +5539,92 @@ function runRailBloomTransition() {
   }
 
   const showBees = waveBeesEnabled();
-  const canvas = showBees ? ensureRailWaveCanvas() : null;
-  const ctx = canvas?.getContext('2d');
-  const frames = ctx ? getRailBeeStampFrames() : null;
-  const durationMs = frames ? 920 : 360;
-  const startX = interruptedSlide ?? (isOpening ? rect.width : 0);
-  const motion = { isOpening, element, slideX: startX, beePositions: origins };
+  const durationMs = showBees ? 580 : 360;
+  const gutter = showBees ? RAIL_BEE_GUTTER : 0;
+  const w = Math.round(rect.width);
+  const h = Math.min(Math.round(rect.height), window.innerHeight);
+  const motion = {
+    isOpening,
+    element,
+    slideX: interruptedSlide ?? (isOpening ? w : 0),
+    opacity: interruptedOpacity ?? 1,
+  };
   railTransition = motion;
-  applyRailSlide(motion);
+  const startX = motion.slideX;
+  const startOpacity = motion.opacity;
+  const endX = isOpening ? 0 : w;
+  const applySlide = () => {
+    const { style } = motion.element;
+    style.willChange = 'transform, opacity';
+    style.transform = `translate3d(${motion.slideX.toFixed(2)}px, 0, 0)`;
+    style.opacity = motion.opacity.toFixed(3);
+  };
+  applySlide();
 
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const waveW = window.innerWidth;
+  const waveH = window.innerHeight;
+  let swarmCtx = null;
+  if (showBees) {
+    railWaveCanvasEl = ensureRailWaveCanvas('hm-rail-wave-canvas', railWaveCanvasEl);
+    swarmCtx = positionRailWaveCanvas(railWaveCanvasEl, Math.round(rect.left) - gutter,
+      Math.round(rect.top), w + gutter, h, dpr);
+    railWaveCanvasEl.style.zIndex = '47';
+  }
+  // The panel-wide wave and the seam have different clipping bounds.
+  railPanelWaveCanvasEl = ensureRailWaveCanvas('hm-rail-panel-wave-canvas', railPanelWaveCanvasEl);
+  const waveCtx = positionRailWaveCanvas(railPanelWaveCanvasEl, 0, 0, waveW, waveH, dpr);
+  const grid = createDotGrid(waveW, waveH, 6.5, 20);
+  const bucketPts = Array.from({ length: DOT_WAVE_BUCKETS }, () => []);
+  const seed = { ...nextPearlWaveSeed(), angle: 0.12, dir: isOpening ? -1 : 1 };
+  const palette = readThemeWavePalette();
+  const frames = showBees ? getRailBeeStampFrames()[Number(isOpening)] : null;
+  if (frames) getMicroBeeStampAtlas(palette);
   let startT = null;
+
   const stepFrame = (now) => {
     if (railTransition !== motion) return;
+    startT ??= now;
+    const t = Math.min(1, (now - startT) / durationMs);
+    if (t >= 1 || uiPrefs.dotWaveTransitions === false || reducedMotionQuery?.matches) {
+      stopRailWaveOverlay();
+      if (!isOpening) commit();
+      return;
+    }
     const currentRail = motion.element.isConnected ? motion.element : document.querySelector('.hm-rail');
-    if (!currentRail || reducedMotionQuery?.matches) {
+    if (!currentRail) {
       stopRailWaveOverlay();
       if (!isOpening) commit();
       return;
     }
     motion.element = currentRail;
 
-    startT ??= now;
-    const t = Math.min(1, (now - startT) / durationMs);
-    const slide = isOpening
-      ? 1 - (1 - Math.min(1, t / (frames ? 0.72 : 1))) ** 3
-      : smoothstep(frames && interruptedSlide === undefined ? 0.16 : 0, frames ? 0.82 : 1, t);
-    const endX = isOpening ? 0 : currentRail.getBoundingClientRect().width;
-    motion.slideX = startX + (endX - startX) * slide;
-    applyRailSlide(motion);
+    const pull = 1 - (1 - t) ** 3;
+    const push = smoothstep(frames ? 0.12 : 0, 0.93, t);
+    motion.slideX = startX + (endX - startX) * (isOpening ? pull : push);
+    motion.opacity = isOpening
+      ? startOpacity + (1 - startOpacity) * smoothstep(0, 0.35, t)
+      : startOpacity * (1 - 0.9 * smoothstep(0.68, 1, t));
+    applySlide();
 
-    if (frames) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelW = Math.round(w * dpr);
-      const pixelH = Math.round(h * dpr);
-      if (canvas.width !== pixelW || canvas.height !== pixelH) {
-        canvas.width = pixelW;
-        canvas.height = pixelH;
-      }
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      canvas.style.display = 'block';
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-      motion.beePositions = paintRailSwarm(ctx, frames, currentRail.getBoundingClientRect(), w, t, isOpening, origins);
+    const ribbonEnv = smoothstep(0, 0.14, t) * (1 - smoothstep(0.67, 1, t));
+    if (waveCtx) {
+      waveCtx.clearRect(0, 0, waveW, waveH);
+      paintPearlSilkRibbon(waveCtx, waveW, waveH, grid, bucketPts, {
+        phase: t * 2.4,
+        veilAlpha: 0.13 * ribbonEnv,
+        ribbonEnv,
+        ribbonPos: (t - 0.5) * 1.85,
+        seed,
+        palette,
+      });
     }
-
-    if (t >= 1) {
-      stopRailWaveOverlay();
-      if (!isOpening) commit();
-      return;
+    if (swarmCtx) {
+      swarmCtx.clearRect(0, 0, w + gutter, h);
+      if (frames && waveBeesEnabled()) {
+        const seamX = gutter + motion.slideX;
+        paintRailVanguard(swarmCtx, frames, seamX, h, t, t * 36, isOpening);
+      }
     }
     railTransitionRaf = requestAnimationFrame(stepFrame);
   };
