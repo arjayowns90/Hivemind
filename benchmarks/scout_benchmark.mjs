@@ -39,7 +39,7 @@ for (const t of TASKS) {
   const abs = t.files.map((f) => P(f));
   // (i) Direct frontier: whole files in context.
   let t0 = process.hrtime.bigint();
-  const full = abs.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  const full = abs.map((f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n')).join('\n');
   const directMs = Number(process.hrtime.bigint() - t0) / 1e6;
   const directTok = estimateTokens(full);
   // (ii) Scout: mechanical pre-filter + citation verify.
@@ -73,12 +73,12 @@ const md = [
   `| **Total** | | **${sum('directTok')}** | **${sum('scoutTok')}** | **${(100 * (1 - sum('scoutTok') / sum('directTok'))).toFixed(1)}%** | | | ${sum('cites')} | | | |`,
   '',
   '## Method and honest caveats',
-  '- Tokens = `ceil(chars/4)` estimates; no provider tokenizer or CLI token counter was available offline. Treat as +/-20%.',
+  '- Tokens = `ceil(chars/4)` estimates with LF line endings for reproducible counts across checkouts. Treat as +/-20%.',
   '- **Direct** = the frontier model reads every candidate file in full (output tokens equal in both arms, so omitted).',
   '- **Scout** = mechanical keyword pre-filter (+/-2 line windows, max 12 windows/file) rendering `file:line: <verbatim line>`; every cited line is re-checked against disk (`verifyCitations`). 100% accuracy here is by construction for the mechanical digest; the guardrail matters when a scout MODEL rewrites the digest: any line that is not verbatim is rejected (column "Tamper caught" proves a fabricated line is detected).',
   '- **No LLM was called** (no Ollama/LM Studio present; no scout-model tokens or latency measured). A real scout model adds its own input (~= Scout tok) and a small output on a cheaper tier; savings on the frontier model are the "Saved" column, net cost depends on the scout tier price. Latency columns are local CPU only, not model latency.',
   '- Recall is a keyword needle check, not a semantic answer-quality grade. Where scout recall < direct recall the pre-filter missed context and the pipeline falls back to the direct read.',
-  '- The summary/prefix cache is keyed on sha256(query + file bytes), so edits invalidate it; savings from it are not counted above.',
+  '- The summary/prefix cache key includes file paths and bytes, query, root, context width, and citation mode. Cache savings are excluded above.',
   '',
 ];
 fs.writeFileSync(P('benchmarks', 'scout_benchmark.md'), md.join('\n'));

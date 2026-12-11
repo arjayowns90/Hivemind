@@ -360,6 +360,7 @@ try {
     assert.ok(layoutCard.includes(`data-tip-title="${title}"`), title);
   }
   assert.equal((effects.match(/class="hm-info-tip"/g) || []).length, 8);
+  assert.ok(effects.includes('Quota Rail Bee Swarm'));
   assert.equal(rolesNext.pipeline.maxSelfLoopTries, 50);
   assert.equal(rolesNext.pipeline.maxEscalationTries, 50);
   for (const field of ['maxSelfLoopTries', 'maxEscalationTries']) {
@@ -799,10 +800,15 @@ try {
   const gen1Res = (await client.callTool({ name: 'app_apply_ui_profile', arguments: { profile: 'gen1' } })).structuredContent;
   assert.equal(gen1Res.uiPrefs.layoutProfile, 'gen1');
   assert.equal(gen1Res.uiPrefs.usageDisplay, 'stacked');
-  const patchRes = (await client.callTool({ name: 'app_set_ui_prefs', arguments: { patch: { palette: 'emerald' } } })).structuredContent;
+  assert.equal(gen1Res.uiPrefs.railBees, true);
+  const patchRes = (await client.callTool({ name: 'app_set_ui_prefs', arguments: { patch: { palette: 'emerald', railBees: false } } })).structuredContent;
   assert.equal(patchRes.uiPrefs.layoutProfile, 'custom');
   assert.equal(patchRes.uiPrefs.palette, 'emerald');
-  await client.callTool({ name: 'app_apply_ui_profile', arguments: { profile: 'gen2' } });
+  assert.equal(patchRes.uiPrefs.railBees, false);
+  const toggledPrefs = (await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} })).structuredContent.uiPrefs;
+  assert.equal(toggledPrefs.railBees, false);
+  const gen2Res = (await client.callTool({ name: 'app_apply_ui_profile', arguments: { profile: 'gen2' } })).structuredContent;
+  assert.equal(gen2Res.uiPrefs.railBees, true);
 
   const orderPatch = await client.callTool({
     name: 'app_set_ui_prefs',

@@ -24,6 +24,7 @@ export const GEN2_DEFAULTS = {
   scrimCritters: true,
   seasonalMode: 'auto',
   dotWaveTransitions: true,
+  railBees: true,
   honeycombGraph: true,
   animatedBees: true,
   seasonFlairHeader: false,
@@ -48,6 +49,7 @@ export const GEN1_PRESET = {
   scrimCritters: true,
   seasonalMode: 'auto',
   dotWaveTransitions: true,
+  railBees: true,
   honeycombGraph: true,
   animatedBees: true,
   seasonFlairHeader: false,
@@ -91,6 +93,7 @@ export function normalizeUiPrefs(raw) {
   return {
     ...GEN2_DEFAULTS,
     ...(raw && typeof raw === 'object' ? raw : {}),
+    railBees: raw?.railBees !== false,
     settingsSectionOrder: normalizeSettingsSectionOrder(raw?.settingsSectionOrder),
     settingsCardWidths: normalizeSettingsCardWidths(raw?.settingsCardWidths),
   };
@@ -390,6 +393,14 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
       extra: 'data-pref-key="honeycombGraph"',
     },
     {
+      label: 'Quota Rail Bee Swarm',
+      desc: 'Buzzing HiveMind bees push/pull the Quota Rail and ride the Nano Banana wave',
+      showDescription: true,
+      checked: uiPrefs.railBees !== false,
+      action: 'toggle-ui-pref',
+      extra: 'data-pref-key="railBees"',
+    },
+    {
       label: 'Animated Honeybee Icons',
       desc: 'Subtle iridescent wing-flutter & hover-bob motion on SVG honeybee icons',
       checked: uiPrefs.animatedBees !== false,
@@ -410,7 +421,8 @@ export function renderVisualEffectsToggles({ uiPrefs, scrimCrittersEnabled, floa
       ${items.map((it) => `
         <div class="hm-season-toggle-item">
           <div style="min-width:0">
-            <div class="hm-field-label">${it.label} ${renderInfoTip(it.label, it.desc)}</div>
+            <div class="hm-field-label">${it.label} ${it.showDescription ? '' : renderInfoTip(it.label, it.desc)}</div>
+            ${it.showDescription ? `<div class="hm-settings-desc">${it.desc}</div>` : ''}
           </div>
           <button type="button" class="hm-toggle ${it.checked ? 'on' : ''}" role="switch"
                   aria-checked="${it.checked}" aria-label="Toggle ${it.label}"
