@@ -1106,13 +1106,53 @@ function cleanModelName(model, provider) {
   return formatModelDisplayName(model, provider);
 }
 
+function formatEffortLabel(eff) {
+  const v = String(eff || '').toLowerCase();
+  if (!v) return '';
+  if (v === 'xhigh') return 'XHigh';
+  return v.charAt(0).toUpperCase() + v.slice(1);
+}
+
+function providerDynamicEffort(p) {
+  if (!p) return '';
+  const sr = rolesConfig?.swarmRoles || {};
+  const pe = sr.providerEfforts || {};
+  const drv = String(p.cliDriver || '').toLowerCase();
+  const id = String(p.id || '').toLowerCase();
+  if (drv === 'codex' || id === 'codex' || id === 'codex_sol') return pe.codex || sr.defaultWorkerEffort || p.effort || '';
+  if (drv === 'claude' || id === 'claude' || id === 'claude_sonnet_5_5' || id === 'fable') return pe.claude || sr.defaultWorkerEffort || p.effort || '';
+  if (drv === 'gemini' || id === 'gemini' || id === 'gemini_carbon' || id === 'gemini_hydrogen') return pe.gemini || sr.defaultWorkerEffort || p.effort || '';
+  return p.effort || '';
+}
+
+function providerDynamicSpeed(p) {
+  if (!p) return '';
+  const drv = String(p.cliDriver || '').toLowerCase();
+  const id = String(p.id || '').toLowerCase();
+  if (drv !== 'codex' && id !== 'codex' && id !== 'codex_sol') return '';
+  const tier = String(rolesConfig?.swarmRoles?.codexSpeedTier || 'default').toLowerCase();
+  if (tier === 'priority') return 'Fast';
+  if (tier === 'ultrafast') return 'Ultrafast';
+  return 'Normal';
+}
+
+function dynamicModelLabel(p) {
+  if (!p) return '';
+  const raw = String(p.modelLabel || p.cliLabel || '').replace(/\s*\((?:Fast|High|XHigh|Medium|Low|Normal|Ultrafast)\)/gi, '').trim();
+  const eff = formatEffortLabel(providerDynamicEffort(p));
+  const spd = providerDynamicSpeed(p);
+  const meta = [eff, spd].filter(Boolean).join(' · ');
+  if (!meta) return raw;
+  return raw ? `${raw} · ${meta}` : meta;
+}
+
 function providerEffortTag(p) {
   if (!p) return '';
   if (p.installed === false) return 'Offline';
-  if (p.effort) return p.effort === 'xhigh' ? 'XHigh' : (p.effort.charAt(0).toUpperCase() + p.effort.slice(1));
-  if (p.id === 'gemini') return 'XHigh';
-  if (p.id === 'gemini_carbon' || p.id === 'codex' || p.id === 'claude' || p.id === 'fable') return 'High';
-  if (p.id === 'codex_sol') return 'Fast';
+  const eff = formatEffortLabel(providerDynamicEffort(p));
+  const spd = providerDynamicSpeed(p);
+  if (eff && spd) return `${eff} · ${spd}`;
+  if (eff) return eff;
   if (p.id === 'gclaude') return 'Built-in';
   return '';
 }
@@ -3158,9 +3198,10 @@ function renderProjectSettings(usage, swarm, wf) {
     const isSave = p.priority === 'SAVE';
     const isUnavail = p.installed === false;
     const locked = blockSave && isSave;
+    const dynLabel = dynamicModelLabel(p);
     const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
-      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
-      : p.modelLabel;
+      ? `${Math.round(p.weeklyPct)}% wk · ${dynLabel}`
+      : dynLabel;
     const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
     const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
     return {
@@ -3189,9 +3230,10 @@ function renderProjectSettings(usage, swarm, wf) {
     const isSelected = councilSet.has(p.id);
     const seatIndex = councilIds.indexOf(p.id);
     const lockedOut = isSave && !isSelected;
+    const dynLabel = dynamicModelLabel(p);
     const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
-      ? `${Math.round(p.weeklyPct)}% wk · ${p.modelLabel}`
-      : p.modelLabel;
+      ? `${Math.round(p.weeklyPct)}% wk · ${dynLabel}`
+      : dynLabel;
     const badge = isUnavail ? 'Unavailable' : priorityDisplayLabel(p.priority);
     const badgeCls = isUnavail ? '' : (p.priority === 'BURN' ? 'amber' : (isSave ? 'red' : 'teal'));
     return {
