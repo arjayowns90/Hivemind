@@ -54,9 +54,10 @@ try {
     'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt', 'run-pipeline',
   ]);
   const previewPipeline = cmd === 'run-pipeline' && flags['dry-run'];
+  const activateWorkspace = !(cmd === 'run-pipeline' && !flags.cwd);
   if (!previewPipeline && (autoTrackCmds.has(cmd) || flags.cwd)) {
     try {
-      registerWorkspaceProject(flags.cwd || process.cwd(), { activate: true });
+      registerWorkspaceProject(flags.cwd || process.cwd(), { activate: activateWorkspace });
     } catch { /* non-fatal */ }
   }
 
