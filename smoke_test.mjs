@@ -1263,12 +1263,12 @@ try {
   assert.equal(appRevApprove.approved, true);
   assert.equal(appRevApprove.swarm.counts.awaitingNeonReview, 0);
 
-  // Per-seat Review Council scorecard + SELF_SCORE + composite average via hive_cli.mjs attempt & upsert
+  // Per-seat Review Council scorecard and recorded Iterator score via hive_cli.mjs attempt & upsert
   execFileSync(process.execPath, [
     path.join(__dirname, 'hive_cli.mjs'),
     'upsert', '--id', 'r97-council-scorecard', '--title', 'Council Scorecard Verification',
     '--model', 'GPT-6.2-Sol', '--provider', 'codex_sol', '--status', 'done',
-    '--summary', 'Implemented feature cleanly. SELF_SCORE: 9.4/10',
+    '--summary', 'Implemented feature cleanly.', '--sol-score', '9.4',
   ], { env: sharedEnv });
   execFileSync(process.execPath, [
     path.join(__dirname, 'hive_cli.mjs'),
@@ -1293,7 +1293,7 @@ try {
   const councilTrail = (await client.callTool({ name: 'app_get_attempt_trail', arguments: { workerId: 'r97-council-scorecard' } })).structuredContent;
   assert.equal(councilTrail.councilReviews.length, 3, 'Must record all 3 per-seat council reviews');
   assert.equal(councilTrail.councilAvgScore, 9.6, 'Composite average of 9.5, 9.7, 9.6 must be 9.6');
-  assert.equal(councilTrail.solScore, 9.4, 'SELF_SCORE: 9.4/10 must parse cleanly for Iterator score');
+  assert.equal(councilTrail.solScore, 9.4, 'Explicit Iterator score must be recorded');
   const councilSnap = (await client.callTool({ name: 'usage_swarm_snapshot', arguments: {} })).structuredContent;
   const councilBee = councilSnap.swarm.finished.find((b) => b.id === 'r97-council-scorecard');
   assert.ok(councilBee, 'Council scorecard bee must appear in snapshot');

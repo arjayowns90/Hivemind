@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { formatModelDisplayName } from '../app/src/bee_status.js';
+import { esc, renderWorkerRunnerBadge, tipAttrs } from '../app/src/worker_runner.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-pr13-'));
@@ -42,42 +43,41 @@ test('rail bees default on, persist a disabled value, and reset with either UI p
   }
 });
 
-test('the built panel keeps Nano Banana view transitions and gives the Quota Rail its own bee layer', () => {
+test('the built panel includes the bee setting and both Quota Rail wave layers', () => {
   const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
   assert.match(html, /Quota Rail Bee Swarm/);
   assert.match(html, /data-pref-key=\\?"railBees/);
-  assert.match(html, /Buzzing HiveMind bees push and pull the Quota Rail/);
+  assert.match(html, /Buzzing HiveMind bees push\/pull the Quota Rail and ride the Nano Banana wave/);
   assert.match(html, /hm-rail-wave-canvas/);
-  assert.doesNotMatch(html, /hm-rail-panel-wave-canvas/);
-  assert.match(html, /hm-stage-wave-canvas/);
+  assert.match(html, /hm-rail-panel-wave-canvas/);
+  assert.match(html, /willChange="transform, opacity"/);
+  assert.match(html, /\.railBees!==!1/);
 });
 
-test('Quota Rail slides with full-opacity bees from off-screen entry to off-screen exit', () => {
+test('Quota Rail reverses from its current slide and clears both wave layers', () => {
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
-  const railSource = source.slice(source.indexOf('const RAIL_BEE_COUNT'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
+  const railSource = source.slice(source.indexOf('const RAIL_BEE_GUTTER'), source.indexOf('// --- v3.8.1 Inspector Scrim Mode-Switch'));
   const frames = new Map();
   const canvases = [];
   const stamps = [];
   const stateChanges = [];
-  const slide = () => Number(element.style.transform?.match(/translate3d\(([^p]+)/)?.[1] || 0);
   const element = {
     style: {}, isConnected: true,
-    getBoundingClientRect: () => ({ left: 800 + slide(), top: 0, width: 300, height: 500 }),
+    getBoundingClientRect: () => ({ left: 800, top: 0, width: 300, height: 500 }),
   };
-  const uiPrefs = { railBees: true, dotWaveTransitions: false };
+  const uiPrefs = { railBees: true };
   const reducedMotionQuery = { matches: false };
-  const viewport = { innerWidth: 1100, innerHeight: 500, devicePixelRatio: 2 };
   let nextFrame = 0;
   const toggle = vm.runInNewContext(`${railSource}\nrunRailBloomTransition`, {
-    railCollapsed: false,
+    railCollapsed: true,
     uiPrefs,
     reducedMotionQuery,
-    window: viewport,
+    window: { innerWidth: 1100, innerHeight: 500 },
     document: {
       querySelector: () => element,
       createElement: () => ({
         style: {}, setAttribute() {},
-        getContext: () => ({ setTransform() {}, clearRect() {} }),
+        getContext: () => ({ setTransform() {}, clearRect() {}, fillRect() {} }),
       }),
       body: { appendChild: (canvas) => canvases.push(canvas) },
     },
@@ -86,81 +86,57 @@ test('Quota Rail slides with full-opacity bees from off-screen entry to off-scre
     saveRailCollapsed: (value) => stateChanges.push(value),
     render() {},
     waveBeesEnabled: () => uiPrefs.railBees,
+    createDotGrid() {},
+    DOT_WAVE_BUCKETS: 24,
+    nextPearlWaveSeed() {},
+    readThemeWavePalette() {},
     getRailBeeStampFrames: () => [['right-up', 'right-down'], ['left-up', 'left-down']],
+    getMicroBeeStampAtlas() {},
     smoothstep: (start, end, t) => {
       const x = Math.max(0, Math.min(1, (t - start) / (end - start)));
       return x * x * (3 - 2 * x);
     },
-    drawHiveCanvasBee: (ctx, stamp, x, y) => stamps.push({ stamp, x, y, alpha: ctx.globalAlpha }),
+    paintPearlSilkRibbon() {},
+    drawHiveCanvasBee: (ctx, stamp) => stamps.push(stamp),
   });
-  const advance = (time, count = 12) => {
-    assert.equal(frames.size, 1);
+  const advance = (time) => {
     const [[id, frame]] = frames;
     frames.delete(id);
-    stamps.length = 0;
     frame(time);
-    assert.equal(stamps.length, count);
-    assert.ok(stamps.every(({ alpha }) => alpha === 1));
-    return [...stamps];
   };
 
   toggle();
-  assert.equal(slide(), 0);
-  assert.ok(advance(0).every(({ x }) => x < -48));
-  assert.equal(canvases.length, 1);
-  const [canvas] = canvases;
-  assert.equal(canvas.id, 'hm-rail-wave-canvas');
-  assert.deepEqual(canvas.style, {
-    left: '0px', top: '0px', pointerEvents: 'none', zIndex: '48',
-    width: '1100px', height: '500px', display: 'block',
-  });
-  assert.deepEqual([canvas.width, canvas.height], [2200, 1000]);
-  advance(145);
-  assert.equal(slide(), 0);
-  assert.ok(advance(230).every(({ x, stamp }) => Math.abs(x - (800 + slide())) < 12 && stamp.startsWith('right')));
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(755);
-  assert.equal(slide(), 300);
-  assert.ok(advance(920).every(({ x }) => x > viewport.innerWidth + 48));
-
+  assert.equal(element.style.transform, 'translate3d(300.00px, 0, 0)');
+  assert.equal(canvases[0].style.left, '756px');
+  advance(0);
+  advance(140);
+  assert.equal(stamps.length, 24);
+  assert.ok(stamps.every((stamp) => stamp.startsWith('left')));
+  stamps.length = 0;
+  const atReversal = element.style.transform;
   toggle();
-  assert.equal(slide(), 300);
-  assert.ok(advance(1000).every(({ x, stamp }) => x > viewport.innerWidth + 32 && stamp.startsWith('left')));
-  advance(1250);
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(1663);
-  assert.equal(slide(), 0);
-  assert.ok(advance(1920).every(({ x, y }) => y < -48 || x < -48 || x > viewport.innerWidth + 48));
-  assert.deepEqual(stateChanges, [true, false]);
-  assert.deepEqual([canvas.style.display, canvas.width, canvas.height], ['none', 0, 0]);
-  assert.equal(element.style.transform, '');
+  assert.equal(element.style.transform, atReversal);
+  assert.equal(frames.size, 1);
+  advance(150);
+  advance(450);
+  assert.equal(stamps.length, 24);
+  assert.ok(stamps.every((stamp) => stamp.startsWith('right')));
+  advance(730);
+  assert.deepEqual(stateChanges, [false, true]);
+  for (const key of ['transform', 'opacity', 'willChange']) assert.equal(element.style[key], '');
+  assert.ok(canvases.every((canvas) => canvas.style.display === 'none' && canvas.width === 0 && canvas.height === 0));
   assert.equal(frames.size, 0);
 
-  toggle();
-  advance(2000);
-  const beforeReverse = advance(2310);
-  const slideAtReversal = slide();
-  toggle();
-  assert.equal(slide(), slideAtReversal);
-  assert.deepEqual(
-    advance(2320).map(({ x, y }) => [x, y]),
-    beforeReverse.map(({ x, y }) => [x, y]),
-  );
-  advance(3240);
-  assert.deepEqual(stateChanges, [true, false]);
-
   uiPrefs.railBees = false;
+  stamps.length = 0;
   toggle();
-  advance(3300, 0);
-  advance(3480, 0);
-  assert.ok(slide() > 0 && slide() < 300);
-  advance(3660, 0);
-  assert.equal(canvas.style.display, 'none');
-  assert.deepEqual(stateChanges, [true, false, true]);
+  advance(800);
+  assert.equal(canvases[0].style.display, 'none');
+  assert.equal(stamps.length, 0);
   reducedMotionQuery.matches = true;
   toggle();
   assert.equal(frames.size, 0);
-  assert.deepEqual(stateChanges, [true, false, true, false]);
+  assert.deepEqual(stateChanges, [false, true, false, true]);
 });
 
 test('scout: prefilter cites verbatim lines and verifier catches fabrication', () => {
@@ -308,6 +284,30 @@ test('reusing a CLI pipeline run ID in two projects keeps both manifests, digest
   }
 });
 
+test('CLI pipeline defaults to the active project when reusing a run ID', (t) => {
+  const originalProject = swarm.readSwarmState().activeProjectId;
+  t.after(() => swarm.switchProject(originalProject));
+  const runs = ['A', 'B'].map((name) => {
+    const projectId = swarm.addProject({ name: `Default Run Scope ${name}` }).project.id;
+    swarm.switchProject(projectId);
+    core.updateWorkflowSettings({ projectId, scout: { model: 'gemini' } });
+    const task = `verifyCitations project ${name}`;
+    const args = ['run-pipeline', '--run-id', 'default-demo', '--task', task, '--files', 'lib/scout_core.mjs'];
+    const run = JSON.parse(cli(...args));
+    assert.equal(run.projectId, projectId);
+    assert.equal(run.id, JSON.parse(cli(...args, '--project', projectId, '--dry-run')).id);
+    return run;
+  });
+  assert.notEqual(runs[0].id, runs[1].id);
+  const trails = JSON.parse(fs.readFileSync(path.join(cfg, 'attempt_trails.json'), 'utf8')).trails;
+  for (const run of runs) {
+    const base = path.join(cfg, 'pipeline_runs', run.id);
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${base}.json`, 'utf8')), run);
+    assert.match(fs.readFileSync(`${base}.scout.md`, 'utf8'), /verifyCitations/);
+    assert.equal(trails[run.id].attempts.length, run.log.length);
+  }
+});
+
 test('run-pipeline preview creates no files and sanitizes output IDs', () => {
   const previewDir = fs.mkdtempSync(path.join(cfg, 'preview-'));
   const options = { task: 'where is verifyCitations', files: ['lib/scout_core.mjs'], runId: '../evil', cwd: root };
@@ -323,22 +323,22 @@ test('run-pipeline preview creates no files and sanitizes output IDs', () => {
     const usageBefore = fs.readFileSync(usageFile, 'utf8');
     const rolesBefore = fs.readFileSync(rolesFile, 'utf8');
     const preview = pipe.runPipeline({ ...options, dryRun: true });
-    assert.equal(preview.id, 'evil');
+    assert.match(preview.id, /^project-[0-9a-f]{16}-evil$/);
     assert.ok(preview.scoutTokens > 0);
     assert.match(preview.log.find((entry) => entry.stage === 'scout').note, /citations verbatim/);
     const args = ['run-pipeline', '--dry-run', '--cwd', root, '--task', options.task, '--files', options.files[0], '--id', options.runId];
     const cliPreview = JSON.parse(execFileSync(process.execPath, [path.join(root, 'hive_cli.mjs'), ...args], {
       cwd: root, env: { ...env, HIVEMIND_CONFIG_DIR: previewDir }, encoding: 'utf8',
     }));
-    assert.equal(cliPreview.id, 'evil');
+    assert.equal(cliPreview.id, preview.id);
     assert.deepEqual(fs.readdirSync(previewDir).sort(), ['roles_config.json', 'usage_state.json']);
     assert.equal(fs.readFileSync(usageFile, 'utf8'), usageBefore);
     assert.equal(fs.readFileSync(rolesFile, 'utf8'), rolesBefore);
 
     const run = pipe.runPipeline(options);
-    assert.equal(run.id, 'evil');
-    assert.deepEqual(fs.readdirSync(path.join(previewDir, 'pipeline_runs')).sort(), ['evil.json', 'evil.scout.md']);
-    assert.equal(fs.existsSync(path.join(previewDir, 'evil.json')), false);
+    assert.equal(run.id, preview.id);
+    assert.deepEqual(fs.readdirSync(path.join(previewDir, 'pipeline_runs')).sort(), [`${run.id}.json`, `${run.id}.scout.md`]);
+    assert.equal(fs.existsSync(path.join(previewDir, `${run.id}.json`)), false);
   } finally {
     process.env.HIVEMIND_CONFIG_DIR = prevConfigDir;
   }
@@ -383,20 +383,54 @@ test('dispatch queue: validates effort, claims and completes through the CLI', (
   assert.equal(pipe.readDispatchQueue().items.find((item) => item.id === it.id).status, 'done');
 });
 
-test('dispatch preserves fresh active locks and recovers old or dead-owner locks', () => {
+test('dispatch preserves live locks at any age and recovers dead or stale unowned locks', () => {
   const lock = path.join(cfg, 'dispatch_queue.json.lock');
   fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }));
   assert.throws(() => pipe.enqueueDispatch({ prompt: 'locked' }), /Dispatch queue is busy/);
-  const old = new Date(Date.now() - 16_000);
-  fs.utimesSync(lock, old, old);
-  const recovered = pipe.enqueueDispatch({ prompt: 'recovered from stale timestamp' });
-  assert.equal(fs.existsSync(lock), false);
+  const stale = new Date(Date.now() - 16_000);
+  fs.utimesSync(lock, stale, stale);
+  assert.throws(() => pipe.enqueueDispatch({ prompt: 'still locked' }), /Dispatch queue is busy/);
+  assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).pid, process.pid);
 
   const exited = spawnSync(process.execPath, ['-e', '']);
   assert.equal(exited.status, 0);
   fs.writeFileSync(lock, JSON.stringify({ pid: exited.pid }));
+  const recovered = pipe.enqueueDispatch({ prompt: 'recovered from dead owner' });
+  assert.equal(fs.existsSync(lock), false);
+
+  fs.writeFileSync(lock, '{');
+  assert.throws(() => pipe.markDispatch(recovered.id, 'claimed'), /Dispatch queue is busy/);
+  fs.utimesSync(lock, stale, stale);
   assert.equal(pipe.markDispatch(recovered.id, 'claimed').status, 'claimed');
   assert.equal(fs.existsSync(lock), false);
+});
+
+test('dispatch verifies its lock token after staging a queue write', (t) => {
+  const file = path.join(cfg, 'dispatch_queue.json');
+  const lock = `${file}.lock`;
+  const newerOwner = JSON.stringify({ pid: process.pid, token: 'new-owner' });
+  const newerQueue = pipe.readDispatchQueue();
+  newerQueue.items.push({ id: 'new-owner-item' });
+  const writeFile = fs.writeFileSync;
+  const fstat = fs.fstatSync;
+  let ownerStat;
+  t.after(() => fs.rmSync(lock, { force: true }));
+  t.mock.method(fs, 'fstatSync', (fd, ...args) => {
+    const stat = fstat(fd, ...args);
+    return ownerStat && stat.dev === ownerStat.dev && stat.ino === ownerStat.ino ? ownerStat : stat;
+  });
+  t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    writeFile(target, ...args);
+    if (!target.startsWith(`${file}.tmp-`)) return;
+    // Keep the original file metadata visible to the writer to exercise token comparison.
+    ownerStat = fs.statSync(lock);
+    writeFile(lock, newerOwner);
+    writeFile(file, JSON.stringify(newerQueue));
+  });
+  assert.throws(() => pipe.enqueueDispatch({ prompt: 'stale write' }), /Dispatch queue lock expired/);
+  assert.deepEqual(pipe.readDispatchQueue(), newerQueue);
+  assert.equal(fs.readFileSync(lock, 'utf8'), newerOwner);
+  assert.ok(!fs.readdirSync(cfg).some((entry) => entry.startsWith('dispatch_queue.json.tmp-')));
 });
 
 test('MCP status exposes active and unassigned dispatch metadata without prompts', async (t) => {
@@ -466,8 +500,8 @@ function renderInspector(bee) {
   // Evaluate the production renderer with both review stages open and no MCP host.
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
   const functions = [
-    'esc', 'fmtElapsed', 'fmtLocalTimestamp', 'buildWorkerTimeTooltip', 'fmtClock',
-    'formatScoreNum', 'scoreLabel', 'scorePillClass', 'tipAttrs', 'modelDotColor',
+    'fmtElapsed', 'fmtLocalTimestamp', 'buildWorkerTimeTooltip', 'fmtClock',
+    'formatScoreNum', 'scoreLabel', 'scorePillClass', 'modelDotColor',
     'cleanModelName', 'cleanSummaryText', 'neonGate', 'renderInspectorDrawer',
   ].map((name) => {
     const match = source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'));
@@ -478,6 +512,9 @@ function renderInspector(bee) {
     bee,
     wf: inspectorWorkflow,
     formatModelDisplayName,
+    esc,
+    tipAttrs,
+    renderWorkerRunnerBadge,
     payload: { usage: { providers: councilRoster } },
     expandedInspectorStages: new Set(['03', '04']),
     selectedBeeLog: null,
@@ -520,6 +557,28 @@ test('completed bee without reviews stays finished and renders unscored review s
     assert.match(html, /No individual council review logged\./);
     assert.doesNotMatch(html, />Pass<|Cleared|>Approved<|Shipped in earlier round|9\.8\/10/);
   }
+});
+
+test('completed bee needs a recorded Iterator score for Stage 01 and 02 approval', () => {
+  const id = 'r2-iterator-score';
+  swarm.upsertBee({ id, status: 'done', solAttempts: 1, summary: 'Finished. SELF_SCORE: 9.8/10' });
+  const readBee = () => swarm.buildSwarmSnapshot().finished.find((bee) => bee.id === id);
+  assert.equal(readBee().solScore, null);
+  const unscored = renderInspector(readBee());
+  assert.match(unscored, /<b>Iterator<\/b>\s*<span class="hm-gate neutral">1\/\d+ try · Unscored<\/span>/);
+  assert.match(unscored, /<b>Auto-Escalator<\/b>\s*<span class="hm-gate neutral">Not triggered<\/span>/);
+  assert.doesNotMatch(unscored, /First try|Skipped · Passed/);
+
+  swarm.upsertAttempt(id, { solScore: 8.5 });
+  assert.doesNotMatch(renderInspector(readBee()), /First try|Skipped · Passed/);
+
+  swarm.upsertAttempt(id, { solScore: 9.8 });
+  const scored = renderInspector(readBee());
+  assert.match(scored, /<b>Iterator<\/b>\s*<span class="hm-gate approved">1\/\d+ · First try<\/span>/);
+  assert.match(scored, /<b>Auto-Escalator<\/b>\s*<span class="hm-gate approved">Skipped · Passed<\/span>/);
+
+  swarm.upsertBee({ id, solAttempts: 2 });
+  assert.doesNotMatch(renderInspector(readBee()), /First try/);
 });
 
 test('completed bee with three Council scores and an approved Queen verdict renders recorded sign-off', () => {
