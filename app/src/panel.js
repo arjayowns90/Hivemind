@@ -1,6 +1,8 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
 import { renderCodexSpeedTooltip } from './codex_speed_tooltip.js';
+import { renderScoutStep } from './scout_settings.js';
+import { renderQuickDispatch } from './quick_dispatch.js';
 import { createFloatingQueenBee } from './floating_queen_bee.js';
 import { arcadeBeeHue, renderArcadeBeeAvatar } from './arcade_bee_avatar.js';
 import { formatModelDisplayName, getBeeScore, getProjectStatus } from './bee_status.js';
@@ -502,6 +504,8 @@ let benchmarksStatus = '';
 let benchmarksProjectId = null;
 let benchmarksDraft = '';
 let settingsStatus = '';
+let dispatchDraft = { prompt: '', model: 'auto', effort: 'med' };
+let dispatchStatus = '';
 let settingsOrderStatus = '';
 let settingsDrag = null;
 
@@ -1182,6 +1186,11 @@ function getWorkflow(usage) {
     queenFallback: ['orchestrate_only', 'take_over'].includes(wf.queenFallback) ? wf.queenFallback : 'orchestrate_only',
     maxQueenTries: wf.maxQueenTries ?? 2,
     targetQualityScore: wf.targetQualityScore ?? 9,
+    scout: {
+      model: typeof wf.scout?.model === 'string' && wf.scout.model ? wf.scout.model : 'off',
+      verbatimCitations: wf.scout?.verbatimCitations !== false,
+      summaryCache: wf.scout?.summaryCache !== false,
+    },
     secondReviewPolicy: 'mandatory',
     stages: {
       fastBuilder: true,
@@ -3264,6 +3273,8 @@ function renderProjectSettings(usage, swarm, wf) {
             </div>
           </div>
 
+          ${renderScoutStep({ wf, providers, buildModelOptions, renderCustomDropdown, renderInfoTip, modelDotColor, busy, esc })}
+
           <!-- Step 2: Auto-Escalator (Required) -->
           <div class="hm-wf-row">
             <div class="hm-wf-left">
@@ -4328,6 +4339,7 @@ function render() {
   const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip() : '';
   const stackedUsageHtml = showStackedUsage ? renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc }) : '';
   const classicProtoHtml = showClassicProto ? renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }) : '';
+  const quickDispatchHtml = renderQuickDispatch({ providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus, queue: payload?.dispatchQueue || [], busy, esc, renderCustomDropdown, modelDotColor });
 
   domRenderCount += 1;
   root.innerHTML = `
@@ -4338,6 +4350,7 @@ function render() {
         ${shortcutHtml}
         ${stackedUsageHtml}
         ${classicProtoHtml}
+        ${quickDispatchHtml}
         ${subTabsHtml}
         <div class="hm-stage-wrap" id="hm-stage-wrap">
           <div class="hm-stage-viewport" id="hm-stage-viewport">
@@ -5996,6 +6009,10 @@ document.addEventListener('input', (e) => {
     benchmarksDraft = e.target.value;
   } else if (e.target.id === 'iteration-note') {
     iterationDraft.note = e.target.value;
+  } else if (e.target.id === 'qd-prompt') {
+    dispatchDraft.prompt = e.target.value;
+    const dis = !e.target.value.trim();
+    document.querySelectorAll('[data-action="qd-queue"],[data-action="qd-send"]').forEach((b) => { b.disabled = dis || busy; });
   } else if (e.target.id === 'cm-name') {
     customModelName = e.target.value;
   } else if (e.target.id === 'cm-id') {
@@ -6071,7 +6088,8 @@ document.addEventListener('change', (e) => {
     const providerId = el.value;
     settingsStatus = 'Saving role…';
     render();
-    void runTool('app_update_workflow_settings', { roles: { [roleKey]: providerId } }).then((res) => {
+    const rolePatch = roleKey === 'scout' ? { scout: { model: providerId } } : { roles: { [roleKey]: providerId } };
+    void runTool('app_update_workflow_settings', rolePatch).then((res) => {
       settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
       render();
     });
@@ -6299,6 +6317,36 @@ document.addEventListener('click', (e) => {
     openDropdownId = null;
     openDropdownAnchorKey = '';
   }
+  if (action === 'qd-effort') {
+    dispatchDraft.effort = el.dataset.effort || 'med';
+    render();
+    return;
+  }
+  if (action === 'qd-queue' || action === 'qd-send') {
+    const prompt = String(dispatchDraft.prompt || '').trim();
+    if (!prompt) return;
+    dispatchStatus = 'Dispatching…';
+    void runTool('app_quick_dispatch', { prompt, model: dispatchDraft.model, effort: dispatchDraft.effort, mode: action === 'qd-send' ? 'send' : 'queue' }).then((res) => {
+      if (res.ok) {
+        dispatchDraft.prompt = '';
+        dispatchStatus = action === 'qd-send' ? 'Sent to dispatch queue' : 'Queued';
+      } else {
+        dispatchStatus = res.error || 'Could not dispatch.';
+      }
+      render();
+    });
+    return;
+  }
+  if (action === 'toggle-scout') {
+    const field = el.dataset.field;
+    const cur = getWorkflow(payload?.usage).scout || {};
+    settingsStatus = 'Saving…';
+    void runTool('app_update_workflow_settings', { scout: { [field]: cur[field] === false } }).then((res) => {
+      settingsStatus = res.ok ? 'Saved · Scout updated' : (res.error || 'Could not update Scout.');
+      render();
+    });
+    return;
+  }
   if (action === 'open-project-settings') {
     e.stopPropagation();
     void openProjectSettings(el);
@@ -6423,9 +6471,15 @@ document.addEventListener('click', (e) => {
       render();
     } else if (cfg.onSelectAction === 'change-role') {
       const roleKey = cfg.extraData?.roleKey;
+      if (roleKey === 'qd-model') {
+        dispatchDraft.model = val || 'auto';
+        render();
+        return;
+      }
       settingsStatus = 'Saving role…';
       render();
-      void runTool('app_update_workflow_settings', { roles: { [roleKey]: val } }).then((res) => {
+      const rolePatch = roleKey === 'scout' ? { scout: { model: val } } : { roles: { [roleKey]: val } };
+      void runTool('app_update_workflow_settings', rolePatch).then((res) => {
         settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
         render();
       });

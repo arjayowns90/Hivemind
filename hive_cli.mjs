@@ -13,9 +13,12 @@ import {
   upsertAttempt,
   upsertBee,
 } from './lib/swarm_core.mjs';
+import path from 'node:path';
 import { openHeadlessLogin, runHeadlessSync } from './lib/headless_reader.mjs';
 import { loadActiveRolesConfig, providerWorkerFamily } from './lib/usage_core.mjs';
 import { normalizeEffort } from './lib/swarm_role_prefs.mjs';
+import { enqueueDispatch, readDispatchQueue, resolvePipeline, runPipeline, syncPipelineConfigs } from './lib/pipeline_core.mjs';
+import { buildScoutDigest } from './lib/scout_core.mjs';
 
 const args = process.argv.slice(2);
 const cmd = (args[0] || 'status').toLowerCase();
@@ -49,7 +52,7 @@ try {
   // Automatically register the calling Antigravity workspace whenever hive_cli runs in a real project
   const autoTrackCmds = new Set([
     'set-protocol', 'set-header', 'upsert', 'sol-loop',
-    'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt',
+    'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt', 'run-pipeline',
   ]);
   if (autoTrackCmds.has(cmd) || flags.cwd) {
     try {
@@ -243,6 +246,53 @@ try {
     process.exit(0);
   }
 
+  if (cmd === 'sync-config') {
+    const res = syncPipelineConfigs({ write: !flags['dry-run'] });
+    console.log(JSON.stringify({ drift: res.drift, healed: res.synced, pipeline: res.pipeline }, null, 2));
+    process.exit(0);
+  }
+
+  if (cmd === 'resolve-pipeline') {
+    console.log(JSON.stringify(resolvePipeline({ projectId: flags.project }), null, 2));
+    process.exit(0);
+  }
+
+  if (cmd === 'run-pipeline') {
+    const task = flags.task || (args[1] && !args[1].startsWith('--') ? args[1] : '');
+    const files = typeof flags.files === 'string' ? flags.files.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const res = runPipeline({
+      task, files, projectId: flags.project, cwd: flags.cwd || process.cwd(),
+      runId: flags.id, dryRun: Boolean(flags['dry-run']),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    process.exit(0);
+  }
+
+  if (cmd === 'scout') {
+    const files = typeof flags.files === 'string' ? flags.files.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    if (!flags.query || !files.length) throw new Error('scout requires --query "..." --files a,b,c');
+    const root = flags.cwd || process.cwd();
+    const d = buildScoutDigest({ files: files.map((f) => path.resolve(root, f)), query: String(flags.query), root });
+    console.log(d.digest);
+    console.error(`[scout] ~${d.tokens} tok, citations ${d.verification.verified}/${d.verification.total} verbatim`);
+    process.exit(0);
+  }
+
+  if (cmd === 'dispatch') {
+    const prompt = flags.prompt || flags.task || (args[1] && !args[1].startsWith('--') ? args[1] : '');
+    const item = enqueueDispatch({
+      prompt, model: flags.model, effort: flags.effort || 'med',
+      projectId: flags.project || null, mode: flags.send ? 'send' : 'queue',
+    });
+    console.log(JSON.stringify(item));
+    process.exit(0);
+  }
+
+  if (cmd === 'dispatch-list') {
+    console.log(JSON.stringify(readDispatchQueue().items, null, 2));
+    process.exit(0);
+  }
+
   if (cmd === 'json') {
     const snapshot = buildSwarmSnapshot();
     console.log(JSON.stringify({ ...snapshot, swarmRoles: loadActiveRolesConfig(snapshot.activeProjectId).swarmRoles }, null, 2));
@@ -276,7 +326,10 @@ try {
   }
 
   console.error([
-    'Usage: node hive_cli.mjs <command> [flags]',
+    'Usage: node hive_cli.mjs <command> [flags]   (/hive is the unified chat command; /hivemind is an alias)',
+    '  run-pipeline --task "..." [--files a,b] [--project <id>] [--dry-run]   resolve configured Step 1.1 Scout -> 1 Iterator -> 2 Escalator -> 3 Council -> 4 Queen and log attempts',
+    '  resolve-pipeline [--project <id>] | sync-config [--dry-run] | scout --query "..." --files a,b',
+    '  dispatch --prompt "..." [--model <id>] [--effort low|med|high|extra] [--send] | dispatch-list',
     '  protocol',
     '  set-protocol [--mode] <full_tilt|full_send|normal|wind_down|end_now> [--reason "..."]',
     '  headless-sync [--force] | refresh-usage | headless-login',
