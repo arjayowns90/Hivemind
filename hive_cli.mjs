@@ -48,6 +48,9 @@ function parseFlags(argv) {
 
 try {
   const flags = parseFlags(args.slice(1));
+  const requestedProtocol = cmd === 'set-protocol'
+    ? String(flags.mode || flags.protocol || (args[1]?.startsWith('--') ? '' : args[1]) || '').trim().toLowerCase()
+    : null;
 
   // Automatically register the calling Antigravity workspace whenever hive_cli runs in a real project
   const autoTrackCmds = new Set([
@@ -55,7 +58,7 @@ try {
     'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt',
   ]);
   const previewPipeline = cmd === 'run-pipeline' && flags['dry-run'];
-  if (!previewPipeline && !flags.project && (autoTrackCmds.has(cmd) || flags.cwd)) {
+  if (requestedProtocol !== 'end_now' && !previewPipeline && !flags.project && (autoTrackCmds.has(cmd) || flags.cwd)) {
     try {
       registerWorkspaceProject(flags.cwd || process.cwd(), { activate: true });
     } catch { /* non-fatal */ }
@@ -73,15 +76,15 @@ try {
   }
 
   if (cmd === 'set-protocol') {
-    const positional = args[1] && !args[1].startsWith('--') ? args[1] : '';
-    const proto = String(flags.mode || flags.protocol || positional || '').toLowerCase();
-    const res = setSwarmProtocol(proto, flags.reason || '');
+    const res = setSwarmProtocol(requestedProtocol, flags.reason || '');
     console.log(JSON.stringify({
       protocol: res.protocol,
       orchestrationMode: loadActiveRolesConfig(res.state.activeProjectId).orchestrationMode,
       lastRunProtocol: res.lastRunProtocol,
       killedPids: res.killedPids,
       stoppedIds: res.stoppedIds,
+      cancellingIds: res.cancellingIds,
+      killFailedIds: res.killFailedIds,
     }));
     process.exit(0);
   }
@@ -110,7 +113,7 @@ try {
 
   if (cmd === 'upsert') {
     const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : undefined);
-    const pidVal = flags.pid !== undefined ? Number(flags.pid) : undefined;
+    const pidVal = flags.pid === 'null' ? null : flags.pid !== undefined ? Number(flags.pid) : undefined;
     const scoreVal = flags.score !== undefined ? Number(flags.score) : undefined;
     const solScoreVal = flags['sol-score'] !== undefined
       ? Number(flags['sol-score'])
@@ -131,7 +134,7 @@ try {
         if (Array.isArray(parsed)) councilReviewsVal = parsed;
       } catch { /* ignore invalid JSON */ }
     }
-    upsertBee({
+    const result = upsertBee({
       id,
       title: flags.title ?? flags.name,
       model: flags.model,
@@ -160,8 +163,9 @@ try {
       escalatedToAstra: flags['escalated-astra'] !== undefined ? String(flags['escalated-astra']) !== 'false' : undefined,
       needsNeonReview: flags['needs-neon-review'] !== undefined ? String(flags['needs-neon-review']) !== 'false' : undefined,
       proofImages: proofImagesVal,
-    });
-    console.log(`Upserted bee "${id}" (status=${flags.status || 'working'})`);
+    }, flags.project);
+    const saved = result.projects[flags.project || result.activeProjectId]?.bees.find((b) => b.id === id);
+    console.log(saved ? `Upserted bee "${id}" (status=${saved.status})` : `Ignored bee "${id}" (protocol=${result.protocol})`);
     process.exit(0);
   }
 
@@ -169,6 +173,7 @@ try {
     const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : undefined);
     if (!id) throw new Error('attempt requires --id <id>');
     const data = {};
+    if (flags['force-override'] === true || flags['force-override'] === 'true') data.forceOverride = true;
     if (flags['verdict-status'] || flags['verdict-score'] !== undefined || flags['verdict-summary']) {
       data.verdict = {};
       if (flags['verdict-status']) data.verdict.status = String(flags['verdict-status']);
@@ -236,7 +241,7 @@ try {
   if (cmd === 'neon-review') {
     const id = flags.id || args[1];
     const score = flags.score ?? args[2];
-    const res = recordNeonReview({ id, score, verdict: flags.verdict, summary: flags.summary });
+    const res = recordNeonReview({ id, score, verdict: flags.verdict, summary: flags.summary, forceOverride: flags['force-override'] === true || flags['force-override'] === 'true' });
     console.log(`Neon review for "${id}": ${res.bee.neonScore}/10 => ${res.approved ? 'APPROVED' : 'REWORK REQUIRED'}`);
     process.exit(0);
   }
@@ -366,10 +371,10 @@ try {
     '  headless-sync [--force] | refresh-usage | headless-login',
     '  set-header --title "..." --subtitle "..." --badge "..."',
     '  upsert --id <id> [--title ...] [--model ...] [--runner ...] [--provider ...] [--role ...] [--status working|queued|done|failed|stopped] [--pid <n>] [--exit-code <n>] [--log <path>] [--summary "..."]',
-    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--sol-score <n> | --iterator-score <n>] [--note "..."]',
+    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--force-override] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--sol-score <n> | --iterator-score <n>] [--note "..."]',
     '  sol-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--neon-signoff pending|approved|rejected] [--escalated-astra true|false] [--summary "..."]',
     '  carbon-review --id <id> --score <0-10> [--summary "..."]',
-    '  neon-review --id <id> --score <0-10> [--verdict approve|rework] [--summary "..."]',
+    '  neon-review --id <id> --score <0-10> [--verdict approve|rework] [--force-override] [--summary "..."]',
     '  remove <id>',
     '  clear-fails',
     '  status',

@@ -460,6 +460,8 @@ server.registerTool(
           lastRunProtocol: result.lastRunProtocol,
           killedPids: result.killedPids,
           stoppedIds: result.stoppedIds,
+          cancellingIds: result.cancellingIds,
+          killFailedIds: result.killFailedIds,
         },
       });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
@@ -491,6 +493,8 @@ server.registerTool(
           lastRunProtocol: result.lastRunProtocol,
           killedPids: result.killedPids,
           stoppedIds: result.stoppedIds,
+          cancellingIds: result.cancellingIds,
+          killFailedIds: result.killFailedIds,
         },
       });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
@@ -510,7 +514,7 @@ server.registerTool(
   'app_clear_fails',
   {
     title: 'App Clear Failed Bees',
-    description: 'App-only action dismissing failed bees cleanly into FINISHED.',
+    description: 'App-only action archiving failed bees while preserving their failure history.',
     inputSchema: {},
     _meta: APP_ONLY_META,
   },
@@ -521,7 +525,7 @@ server.registerTool(
   'app_clear_failed_workers',
   {
     title: 'App Clear Failed Workers',
-    description: 'App-only action dismissing failed workers cleanly into FINISHED (alias for app_clear_fails).',
+    description: 'App-only action archiving failed workers while preserving their failure history (alias for app_clear_fails).',
     inputSchema: {},
     _meta: APP_ONLY_META,
   },
@@ -609,7 +613,7 @@ server.registerTool(
   async ({ beeId }) => {
     try {
       const res = stopSingleBee(beeId);
-      const payload = buildCombinedPayload({ stoppedBee: res.bee.id, killed: res.killed });
+      const payload = buildCombinedPayload({ stoppedBee: res.bee.status === 'stopped' ? res.bee.id : null, stopStatus: res.bee.status, killed: res.killed });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: err?.message || 'Failed to stop worker' }] };
@@ -641,13 +645,14 @@ server.registerTool(
       beeId: z.string(),
       score: z.number().min(0).max(10),
       verdict: z.enum(['approve', 'rework']).optional(),
+      forceOverride: z.boolean().optional(),
       summary: z.string().optional(),
     },
     _meta: APP_ONLY_META,
   },
-  async ({ beeId, score, verdict, summary }) => {
+  async ({ beeId, score, verdict, summary, forceOverride }) => {
     try {
-      const res = recordNeonReview({ id: beeId, score, verdict, summary });
+      const res = recordNeonReview({ id: beeId, score, verdict, summary, forceOverride });
       const payload = buildCombinedPayload({ reviewedBee: res.bee.id, approved: res.approved });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {

@@ -1151,11 +1151,17 @@ function workerRound(bee) {
 }
 
 function neonGate(bee, targetScore = 9) {
+  if (bee.status === 'stale') return ['waiting', 'Stale'];
+  if (bee.status === 'lost') return ['neutral', 'Lost'];
+  if (bee.status === 'cancelling') return ['waiting', 'Cancelling'];
+  if (bee.status === 'kill_failed') return ['neutral', 'Stop failed'];
+  if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   if (bee.queenStatus === 'approved') {
     return ['approved', 'Approved'];
   }
   const vRaw = String(bee.neonVerdict || bee.verdict?.status || '').trim().toLowerCase();
-  const explicitlyApproved = vRaw === 'approve' || vRaw === 'approved';
+  const explicitlyApproved = (vRaw === 'approve' || vRaw === 'approved') &&
+    (bee.forceOverride === true || bee.verdict?.forceOverride === true || bee.neonScore >= targetScore);
   const isDenied = bee.queenStatus === 'denied' ||
     ['bounce', 'reject', 'rejected', 'deny', 'denied', 'rework'].includes(vRaw) ||
     /^NEON REJECTED\b/i.test(bee.summary || '') ||
@@ -1173,11 +1179,15 @@ function neonGate(bee, targetScore = 9) {
   if (bee.queenStatus === 'unscored' || (bee.status === 'done' && !bee.archivedFailure)) {
     return ['neutral', 'Unscored'];
   }
-  if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   return ['neutral', 'Pending'];
 }
 
 function statusDisplay(bee, targetScore = 9) {
+  if (bee.status === 'stale') return ['working', 'Stale'];
+  if (bee.status === 'lost') return ['failed', 'Lost'];
+  if (bee.status === 'cancelling') return ['queued', 'Cancelling'];
+  if (bee.status === 'kill_failed') return ['failed', 'Stop failed'];
+  if (bee.status === 'failed' && bee.archivedFailure) return ['neutral', 'Archived'];
   if (bee.status === 'working') return ['working', 'Working'];
   if (bee.status === 'failed') return ['failed', 'Failed'];
   if (bee.status === 'queued') return ['queued', 'Queued'];
@@ -1306,13 +1316,13 @@ function cleanSummaryText(raw) {
 }
 
 function isIssueWorker(bee) {
-  return bee.status === 'failed' || bee.status === 'stopped';
+  return !bee.archivedFailure && ['failed', 'stopped', 'lost', 'kill_failed', 'cancelling'].includes(bee.status);
 }
 
 function matchesWorker(bee, activeFilter, targetScore) {
   let filterOk = true;
   if (activeFilter === 'active') {
-    filterOk = bee.status === 'working' || bee.status === 'queued';
+    filterOk = ['working', 'queued', 'stale', 'cancelling'].includes(bee.status);
   } else if (activeFilter === 'escalated') {
     filterOk = Boolean(bee.escalatedToAstra);
   } else if (activeFilter === 'verified') {
