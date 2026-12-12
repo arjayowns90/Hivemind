@@ -641,7 +641,7 @@ try {
   // B3. Verify ALL unified MCP tools & frontend tool-call parity
   const toolList = await client.listTools();
   const toolNames = new Set(toolList.tools.map((t) => t.name));
-  assert.equal(toolNames.size, 45);
+  assert.equal(toolNames.size, 46);
   for (const expected of [
     // Public tools
     'usage_panel', 'hivemind_panel',
@@ -650,7 +650,7 @@ try {
     // Swarm app tools
     'usage_swarm_snapshot', 'app_set_priority', 'app_toggle_reset', 'app_set_swarm_protocol',
     'app_clear_fails', 'app_iterate_bee', 'app_retry_bee', 'app_stop_bee', 'app_prune_stale',
-    'app_neon_review', 'app_set_queen_model', 'app_switch_project', 'app_add_project',
+    'app_record_approval', 'app_neon_review', 'app_set_queen_model', 'app_switch_project', 'app_add_project',
     'app_update_workflow_settings', 'app_quick_dispatch', 'app_set_project_benchmarks',
     'app_verify_model_access', 'app_add_provider', 'app_remove_provider',
     'app_set_provider_hidden', 'app_discover_models', 'app_probe_local_endpoint',
@@ -784,6 +784,13 @@ try {
   // Verify hivemind_panel & hivemind_status aliases
   const hmPanel = await client.callTool({ name: 'hivemind_panel', arguments: {} });
   assert.equal(hmPanel.structuredContent.usage.providers.length, 7);
+  const { systemMetrics } = hmPanel.structuredContent;
+  assert.ok(Number.isFinite(systemMetrics.sampledAt));
+  for (const sample of [systemMetrics.cpu, systemMetrics.ram, systemMetrics.gpu]) {
+    assert.ok(['measured', 'unknown'].includes(sample.source));
+    if (sample.source === 'unknown') assert.equal(sample.pct, null);
+    else assert.ok(Number.isFinite(sample.pct) && sample.pct >= 0 && sample.pct <= 100);
+  }
   const hmStatus = await client.callTool({ name: 'hivemind_status', arguments: {} });
   assert.match(hmStatus.content[0].text, /Review Council \(\d+\):/);
   assert.match(hmStatus.content[0].text, /High Council:/);

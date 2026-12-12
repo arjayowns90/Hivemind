@@ -9,7 +9,32 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(__dirname, 'src', 'panel.js');
 const cssPath = path.join(__dirname, 'src', 'panel.css');
 
-const result = await esbuild.build({
+// Some Windows hosts grant access to the checkout but deny listing its
+// ancestors. In that case esbuild's upward package scan cannot even resolve
+// the entry file. Resolve imports through Node without scanning parent dirs.
+const localModules = {
+  name: 'project-local-modules',
+  setup(build) {
+    const root = path.dirname(__dirname);
+    build.onResolve({ filter: /.*/ }, ({ path: id, importer }) => {
+      let file;
+      if (path.isAbsolute(id)) file = id;
+      else if (id.startsWith('.')) file = path.resolve(root, path.dirname(importer), id);
+      else file = fileURLToPath(import.meta.resolve(id));
+      const relative = path.relative(root, file);
+      const dependency = relative.indexOf('node_modules' + path.sep);
+      let local = dependency < 0 ? relative : relative.slice(dependency);
+      if (local.startsWith('..') || path.isAbsolute(local)) throw new Error('Import outside project: ' + id);
+      if (!path.extname(local) && fs.existsSync(path.join(root, local + '.js'))) local += '.js';
+      return { path: local.replaceAll(path.sep, '/'), namespace: 'project' };
+    });
+    build.onLoad({ filter: /.*/, namespace: 'project' }, ({ path: id }) => ({
+      contents: fs.readFileSync(path.join(root, id)), loader: id.endsWith('.json') ? 'json' : 'js',
+    }));
+  },
+};
+
+const options = {
   entryPoints: [entry],
   bundle: true,
   format: 'esm',
@@ -25,6 +50,10 @@ const result = await esbuild.build({
       build.onLoad({ filter: /.*/, namespace: 'hivemind' }, () => ({ contents: buildMilkdropPresetModule(), loader: 'js' }));
     },
   }],
+};
+const result = await esbuild.build({ ...options, logLevel: 'silent' }).catch(err => {
+  if (process.platform !== 'win32' || !err.errors?.some(e => /Cannot read directory .*Access is denied/i.test(e.text))) throw err;
+  return esbuild.build({ ...options, plugins: [...options.plugins, localModules] });
 });
 
 const jsBundle = result.outputFiles?.[0]?.text;

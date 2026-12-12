@@ -1,9 +1,10 @@
+import { BUILTIN_MODELS, findProvider } from '../../lib/provider_catalog.mjs';
 import { formatModelDisplayName } from './bee_status.js';
 
 const LOCAL_PROCESS_PROVIDERS = new Set([
   'local', 'local-runner', 'process', 'script', 'tool', 'shell', 'system', 'cli-runner',
 ]);
-const AI_FAMILY = /^(?:gemini|claude|gpt|o[134]|codex|llama|qwen|deepseek|mistral|opus|sonnet|haiku|fable)(?=$|[-.:0-9])/;
+const AI_FAMILY = /^(?:gemini|claude|gpt|o[134]|codex|llama|qwen|deepseek|mistral|opus|sonnet|haiku)(?=$|[-.:0-9])/;
 const EFFORT_LABELS = {
   low: 'Low', med: 'Medium', medium: 'Medium', high: 'High',
   xhigh: 'XHigh', extra: 'XHigh', max: 'Max', ultra: 'Ultra',
@@ -19,10 +20,10 @@ export function classifyWorkerRunner(worker, providers = []) {
   const reported = providers.find((p) => providerKey && modelKey(p.id) === providerKey);
   const matched = key && providers.find((p) => [p.id, p.name, p.modelId, p.model, p.modelLabel?.split(' · ')[0]]
     .some((value) => value && [key, key.replace(EFFORT_SUFFIX, '')].includes(modelKey(value))));
-  const knownFamily = AI_FAMILY.test(key.split('/').at(-1));
+  const knownFamily = AI_FAMILY.test(key.split('/').at(-1)) || findProvider(BUILTIN_MODELS, key);
   // An explicit runner or model takes precedence over provider defaults on older records.
   const isLocalProcess = LOCAL_PROCESS_PROVIDERS.has(providerKey)
-    || (key ? !matched && !knownFamily : !reported && !AI_FAMILY.test(providerKey));
+    || (key ? !matched && !knownFamily : !reported && !AI_FAMILY.test(providerKey) && !findProvider(BUILTIN_MODELS, providerKey));
   return { isLocalProcess, identifier, provider: matched || reported };
 }
 

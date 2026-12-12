@@ -386,7 +386,7 @@ export function renderHoneycombHiveShell({
 export function createPixiHiveGraph({
   isReducedMotion,
   cleanModelName,
-  neonGate,
+  approvalGate,
   fmtCompactDuration,
   onInspectBee,
   onShowTooltip,
@@ -513,7 +513,7 @@ export function createPixiHiveGraph({
     }
     handoffs = next;
     deliberation = workers.filter((bee) => handoffs.has(bee.id) || bee.status === 'working' ||
-      bee.needsNeonReview || (bee.status === 'queued' && bee.attempts?.length));
+      bee.awaitingApproval || (bee.status === 'queued' && bee.attempts?.length));
   }
 
   function drawDeliberation(paint) {
@@ -526,9 +526,9 @@ export function createPixiHiveGraph({
       const handoff = handoffs.get(bee.id);
       const age = simTime - (handoff?.at ?? -100);
       const isHandoff = age >= 0 && age < 3.3;
-      const active = bee.status === 'working' || bee.needsNeonReview || (bee.status === 'queued' && bee.attempts?.length);
+      const active = bee.status === 'working' || bee.awaitingApproval || (bee.status === 'queued' && bee.attempts?.length);
       if (!isHandoff && !active) continue;
-      const attempts = bee.attempts?.length || bee.solAttempts || 0;
+      const attempts = bee.attempts?.length || bee.builderAttempts || 0;
       const time = isHandoff ? age : (simTime + (hashStr(bee.id) % 120) / 24) % 5;
       if (time >= 3.3) continue;
       const reviewer = deliberation.find((candidate) => candidate !== bee && (
@@ -542,7 +542,7 @@ export function createPixiHiveGraph({
       const x = from.x + (to.x - from.x) * travel;
       const y = from.y + (to.y - from.y) * travel - 30 - Math.sin(u * Math.PI) * 14;
       const point = worldToScreen(x, y);
-      const label = isHandoff ? handoff.label : (attempts > 1 ? `#${Math.min(attempts, 99)}` : (bee.needsNeonReview ? '?' : (hashStr(bee.id) % 2 ? '?' : '…')));
+      const label = isHandoff ? handoff.label : (attempts > 1 ? `#${Math.min(attempts, 99)}` : (bee.awaitingApproval ? '?' : (hashStr(bee.id) % 2 ? '?' : '…')));
       const color = isHandoff ? (handoff.bounced ? '#ffc4bb' : '#bdeed7') : '#ffedbc';
       const alpha = Math.min(1, time * 6, (3.3 - time) * 3.6);
       paint(count++, label, color, Math.round(point.x), Math.round(point.y), alpha);
@@ -1038,7 +1038,7 @@ export function createPixiHiveGraph({
       // === NESTED INNER WORKER HONEYCOMB (1 inner hexagon per individual worker!) ===
       zoomedGoalTitle = activeZoomGroup.title;
       const workers = [...activeZoomGroup.bees].sort((a, b) => {
-        const rank = (x) => (x.status === 'working' ? 0 : (x.needsNeonReview ? 1 : (x.status === 'failed' ? 2 : 3)));
+        const rank = (x) => (x.status === 'working' ? 0 : (x.awaitingApproval ? 1 : (x.status === 'failed' ? 2 : 3)));
         return rank(a) - rank(b);
       });
       // Up to 36 individual worker cells cleanly arranged in spiral rings (Ring 1=6, Ring 2=12, Ring 3=18)
@@ -1048,7 +1048,7 @@ export function createPixiHiveGraph({
       let gDone = 0;
       let gWork = 0;
       for (const b of activeZoomGroup.bees) {
-        const [gate] = neonGate(b, latestWf.targetQualityScore);
+        const [gate] = approvalGate(b, latestWf.targetQualityScore);
         if (b.status === 'working' || b.status === 'queued') gWork++;
         if (b.status === 'done' || gate === 'approved') gDone++;
       }
@@ -1062,13 +1062,13 @@ export function createPixiHiveGraph({
         const rk = chronoRank.get(b.id) ?? 0;
         const inReplayFrontier = !isLive && (replayRatio - rk) < 0.06 && (replayRatio - rk) >= -0.01;
         const isWork = inReplayFrontier || b.status === 'working' || b.status === 'queued';
-        const [gate, gateLabel] = neonGate(b, latestWf.targetQualityScore);
+        const [gate, gateLabel] = approvalGate(b, latestWf.targetQualityScore);
         const isDone = !inReplayFrontier && (b.status === 'done' || gate === 'approved');
-        const isReview = Boolean(b.needsNeonReview) && !inReplayFrontier;
+        const isReview = Boolean(b.awaitingApproval) && !inReplayFrontier;
         const hue = arcadeBeeHue(b.id, b.provider);
-        const scoreInfo = Number.isFinite(b.neonScore)
-          ? `Queen ${b.neonScore}/10`
-          : (Number.isFinite(b.solScore) ? `${b.solScore}/10` : gateLabel);
+        const scoreInfo = Number.isFinite(b.approvalScore)
+          ? `Queen ${b.approvalScore}/10`
+          : (Number.isFinite(b.builderScore) ? `${b.builderScore}/10` : gateLabel);
         const actor = upsertActor(
           b,
           c.x,
@@ -1078,7 +1078,7 @@ export function createPixiHiveGraph({
             isWork,
             isDone,
             isReview,
-            isEscalated: Boolean(b.escalatedToAstra),
+            isEscalated: Boolean(b.escalated),
             tipTitle: `${b.id} · ${b.title || 'Worker'}`,
             tipBody: `${cleanModelName(b.model, b.provider)} · ${scoreInfo} · ${fmtCompactDuration(b.elapsedSec)} — click to open Inspector`,
           },
@@ -1104,7 +1104,7 @@ export function createPixiHiveGraph({
       allGoalGroups.forEach((group, gIdx) => {
         const slot = coords[gIdx];
         const sortedBees = [...group.bees].sort((a, b) => {
-          const rank = (x) => (x.status === 'working' ? 0 : (x.needsNeonReview ? 1 : (x.status === 'failed' ? 2 : 3)));
+          const rank = (x) => (x.status === 'working' ? 0 : (x.awaitingApproval ? 1 : (x.status === 'failed' ? 2 : 3)));
           return rank(a) - rank(b);
         });
         const shown = sortedBees.slice(0, 3);
@@ -1125,10 +1125,10 @@ export function createPixiHiveGraph({
           const rk = chronoRank.get(b.id) ?? 0;
           const inReplayFrontier = !isLive && (replayRatio - rk) < 0.06 && (replayRatio - rk) >= -0.01;
           const isWork = inReplayFrontier || b.status === 'working' || b.status === 'queued';
-          const isDone = !inReplayFrontier && (b.status === 'done' || neonGate(b, latestWf.targetQualityScore)[0] === 'approved');
+          const isDone = !inReplayFrontier && (b.status === 'done' || approvalGate(b, latestWf.targetQualityScore)[0] === 'approved');
           if (isDone) gDone++;
           if (isWork) gWork++;
-          if (b.escalatedToAstra) gEsc++;
+          if (b.escalated) gEsc++;
         }
         group._doneCount = gDone;
         group._workCount = gWork;
@@ -1146,13 +1146,13 @@ export function createPixiHiveGraph({
           const rk = chronoRank.get(b.id) ?? 0;
           const inReplayFrontier = !isLive && (replayRatio - rk) < 0.06 && (replayRatio - rk) >= -0.01;
           const isWork = inReplayFrontier || b.status === 'working' || b.status === 'queued';
-          const [gate, gateLabel] = neonGate(b, latestWf.targetQualityScore);
+          const [gate, gateLabel] = approvalGate(b, latestWf.targetQualityScore);
           const isDone = !inReplayFrontier && (b.status === 'done' || gate === 'approved');
-          const isReview = Boolean(b.needsNeonReview) && !inReplayFrontier;
+          const isReview = Boolean(b.awaitingApproval) && !inReplayFrontier;
           const hue = arcadeBeeHue(b.id, b.provider);
-          const scoreInfo = Number.isFinite(b.neonScore)
-            ? `Queen ${b.neonScore}/10`
-            : (Number.isFinite(b.solScore) ? `${b.solScore}/10` : gateLabel);
+          const scoreInfo = Number.isFinite(b.approvalScore)
+            ? `Queen ${b.approvalScore}/10`
+            : (Number.isFinite(b.builderScore) ? `${b.builderScore}/10` : gateLabel);
           upsertActor(
             b,
             tx,
@@ -1162,7 +1162,7 @@ export function createPixiHiveGraph({
               isWork,
               isDone,
               isReview,
-              isEscalated: Boolean(b.escalatedToAstra),
+              isEscalated: Boolean(b.escalated),
               tipTitle: `${b.id} · ${b.title || 'Worker'}`,
               tipBody: `${cleanModelName(b.model, b.provider)} · ${scoreInfo} · ${fmtCompactDuration(b.elapsedSec)} — click hex to zoom in`,
             },
@@ -1764,7 +1764,7 @@ export function createPixiHiveGraph({
     if (animateBees) updateDeliberation(nonQueenWorkers, initial);
     else { handoffs.clear(); deliberation = []; }
 
-    const sig = `${swarm.activeProjectId}:${nonQueenWorkers.length}:${nonQueenWorkers.slice(0, 6).map((b) => `${b.id}:${b.status}:${b.needsNeonReview}`).join(',')}`;
+    const sig = `${swarm.activeProjectId}:${nonQueenWorkers.length}:${nonQueenWorkers.slice(0, 6).map((b) => `${b.id}:${b.status}:${b.awaitingApproval}`).join(',')}`;
     const dataChanged = sig !== lastDataSig;
     lastDataSig = sig;
 

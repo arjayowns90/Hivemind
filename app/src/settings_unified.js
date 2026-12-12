@@ -1,3 +1,4 @@
+import { SEAT_DEFAULTS } from '../../lib/provider_catalog.mjs';
 import { CODEX_SPEED_TIERS, normalizeSwarmRolePrefs, PROVIDER_EFFORTS } from '../../lib/swarm_role_prefs.mjs';
 import { CODEX_BOLT_ICON, CODEX_SPEED_LABELS } from './codex_speed_tooltip.js';
 // Unified Hivemind v1.1 — Unified Settings Sections
@@ -57,19 +58,19 @@ export const GEN1_PRESET = {
 
 export const ROLES_DEFAULTS = {
   highCouncil: {
-    lead: 'fable-5.2-high',
-    pushbackA: 'gpt-6.2-astra-high',
-    pushbackB: 'gemini-4-neon-high',
+    lead: SEAT_DEFAULTS.lead,
+    pushbackA: SEAT_DEFAULTS.pushbackA,
+    pushbackB: SEAT_DEFAULTS.pushbackB,
   },
   quickDecision: {
     enabled: false,
-    claudeSeat: 'claude-sonnet-5.5-medium',
-    codexSeat: 'gpt-6.2-sol-medium',
-    geminiSeat: 'gemini-4-hydrogen-medium',
+    claudeSeat: SEAT_DEFAULTS.claudeSeat,
+    codexSeat: SEAT_DEFAULTS.codexSeat,
+    geminiSeat: SEAT_DEFAULTS.geminiSeat,
   },
   swarmRoles: {
-    queenBee: 'fable-5.2-high',
-    actingQueenFallback: 'gpt-6.2-astra-high',
+    queenBee: SEAT_DEFAULTS.lead,
+    actingQueenFallback: SEAT_DEFAULTS.pushbackA,
     defaultWorkerEffort: 'medium',
     codexLightning: 'queen_decides',
     claudeQueenReservePct: 85,
@@ -77,17 +78,6 @@ export const ROLES_DEFAULTS = {
     autoResetWakeup: true,
   },
 };
-
-const BASE_COUNCIL_MODELS = [
-  { value: 'fable-5.2-high', label: 'Fable 5.2 High', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
-  { value: 'gpt-6.2-astra-high', label: 'GPT-6.2-Astra High', sub: 'Codex CLI', dotColor: 'var(--dot-codex)' },
-  { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
-  { value: 'claude-opus-5.5-high', label: 'Opus 5.5 High', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
-  { value: 'claude-sonnet-5.5-medium', label: 'Claude Sonnet 5.5', sub: 'Claude CLI', dotColor: 'var(--dot-claude)' },
-  { value: 'gpt-6.2-sol-medium', label: 'GPT-6.2-Sol Medium', sub: 'Codex CLI', dotColor: 'var(--dot-codex)' },
-  { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
-  { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', sub: 'Gemini Swarm', dotColor: 'var(--dot-gemini)' },
-];
 
 export function normalizeUiPrefs(raw) {
   return {
@@ -138,12 +128,8 @@ export function normalizeRolesConfig(raw) {
 function buildCouncilOptions(selectedVal, providers, modelDotColor) {
   const seen = new Set();
   const list = [];
-  for (const m of BASE_COUNCIL_MODELS) {
-    seen.add(m.value);
-    list.push({ ...m, selected: selectedVal === m.value });
-  }
   for (const p of providers || []) {
-    const val = `${p.vendor || p.id}:${p.modelId || p.id}:${p.effort || 'high'}`;
+    const val = p.councilSlug || p.modelId || p.id;
     if (seen.has(val)) continue;
     seen.add(val);
     list.push({
@@ -506,7 +492,7 @@ export function renderGuardrailsCard({
   const sr = normalizeSwarmRolePrefs(normalizeRolesConfig(rolesConfig).swarmRoles, {}, cliCapabilities);
   const reservePct = Math.min(95, Math.max(50, Number(sr.claudeQueenReservePct ?? 85)));
   const hardCapPct = Math.min(100, Math.max(85, Number(sr.hardQuotaCapPct ?? 98)));
-  const queenId = workflow?.roles?.queen || usage?.queen?.providerId;
+  const queenId = workflow?.stages?.approver || workflow?.roles?.queen || usage?.queen?.providerId;
   const queen = providers.find((provider) => provider.id === queenId);
   const queenName = queen?.name || (usage?.queen?.providerId === queenId ? usage?.queen?.name : queenId);
   const queenProvider = queen?.cliLabel || queen?.vendor;

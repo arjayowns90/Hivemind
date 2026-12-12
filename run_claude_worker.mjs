@@ -22,7 +22,7 @@ function requireVal(argv, i, flag) {
 
 function parseArgs(argv) {
   const o = {
-    model: "claude-opus-5-5",
+    model: readUsageState().providers.claude.modelId,
     effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
@@ -166,7 +166,8 @@ try {
   const { args } = buildExecutionPolicy({
     ...opts, provider: "claude", binary: claudeExe, promptFile: undefined, dangerouslyBypass: true,
   });
-  if (isSaveLocked(readUsageState().providers, "claude", modelSeat("claude", opts.model), opts.forceManual)) {
+  const roster = readUsageState().providers;
+  if (isSaveLocked(roster, "claude", modelSeat("claude", opts.model, roster), opts.forceManual)) {
     console.error("BLOCKED by HiveMind SAVE lock");
     process.exit(2);
   }

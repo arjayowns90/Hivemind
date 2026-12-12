@@ -62,7 +62,7 @@ function requireVal(argv, i, flag) {
 
 function parseArgs(argv) {
   const o = {
-    model: "gpt-6.2-astra",
+    model: readUsageState().providers.codex.modelId,
     effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
@@ -159,7 +159,8 @@ try {
   const { args } = buildExecutionPolicy({
     ...opts, provider: "codex", binary: codexExe, promptFile: undefined,
   });
-  if (isSaveLocked(readUsageState().providers, "codex", modelSeat("codex", opts.model), opts.forceManual)) {
+  const roster = readUsageState().providers;
+  if (isSaveLocked(roster, "codex", modelSeat("codex", opts.model, roster), opts.forceManual)) {
     console.error("BLOCKED by HiveMind SAVE lock");
     process.exit(2);
   }

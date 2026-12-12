@@ -327,10 +327,12 @@ test('HM-09 a failed atomic rename leaves the original data intact', (t) => {
   const file = paths.getStateWritePath();
   usage.setProviderPriority('codex', 'SAVE');
   const before = fs.readFileSync(file);
+  const beforeFiles = fs.readdirSync(cfg).sort();
   t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('disk error'), { code: 'EIO' }); });
   assert.throws(() => usage.setProviderPriority('codex', 'BURN'), /disk error/);
   assert.deepEqual(fs.readFileSync(file), before);
-  assert.deepEqual(fs.readdirSync(cfg), ['usage_state.json']);
+  assert.deepEqual(fs.readdirSync(cfg).sort(), beforeFiles);
+  assert.equal(usage.readUsageState().providers.codex.priority, 'SAVE');
 });
 
 test('HM-04 END NOW persists first, stops all projects, verifies exit and fences late updates after resume', async (t) => {
@@ -522,16 +524,16 @@ test('HM-10 clear and prune retain failure status, evidence and timestamps', () 
 test('Gen 1 and Gen 2 shared worker labels distinguish stale, lost, pending and failed stops', () => {
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
   const html = fs.readFileSync(path.join(root, 'app/dist/panel.html'), 'utf8');
-  const functions = ['neonGate', 'statusDisplay', 'isIssueWorker'].map((name) =>
+  const functions = ['approvalGate', 'statusDisplay', 'isIssueWorker'].map((name) =>
     source.match(new RegExp('^function ' + name + '\\([^]*?^}', 'm'))[0]);
   const { display, issue } = vm.runInNewContext(functions.join('\n') + '\n({ display: statusDisplay, issue: isIssueWorker })');
   for (const [status, label] of [['stale', 'Stale'], ['lost', 'Lost'], ['cancelling', 'Cancelling'], ['kill_failed', 'Stop failed']]) {
-    assert.equal(display({ status, neonScore: 10 })[1], label);
+    assert.equal(display({ status, approvalScore: 10 })[1], label);
     assert.equal(issue({ status }), status !== 'stale');
     assert.ok(html.includes(label));
   }
   assert.equal(display({ status: 'failed', archivedFailure: true })[1], 'Archived');
-  assert.equal(display({ status: 'done', neonVerdict: 'approve', neonScore: 9 }, 9.5)[1], 'Denied');
+  assert.equal(display({ status: 'done', approvalVerdict: 'approve', approvalScore: 9 }, 9.5)[1], 'Denied');
 });
 
 test('Windows Codex discovery checks all full installations before sandbox copies, including PATH order', () => {

@@ -466,7 +466,7 @@ export function createFloatingQueenBee({ isEnabled, isReducedMotion, onSetProtoc
   let rafId = null;
 
   let data = {
-    modelName: 'Gemini 4 Neon',
+    modelName: 'Approver',
     dotColor: '#60A5FA',
     statusLabel: 'Standby',
     statusCls: 'is-idle',

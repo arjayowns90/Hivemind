@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { getSystemMetrics } from './lib/system_metrics.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -32,7 +33,7 @@ import {
   pruneStaleBees,
   queueWorkerIteration,
   readSwarmState,
-  recordNeonReview,
+  recordApproval,
   registerWorkspaceProject,
   requestBeeIterate,
   retryBee,
@@ -97,6 +98,7 @@ function councilRolesFromMembers(members) {
   return { members, lead, pushbackA, pushbackB };
 }
 
+let systemMetrics = null;
 function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
   const platform = probePlatform({ force: forcePlatform });
   const globalRolesConfig = loadRolesConfig();
@@ -107,7 +109,7 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
   const rolesConfig = { ...usage.rolesConfig };
   if (usage.workflowProjectId) {
     const byId = new Map(usage.providers.map((provider) => [provider.id, provider]));
-    const members = usage.workflow.roles.councilReviewers.map((id) => providerIdToCouncilSlug(byId.get(id), id));
+    const members = usage.workflow.stages.reviewCouncil.map((id) => providerIdToCouncilSlug(byId.get(id), id));
     rolesConfig.highCouncil = councilRolesFromMembers(members);
   }
   const cliProbe = getCliProbeStatus(usage.nowMs);
@@ -118,7 +120,7 @@ function buildCombinedPayload(extra = null, { forcePlatform = false } = {}) {
     projectId,
     recentIds: dispatchItems.slice(-20).map((item) => item.id),
   };
-  const base = { usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities, dispatchQueue };
+  const base = { systemMetrics, usage, swarm, uiPrefs, rolesConfig, projects, platform, cliProbe, cliCapabilities: usage.cliCapabilities, dispatchQueue };
   return extra ? { ...base, ...extra } : base;
 }
 
@@ -148,7 +150,7 @@ function summarizeCombined(payload) {
     const note = bee.iterationNote ? ` · Focus note: ${JSON.stringify(bee.iterationNote)}` : '';
     lines.push(`Queued iteration for ${bee.id}${model}${note}`);
   }
-  const councilIds = Array.isArray(usage.workflow?.roles?.councilReviewers) ? usage.workflow.roles.councilReviewers : [];
+  const councilIds = Array.isArray(usage.workflow?.stages?.reviewCouncil) ? usage.workflow.stages.reviewCouncil : [];
   if (councilIds.length > 0) {
     const councilNames = councilIds.map((id) => usage.providers.find((p) => p.id === id)?.name || id);
     lines.push(`Review Council (${councilNames.length}): ${councilNames.join(', ')}`);
@@ -209,6 +211,7 @@ server.registerResource(
 
 async function handleOpenPanel({ workspaceDir } = {}) {
   triggerBackgroundGoogleSync();
+  systemMetrics = await getSystemMetrics();
   try {
     const targetDir = workspaceDir || process.env.ANTIGRAVITY_WORKSPACE || process.env.HIVEMIND_WORKSPACE_DIR || process.cwd();
     registerWorkspaceProject(targetDir, { activate: Boolean(workspaceDir) });
@@ -222,6 +225,7 @@ async function handleOpenPanel({ workspaceDir } = {}) {
 
 async function handleStatus({ workspaceDir } = {}) {
   triggerBackgroundGoogleSync();
+  systemMetrics = await getSystemMetrics();
   try {
     const targetDir = workspaceDir || process.env.ANTIGRAVITY_WORKSPACE || process.env.HIVEMIND_WORKSPACE_DIR || process.cwd();
     registerWorkspaceProject(targetDir, { activate: Boolean(workspaceDir) });
@@ -299,7 +303,7 @@ server.registerTool(
     title: 'Toggle Provider Free-Reset Flag',
     description: 'Update the free-reset used toggle for a provider (only when requested by the user).',
     inputSchema: {
-      provider: z.enum(['gemini', 'gemini_carbon', 'codex', 'codex_sol', 'claude', 'fable', 'gclaude']),
+      provider: z.string().trim().min(1),
       resetUsed: z.boolean().optional(),
     },
   },
@@ -312,7 +316,7 @@ server.registerTool(
     title: 'Mark Provider Free-Reset Used',
     description: 'Update the free-reset used toggle for a provider (alias for usage_reset_used).',
     inputSchema: {
-      provider: z.enum(['gemini', 'gemini_carbon', 'codex', 'codex_sol', 'claude', 'fable', 'gclaude']),
+      provider: z.string().trim().min(1),
       resetUsed: z.boolean().optional(),
     },
   },
@@ -330,6 +334,7 @@ server.registerTool(
     _meta: APP_ONLY_META,
   },
   async () => {
+    systemMetrics = await getSystemMetrics();
     const payload = buildCombinedPayload();
     return {
       content: [{ type: 'text', text: 'ok' }],
@@ -636,11 +641,11 @@ server.registerTool(
   },
 );
 
-server.registerTool(
-  'app_neon_review',
+for (const toolName of ['app_record_approval', 'app_neon_review']) server.registerTool(
+  toolName,
   {
-    title: 'App Record Neon Review',
-    description: 'App-only action recording Neon final score and approve/rework verdict on a worker.',
+    title: 'App Record Final Review',
+    description: 'App-only action recording the final score and approve/rework verdict on a worker.',
     inputSchema: {
       beeId: z.string(),
       score: z.number().min(0).max(10),
@@ -652,7 +657,7 @@ server.registerTool(
   },
   async ({ beeId, score, verdict, summary, forceOverride }) => {
     try {
-      const res = recordNeonReview({ id: beeId, score, verdict, summary, forceOverride });
+      const res = recordApproval({ id: beeId, score, verdict, summary, forceOverride });
       const payload = buildCombinedPayload({ reviewedBee: res.bee.id, approved: res.approved });
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: payload };
     } catch (err) {
@@ -898,6 +903,8 @@ server.registerTool(
         summaryCache: z.boolean().optional(),
       }).strict().optional(),
       stages: z.object({
+        builder: z.string().optional(), escalator: z.string().optional(),
+        reviewCouncil: z.array(z.string()).optional(), approver: z.string().optional(),
         fastBuilder: z.boolean().optional(),
         escalation: z.boolean().optional(),
         secondReviewer: z.boolean().optional(),
@@ -919,8 +926,8 @@ server.registerTool(
     try {
       const nextState = updateWorkflowSettings(patch);
       if (patch.quickDecision) patchRolesConfig({ quickDecision: patch.quickDecision }, { projectId: patch.projectId });
-      if (!patch.projectId && patch.roles && (Array.isArray(patch.roles.councilReviewers) || typeof patch.roles.secondReviewer === 'string')) {
-        const ids = nextState.workflow?.roles?.councilReviewers || [];
+      if (!patch.projectId && (Array.isArray(patch.stages?.reviewCouncil) || Array.isArray(patch.roles?.councilReviewers) || typeof patch.roles?.secondReviewer === 'string')) {
+        const ids = nextState.workflow?.stages?.reviewCouncil || [];
         if (ids.length > 0) {
           const slugs = ids.map((id) => providerIdToCouncilSlug(nextState.providers?.[id], id));
           try {
@@ -1367,7 +1374,7 @@ async function readBeeReports(bee) {
     const stat = await fs.promises.stat(bee.log);
     if (!stat.isFile() || stat.size === 0) return reports;
     const start = Math.max(0, stat.size - 16 * 1024 * 1024);
-    if (!start && bee.solAttempts === 1) report.attempt = 1;
+    if (!start && bee.builderAttempts === 1) report.attempt = 1;
     const input = fs.createReadStream(bee.log, { start, end: stat.size - 1, encoding: 'utf8' });
     const lines = createInterface({ input, crlfDelay: Infinity });
     try {

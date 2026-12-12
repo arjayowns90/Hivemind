@@ -1,16 +1,17 @@
 #!/usr/bin/env node
+import { normalizeStageCommand, normalizeStageFlags, stageOutput } from './lib/stage_schema.mjs';
 import {
   buildSwarmSnapshot,
   clearFailedBees,
   readSwarmState,
-  recordCarbonReview,
-  recordNeonReview,
+  recordCouncilReview,
+  recordApproval,
   registerWorkspaceProject,
   removeBee,
   resolveSwarmDispatch,
   setSwarmHeader,
   setSwarmProtocol,
-  updateSolLoopState,
+  updateBuilderLoopState,
   upsertAttempt,
   upsertBee,
 } from './lib/swarm_core.mjs';
@@ -21,7 +22,7 @@ import { enqueueDispatch, markDispatch, readDispatchQueue, resolvePipeline, runP
 import { buildScoutDigest } from './lib/scout_core.mjs';
 
 const args = process.argv.slice(2);
-const cmd = (args[0] || 'status').toLowerCase();
+const cmd = normalizeStageCommand((args[0] || 'status').toLowerCase());
 
 function parseFlags(argv) {
   const out = {};
@@ -47,15 +48,15 @@ function parseFlags(argv) {
 }
 
 try {
-  const flags = parseFlags(args.slice(1));
+  const flags = normalizeStageFlags(parseFlags(args.slice(1)));
   const requestedProtocol = cmd === 'set-protocol'
     ? String(flags.mode || flags.protocol || (args[1]?.startsWith('--') ? '' : args[1]) || '').trim().toLowerCase()
     : null;
 
   // Automatically register the calling Antigravity workspace whenever hive_cli runs in a real project
   const autoTrackCmds = new Set([
-    'set-protocol', 'set-header', 'upsert', 'sol-loop',
-    'carbon-review', 'neon-review', 'remove', 'clear-fails', 'attempt',
+    'set-protocol', 'set-header', 'upsert', 'builder-loop',
+    'council-review', 'approval-review', 'remove', 'clear-fails', 'attempt',
   ]);
   const previewPipeline = cmd === 'run-pipeline' && flags['dry-run'];
   if (requestedProtocol !== 'end_now' && !previewPipeline && !flags.project && (autoTrackCmds.has(cmd) || flags.cwd)) {
@@ -115,13 +116,13 @@ try {
     const id = flags.id || (args[1] && !args[1].startsWith('--') ? args[1] : undefined);
     const pidVal = flags.pid === 'null' ? null : flags.pid !== undefined ? Number(flags.pid) : undefined;
     const scoreVal = flags.score !== undefined ? Number(flags.score) : undefined;
-    const solScoreVal = flags['sol-score'] !== undefined
-      ? Number(flags['sol-score'])
+    const builderScoreVal = flags['builder-score'] !== undefined
+      ? Number(flags['builder-score'])
       : (flags['iterator-score'] !== undefined ? Number(flags['iterator-score']) : undefined);
-    const carbonScoreVal = flags['carbon-score'] !== undefined ? Number(flags['carbon-score']) : undefined;
-    const neonScoreVal = flags['neon-score'] !== undefined ? Number(flags['neon-score']) : undefined;
-    const solAttemptsVal = flags['sol-attempts'] !== undefined ? Number(flags['sol-attempts']) : undefined;
-    const maxSolAttemptsVal = flags['max-sol-attempts'] !== undefined ? Number(flags['max-sol-attempts']) : undefined;
+    const reviewScoreVal = flags['review-score'] !== undefined ? Number(flags['review-score']) : undefined;
+    const approvalScoreVal = flags['approval-score'] !== undefined ? Number(flags['approval-score']) : undefined;
+    const builderAttemptsVal = flags['builder-attempts'] !== undefined ? Number(flags['builder-attempts']) : undefined;
+    const maxBuilderAttemptsVal = flags['max-builder-attempts'] !== undefined ? Number(flags['max-builder-attempts']) : undefined;
     const escAttemptsVal = flags['escalation-attempts'] !== undefined ? Number(flags['escalation-attempts']) : undefined;
     const maxEscAttemptsVal = flags['max-escalation-attempts'] !== undefined ? Number(flags['max-escalation-attempts']) : undefined;
     const proofImagesVal = typeof flags['proof-images'] === 'string'
@@ -152,16 +153,18 @@ try {
       log: flags.log,
       summary: flags.summary,
       score: Number.isNaN(scoreVal) ? undefined : scoreVal,
-      solScore: Number.isNaN(solScoreVal) ? undefined : solScoreVal,
-      carbonScore: Number.isNaN(carbonScoreVal) ? undefined : carbonScoreVal,
-      neonScore: Number.isNaN(neonScoreVal) ? undefined : neonScoreVal,
+      builderScore: Number.isNaN(builderScoreVal) ? undefined : builderScoreVal,
+      reviewScore: Number.isNaN(reviewScoreVal) ? undefined : reviewScoreVal,
+      approvalScore: Number.isNaN(approvalScoreVal) ? undefined : approvalScoreVal,
+      approvalVerdict: flags['approval-verdict'],
+      escalatorScore: flags['escalator-score'] !== undefined ? Number(flags['escalator-score']) : undefined,
       councilReviews: councilReviewsVal,
-      solAttempts: Number.isNaN(solAttemptsVal) ? undefined : solAttemptsVal,
-      maxSolAttempts: Number.isNaN(maxSolAttemptsVal) ? undefined : maxSolAttemptsVal,
+      builderAttempts: Number.isNaN(builderAttemptsVal) ? undefined : builderAttemptsVal,
+      maxBuilderAttempts: Number.isNaN(maxBuilderAttemptsVal) ? undefined : maxBuilderAttemptsVal,
       escalationAttempts: Number.isNaN(escAttemptsVal) ? undefined : escAttemptsVal,
       maxEscalationAttempts: Number.isNaN(maxEscAttemptsVal) ? undefined : maxEscAttemptsVal,
-      escalatedToAstra: flags['escalated-astra'] !== undefined ? String(flags['escalated-astra']) !== 'false' : undefined,
-      needsNeonReview: flags['needs-neon-review'] !== undefined ? String(flags['needs-neon-review']) !== 'false' : undefined,
+      escalated: flags['escalated'] !== undefined ? String(flags['escalated']) !== 'false' : undefined,
+      awaitingApproval: flags['awaiting-approval'] !== undefined ? String(flags['awaiting-approval']) !== 'false' : undefined,
       proofImages: proofImagesVal,
     }, flags.project);
     const saved = result.projects[flags.project || result.activeProjectId]?.bees.find((b) => b.id === id);
@@ -197,9 +200,9 @@ try {
         blockers: flags['council-blockers'] ? String(flags['council-blockers']) : undefined,
       };
     }
-    const iterScoreRaw = flags['sol-score'] !== undefined ? flags['sol-score'] : flags['iterator-score'];
+    const iterScoreRaw = flags['builder-score'] !== undefined ? flags['builder-score'] : flags['iterator-score'];
     if (iterScoreRaw !== undefined && Number.isFinite(Number(iterScoreRaw))) {
-      data.solScore = Number(iterScoreRaw);
+      data.builderScore = Number(iterScoreRaw);
     }
     if (flags.note || flags.status) {
       data.attempt = {
@@ -213,36 +216,36 @@ try {
     process.exit(0);
   }
 
-  if (cmd === 'sol-loop') {
+  if (cmd === 'builder-loop') {
     const patch = {};
     if (flags.round !== undefined) patch.round = Number(flags.round);
     if (flags.max !== undefined) patch.maxRounds = Number(flags.max);
     if (flags.status !== undefined) patch.status = String(flags.status);
     if (flags['active-runner'] !== undefined) patch.activeRunner = String(flags['active-runner']);
-    if (flags['sol-score'] !== undefined) patch.solScore = Number(flags['sol-score']);
-    if (flags['carbon-score'] !== undefined) patch.carbonScore = Number(flags['carbon-score']);
-    if (flags['neon-score'] !== undefined) patch.neonScore = Number(flags['neon-score']);
-    if (flags['neon-signoff'] !== undefined) patch.neonSignoff = String(flags['neon-signoff']);
-    if (flags['escalated-astra'] !== undefined) patch.escalatedToAstra = String(flags['escalated-astra']) !== 'false';
+    if (flags['builder-score'] !== undefined) patch.builderScore = Number(flags['builder-score']);
+    if (flags['review-score'] !== undefined) patch.reviewScore = Number(flags['review-score']);
+    if (flags['approval-score'] !== undefined) patch.approvalScore = Number(flags['approval-score']);
+    if (flags['approval-status'] !== undefined) patch.approvalStatus = String(flags['approval-status']);
+    if (flags['escalated'] !== undefined) patch.escalated = String(flags['escalated']) !== 'false';
     if (flags.summary !== undefined) patch.summary = String(flags.summary);
-    const st = updateSolLoopState(patch);
-    console.log(JSON.stringify(st.solLoop));
+    const st = updateBuilderLoopState(patch);
+    console.log(JSON.stringify(stageOutput(st.builderLoop)));
     process.exit(0);
   }
 
-  if (cmd === 'carbon-review') {
+  if (cmd === 'council-review') {
     const id = flags.id || args[1];
     const score = flags.score ?? args[2];
-    const res = recordCarbonReview({ id, score, summary: flags.summary });
-    console.log(`Carbon 2nd-opinion recorded for "${id}": ${res.bee.carbonScore}/10 (still awaiting independent Neon >=9/10 sign-off)`);
+    const res = recordCouncilReview({ id, score, provider: flags.provider, summary: flags.summary });
+    console.log(`Council review recorded for "${id}": ${res.bee.reviewScore}/10 (still awaiting independent sign-off)`);
     process.exit(0);
   }
 
-  if (cmd === 'neon-review') {
+  if (cmd === 'approval-review') {
     const id = flags.id || args[1];
     const score = flags.score ?? args[2];
-    const res = recordNeonReview({ id, score, verdict: flags.verdict, summary: flags.summary, forceOverride: flags['force-override'] === true || flags['force-override'] === 'true' });
-    console.log(`Neon review for "${id}": ${res.bee.neonScore}/10 => ${res.approved ? 'APPROVED' : 'REWORK REQUIRED'}`);
+    const res = recordApproval({ id, score, verdict: flags.verdict, summary: flags.summary, forceOverride: flags['force-override'] === true || flags['force-override'] === 'true' });
+    console.log(`Final review for "${id}": ${res.bee.approvalScore}/10 => ${res.approved ? 'APPROVED' : 'REWORK REQUIRED'}`);
     process.exit(0);
   }
 
@@ -334,23 +337,23 @@ try {
   if (cmd === 'status') {
     const snap = buildSwarmSnapshot();
     const { orchestrationMode, swarmRoles: policy } = loadActiveRolesConfig(snap.activeProjectId);
-    const awaiting = snap.counts.awaitingNeonReview || 0;
-    console.log(`HiveMind [${snap.protocol.toUpperCase()}] | ${snap.header.title} (${snap.counts.finished}/${snap.counts.total} done, ${snap.counts.working} working, ${snap.counts.failed} failed, ${snap.counts.queued} queued, ${awaiting} awaiting Neon >=9/10)`);
+    const awaiting = snap.counts.awaitingApproval || 0;
+    console.log(`HiveMind [${snap.protocol.toUpperCase()}] | ${snap.header.title} (${snap.counts.finished}/${snap.counts.total} done, ${snap.counts.working} working, ${snap.counts.failed} failed, ${snap.counts.queued} queued, ${awaiting} awaiting approval)`);
     console.log(`  Workflow mode: ${orchestrationMode === 'swarm' ? 'Swarm' : 'Pipeline'}`);
     console.log(`  Worker effort: ${Object.entries(policy.providerEfforts).map(([provider, effort]) => `${provider}=${effort}`).join(', ')} | Codex speed=${policy.codexSpeedTier} | reserve=${policy.claudeQueenReservePct}% | cap=${policy.hardQuotaCapPct}% | auto-wakeup=${policy.autoResetWakeup}`);
     if (snap.wave?.ok && snap.wave.title) {
       console.log(`  Wave: ${snap.wave.title} (${snap.wave.done}/${snap.wave.total})`);
     }
     console.log(`  Queen: ${snap.queen.active ? `ACTIVE ${snap.queen.bee.id} (${snap.queen.bee.elapsedSec}s)` : `Standby — ${snap.queen.lastSummary}`}`);
-    if (snap.solLoop) {
-      const sl = snap.solLoop;
-      console.log(`  Sol-Loop: ${sl.status} | Try ${sl.round || 0}/${sl.maxRounds || 5} (${sl.activeRunner || 'gpt-6.2-sol'}) | Sol=${sl.solScore ?? '-'} Carbon=${sl.carbonScore ?? '-'} Neon=${sl.neonScore ?? '-'} (${sl.neonSignoff || 'pending'})${sl.escalatedToAstra ? ' [ESCALATED->ASTRA]' : ''}`);
+    if (snap.builderLoop) {
+      const sl = snap.builderLoop;
+      console.log(`  Builder loop: ${sl.status} | Try ${sl.round || 0}/${sl.maxRounds || 5} (${sl.activeRunner || 'unassigned'}) | Builder=${sl.builderScore ?? '-'} Council=${sl.reviewScore ?? '-'} Approval=${sl.approvalScore ?? '-'} (${sl.approvalStatus || 'pending'})${sl.escalated ? ' [ESCALATED]' : ''}`);
     }
     for (const b of snap.working) {
-      console.log(`  [WORKING] ${b.id} (${b.model}, pid=${b.pid ?? '-'}, ${b.elapsedSec}s${b.solAttempts ? `, try ${b.solAttempts}/${b.maxSolAttempts || 5}` : ''}) :: ${b.latestActivity}`);
+      console.log(`  [WORKING] ${b.id} (${b.model}, pid=${b.pid ?? '-'}, ${b.elapsedSec}s${b.builderAttempts ? `, try ${b.builderAttempts}/${b.maxBuilderAttempts || 5}` : ''}) :: ${b.latestActivity}`);
     }
-    for (const b of snap.finished.filter((x) => x.needsNeonReview)) {
-      console.log(`  [NEON REVIEW NEEDED] ${b.id} (${b.model}, Sol=${b.solScore ?? '-'}, Carbon=${b.carbonScore ?? '-'}${b.escalatedToAstra ? ', ESCALATED->ASTRA' : ''}) :: ${b.summary}`);
+    for (const b of snap.finished.filter((x) => x.awaitingApproval)) {
+      console.log(`  [APPROVAL NEEDED] ${b.id} (${b.model}, Builder=${b.builderScore ?? '-'}, Council=${b.reviewScore ?? '-'}${b.escalated ? ', ESCALATED' : ''}) :: ${b.summary}`);
     }
     for (const b of snap.failedQueued) {
       console.log(`  [${b.status.toUpperCase()}] ${b.id} (${b.model}) :: ${b.summary || b.latestActivity}`);
@@ -371,10 +374,10 @@ try {
     '  headless-sync [--force] | refresh-usage | headless-login',
     '  set-header --title "..." --subtitle "..." --badge "..."',
     '  upsert --id <id> [--title ...] [--model ...] [--runner ...] [--provider ...] [--role ...] [--status working|queued|done|failed|stopped] [--pid <n>] [--exit-code <n>] [--log <path>] [--summary "..."]',
-    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--force-override] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--sol-score <n> | --iterator-score <n>] [--note "..."]',
-    '  sol-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--sol-score <n>] [--carbon-score <n>] [--neon-score <n>] [--neon-signoff pending|approved|rejected] [--escalated-astra true|false] [--summary "..."]',
-    '  carbon-review --id <id> --score <0-10> [--summary "..."]',
-    '  neon-review --id <id> --score <0-10> [--verdict approve|rework] [--force-override] [--summary "..."]',
+    '  attempt --id <id> [--verdict-status ...] [--verdict-score <n>] [--force-override] [--verdict-summary "..."] [--council-model <id> --council-score <n> --council-verdict approved|rework|pass --council-summary "..."] [--builder-score <n> | --iterator-score <n>] [--note "..."]',
+    '  builder-loop [--round <n>] [--max <5>] [--status ...] [--active-runner ...] [--builder-score <n>] [--review-score <n>] [--approval-score <n>] [--approval-status pending|approved|rejected] [--escalated true|false] [--summary "..."]',
+    '  council-review --id <id> --score <0-10> [--summary "..."]',
+    '  approval-review --id <id> --score <0-10> [--verdict approve|rework] [--force-override] [--summary "..."]',
     '  remove <id>',
     '  clear-fails',
     '  status',

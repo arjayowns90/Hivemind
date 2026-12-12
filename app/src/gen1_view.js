@@ -1,3 +1,4 @@
+import { completionReading, quotaReading } from './telemetry.js';
 // Unified Hivemind v1.1 — Gen 1 (Classic Compact Layout) View Module
 // Renders stacked 7d/5h charts, draggable priority cards, shortcut strip,
 // classic 4-mode protocol bar, compact header strip, and compact bee cards —
@@ -52,25 +53,11 @@ function parseEpochMs(val) {
 
 function shortProviderName(p) {
   if (p.short) return p.short;
-  const id = String(p.id || '').toLowerCase();
-  if (id === 'gclaude') return 'G-Opus';
-  if (id === 'claude') return 'Opus';
-  if (id === 'codex') return 'Astra';
-  if (id === 'codex_sol') return 'Sol';
-  if (id === 'fable') return 'Fable';
-  if (id === 'gemini') return 'Neon';
-  if (id === 'gemini_carbon') return 'Carbon';
   return String(p.name || p.id || 'Model').slice(0, 12);
 }
 
 function providerAccentColor(p) {
   if (typeof p.color === 'string' && COLOR_RE.test(p.color)) return p.color;
-  const id = String(p.id || '').toLowerCase();
-  if (id === 'gclaude') return '#a855f7';
-  if (id === 'claude') return '#f59e0b';
-  if (id === 'fable') return '#f43f5e';
-  if (id === 'codex' || id === 'codex_sol') return '#10b981';
-  if (id === 'gemini' || id === 'gemini_carbon') return '#3b82f6';
   return '#9aa0a6';
 }
 
@@ -93,10 +80,10 @@ export function normalizeGen1Providers(usage) {
   const list = visible.map((p, idx) => {
     const prioRaw = String(p.priority || p.prio || 'NORMAL').toLowerCase();
     const prio = prioRaw === 'burn' || prioRaw === 'save' ? prioRaw : 'normal';
-    const pct = typeof p.weeklyPct === 'number' && Number.isFinite(p.weeklyPct)
+    const pct = p.telemetry?.weekly === 'unknown' ? null : typeof p.weeklyPct === 'number' && Number.isFinite(p.weeklyPct)
       ? p.weeklyPct
       : (typeof p.pct === 'number' && Number.isFinite(p.pct) ? p.pct : null);
-    const fiveH = typeof p.fiveHourPct === 'number' && Number.isFinite(p.fiveHourPct)
+    const fiveH = p.telemetry?.fiveHour === 'unknown' ? null : typeof p.fiveHourPct === 'number' && Number.isFinite(p.fiveHourPct)
       ? p.fiveHourPct
       : (typeof p.fiveH === 'number' && Number.isFinite(p.fiveH) ? p.fiveH : null);
 
@@ -143,8 +130,9 @@ export function normalizeGen1Providers(usage) {
       short: shortProviderName(p),
       color: providerAccentColor(p),
       prio,
-      pct,
-      fiveH,
+      pct, fiveH,
+      weeklyText: quotaReading({ ...p, weeklyPct: pct }).text,
+      fiveHourText: quotaReading({ ...p, fiveHourPct: fiveH }, 'fiveHour').text,
       wkResetMs,
       fhResetMs,
       wkResetText,
@@ -153,7 +141,7 @@ export function normalizeGen1Providers(usage) {
       fiveHPacePct,
       delta,
       fiveHDelta,
-      installed: p.installed !== false,
+      installed: p.installed !== false && p.available !== false,
     };
   });
 
@@ -196,16 +184,12 @@ function renderPrioCycleBtn(p, busy, esc) {
   return `<button type="button" class="hm-g1-prio ${p.prio}" data-action="g1-cycle-prio" data-provider="${esc(p.id)}" data-priority="${next}" title="${esc(tipMap[p.prio])}" ${busy ? 'disabled' : ''}>${labelMap[p.prio]}</button>`;
 }
 
-export function renderShortcutStrip() {
+export function renderShortcutStrip(providers = [], esc = String) {
   return `
     <div class="hm-g1-cmd-key" title="Direct chat shortcuts (override SAVE for that one task)">
       <span class="hm-g1-ck" title="Enable Hive in this chat"><i class="hm-g1-ck-dot" style="background:#fbbf24"></i><code>/hive</code> Enable</span>
       <span class="hm-g1-ck-sep">·</span>
-      <span class="hm-g1-ck" title="G-Opus: built-in Google Opus worker"><i class="hm-g1-ck-dot" style="background:#a855f7"></i><code>/g</code> G-Opus</span>
-      <span class="hm-g1-ck" title="Opus: Claude CLI worker"><i class="hm-g1-ck-dot" style="background:#f59e0b"></i><code>/o</code> Opus</span>
-      <span class="hm-g1-ck" title="Astra: Codex CLI GPT-6.2 Astra worker"><i class="hm-g1-ck-dot" style="background:#10b981"></i><code>/a</code> Astra</span>
-      <span class="hm-g1-ck" title="Fable: Claude CLI Fable 5.2 worker"><i class="hm-g1-ck-dot" style="background:#f43f5e"></i><code>/f</code> Fable</span>
-      <span class="hm-g1-ck" title="Neon: Gemini 4 Neon Swarm worker"><i class="hm-g1-ck-dot" style="background:#3b82f6"></i><code>/n</code> Neon</span>
+      ${providers.filter(p => p.shortcut).map(p => `<span class="hm-g1-ck" title="${esc(p.name)}"><i class="hm-g1-ck-dot" style="background:${providerAccentColor(p)}"></i><code>${esc(p.shortcut)}</code> ${esc(shortProviderName(p))}</span>`).join('')}
       <span class="hm-g1-ck" title="Queen Bee (strictly read-only)"><i class="hm-g1-ck-dot" style="background:#f43f5e"></i><code>/q</code> Queen (R/O)</span>
       <span class="hm-g1-ck-sep">|</span>
       <span class="hm-g1-ck" title="Add /low, /med, /high, or /extra after any shortcut to override effort"><code>/low</code> <code>/med</code> <code>/high</code> <code>/extra</code></span>
@@ -362,21 +346,21 @@ export function renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc 
   const liveFh = s.providers.filter((p) => p.fiveH != null);
   const rateTxt = `${s.ratePerHour.toFixed(3)} %/h`;
   const hasPerModelWk = s.providers.some((p) => p.weeklyPacePct != null);
-  const wkSummary = liveWk.length ? liveWk.map((p) => `${p.short} ${p.pct.toFixed(0)}%`).join(' · ') : 'no live readings yet';
+  const wkSummary = liveWk.length ? liveWk.map((p) => `${p.short} ${p.weeklyText}`).join(' · ') : 'no live readings yet';
   const fhSummary = liveFh.length
-    ? liveFh.map((p) => `${p.short} ${p.fiveH.toFixed(0)}%${p.fhResetMs ? ` (${fmtIn(p.fhResetMs, s.nowMs)})` : (p.fhResetText ? ` (${p.fhResetText})` : '')}`).join(' · ')
+    ? liveFh.map((p) => `${p.short} ${p.fiveHourText}${p.fhResetMs ? ` (${fmtIn(p.fhResetMs, s.nowMs)})` : (p.fhResetText ? ` (${p.fhResetText})` : '')}`).join(' · ')
     : 'no live 5h readings';
   const routeSummary = buildRouteSummary(usage, s.providers);
 
   if (mode === 'minimal') {
     const grid7 = [1, 2, 3, 4, 5, 6].map((i) => `<div class="hm-g1-grid" style="left:${((i / 7) * 100).toFixed(4)}%"></div>`).join('');
     const grid5 = [1, 2, 3, 4].map((i) => `<div class="hm-g1-grid" style="left:${i * 20}%"></div>`).join('');
-    const marker = (p, v) => `<div class="hm-g1-marker" style="left:${clamp(v, 1.5, 98.5)}%;background:${p.color};${p.prio === 'save' ? 'filter:saturate(.45)' : ''}" title="${esc(`${p.short}: ${v.toFixed(0)}%`)}"></div>`;
+    const marker = (p, v) => `<div class="hm-g1-marker" style="left:${clamp(v, 0, 100)}%;background:${p.color};${p.prio === 'save' ? 'filter:saturate(.45)' : ''}" title="${esc(`${p.short}: ${v.toFixed(0)}%`)}"></div>`;
     const pills = s.providers.map((p, idx) => {
       const stat = !p.installed
         ? '<span class="hm-g1-ni-badge">Not installed</span>'
         : p.pct != null
-          ? `<span class="mono" style="font-weight:650">${p.pct.toFixed(0)}%</span><span class="mono ${p.delta > 0 ? 'hm-g1-over' : 'hm-g1-under'}" style="font-size:10.5px">${sign(p.delta)}</span>`
+          ? `<span class="mono" style="font-weight:650">${p.weeklyText}</span><span class="mono ${p.delta > 0 ? 'hm-g1-over' : 'hm-g1-under'}" style="font-size:10.5px">${sign(p.delta)}</span>`
           : '<span class="mono" style="font-size:10.5px;color:var(--muted)">wait</span>';
       return `
         <div class="hm-g1-pill ${!p.installed ? 'ni' : ''}" data-g1-drag-pid="${esc(p.id)}" draggable="true" title="Drag left → right for priority (#${idx + 1})">
@@ -424,7 +408,7 @@ export function renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc 
       : '';
     return `
       <div class="hm-g1-stripe" title="${esc(tip)}">
-        <div class="hm-g1-sclip"><div class="hm-g1-sfill" style="width:${clamp(val, 0.8, 100)}%;background:${p.color};opacity:${p.prio === 'save' ? 0.45 : 1}"></div></div>
+        <div class="hm-g1-sclip"><div class="hm-g1-sfill" style="width:${clamp(val, 0, 100)}%;background:${p.color};opacity:${p.prio === 'save' ? 0.45 : 1}"></div></div>
         ${mark}
       </div>`;
   };
@@ -443,7 +427,7 @@ export function renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc 
     ? liveFh.map((p) => {
         const left = p.fhResetMs ? ` · ${fmtIn(p.fhResetMs, s.nowMs)} left` : (p.fhResetText ? ` · ${p.fhResetText}` : '');
         const pTxt = p.fiveHPacePct != null ? `${p.short} · ${p.fiveHPacePct.toFixed(0)}%${left}` : '';
-        const tip = `${p.name} 5h: ${p.fiveH.toFixed(0)}%${p.fiveHDelta != null ? ` (${sign(p.fiveHDelta)} vs 5h pace)` : ''}${left}`;
+        const tip = `${p.name} 5h: ${p.fiveHourText}${p.fiveHDelta != null ? ` (${sign(p.fiveHDelta)} vs 5h pace)` : ''}${left}`;
         return stripe(p, p.fiveH, p.fiveHPacePct, pTxt, tip);
       }).join('')
     : '<div class="hm-g1-muted" style="padding:3px 0">No live 5-hour readings yet</div>';
@@ -459,18 +443,18 @@ export function renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc 
     const hasWk = p.pct != null;
     const hasFh = p.fiveH != null;
     const opacity = p.prio === 'save' ? 0.48 : 1;
-    const rightTxt = ni ? '' : (hasWk ? `${p.pct.toFixed(0)}%` : (p.source === 'google-headless' || p.switchOnly ? 'built-in' : 'wait'));
+    const rightTxt = ni ? '' : (hasWk ? `${p.weeklyText}` : (p.source === 'google-headless' || p.switchOnly ? 'built-in' : 'wait'));
     const wkPacePct = p.weeklyPacePct ?? s.pacePct;
     const wkResetStr = p.wkResetMs ? ` · resets ${fmtIn(p.wkResetMs, s.nowMs)}` : (p.wkResetText ? ` · ${p.wkResetText}` : '');
     const fhResetStr = p.fhResetMs ? ` · resets ${fmtIn(p.fhResetMs, s.nowMs)}` : (p.fhResetText ? ` · ${p.fhResetText}` : '');
-    const fill = (v) => `<div class="hm-g1-cbar-fill" style="width:${clamp(v, 1, 100)}%;background:${p.color};opacity:${opacity}"></div>`;
+    const fill = (v) => `<div class="hm-g1-cbar-fill" style="width:${clamp(v, 0, 100)}%;background:${p.color};opacity:${opacity}"></div>`;
     const fhPaceTick = p.fiveHPacePct != null ? `<div class="hm-g1-cbar-tick" style="left:${clamp(p.fiveHPacePct, 1, 99)}%" title="5h pace: ${p.fiveHPacePct.toFixed(1)}%"></div>` : '';
     const fhCapTick = p.id === 'claude' ? `<div class="hm-g1-cbar-tick is-reserve" style="left:${clamp(reserve, 50, 98)}%" title="${reserve}% Queen reserve cutoff"></div>` : '';
     const meta = ni
       ? '<span class="hm-g1-muted">CLI not detected</span>'
       : hasWk
         ? `<span class="mono ${p.delta > 0 ? 'hm-g1-over' : 'hm-g1-under'}" style="font-size:10.5px">${sign(p.delta)}</span>`
-        : `<span class="hm-g1-muted">${p.switchOnly ? 'Switch / Google' : 'awaiting read'}</span>`;
+        : `<span class="hm-g1-muted">${p.switchOnly ? 'Switch only' : 'awaiting read'}</span>`;
 
     return `
       <div class="hm-g1-mcard ${ni ? 'ni' : ''}" data-g1-drag-pid="${esc(p.id)}" draggable="true"
@@ -488,12 +472,12 @@ export function renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc 
           <div class="hm-g1-cbar" title="${esc(hasWk ? `Weekly: ${p.pct.toFixed(1)}% (${sign(p.delta)} vs ${wkPacePct.toFixed(0)}% pace)${wkResetStr}` : 'Weekly: awaiting reading')}">
             <span class="hm-g1-cbar-lbl">7d</span>
             <div class="hm-g1-cbar-track">${hasWk ? fill(p.pct) : ''}<div class="hm-g1-cbar-tick" style="left:${clamp(wkPacePct, 1, 99)}%"></div></div>
-            <span class="hm-g1-cbar-val ${hasWk ? '' : 'muted'}">${hasWk ? `${p.pct.toFixed(0)}%` : '—'}</span>
+            <span class="hm-g1-cbar-val ${hasWk ? '' : 'muted'}">${hasWk ? `${p.weeklyText}` : '—'}</span>
           </div>
-          <div class="hm-g1-cbar" title="${esc(hasFh ? `5-hour: ${p.fiveH.toFixed(0)}%${p.fiveHDelta != null ? ` (${sign(p.fiveHDelta)} vs pace)` : ''}${fhResetStr}` : '5-hour: awaiting reading')}">
+          <div class="hm-g1-cbar" title="${esc(hasFh ? `5-hour: ${p.fiveHourText}${p.fiveHDelta != null ? ` (${sign(p.fiveHDelta)} vs pace)` : ''}${fhResetStr}` : '5-hour: awaiting reading')}">
             <span class="hm-g1-cbar-lbl">5h</span>
             <div class="hm-g1-cbar-track">${hasFh ? fill(p.fiveH) : ''}${fhPaceTick}${fhCapTick}</div>
-            <span class="hm-g1-cbar-val ${hasFh ? '' : 'muted'}">${hasFh ? `${p.fiveH.toFixed(0)}%` : '—'}</span>
+            <span class="hm-g1-cbar-val ${hasFh ? '' : 'muted'}">${hasFh ? `${p.fiveHourText}` : '—'}</span>
           </div>
         </div>
         <div class="hm-g1-row nw">${meta}${renderPrioCycleBtn(p, busy, esc)}</div>
@@ -542,7 +526,7 @@ export function renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }
     : (waveObj?.title || swarm?.header?.title || meta.heroTitle || 'Active Wave');
   const done = Number(waveObj?.done ?? swarm?.waveDone ?? counts.finished ?? 0);
   const total = Number(waveObj?.total ?? swarm?.waveTotal ?? counts.total ?? 0);
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const pct = completionReading(done, total);
 
   return `
     <section class="hm-g1-proto-wrap" aria-label="Classic 4-mode protocol bar">
@@ -568,11 +552,11 @@ export function renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }
       <div class="hm-g1-wave-banner">
         <div class="hm-g1-wave-meta">
           <span class="hm-g1-wave-title">${esc(waveTitle)}</span>
-          <span class="mono hm-g1-muted">${done}/${total} done (${pct}%) · ${working} working</span>
+          <span class="mono hm-g1-muted">${pct === null ? (total === 0 ? 'No tasks yet' : 'N/A') : `${done}/${total} done (${Math.round(pct)}%)`} · ${working} working</span>
         </div>
-        <div class="hm-g1-wave-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
-          <div class="hm-g1-wave-fill" style="width:${pct}%"></div>
-        </div>
+        ${pct === null ? '' : `<div class="hm-g1-wave-track" role="progressbar" aria-label="Wave completion" data-source="measured" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
+          <div class="hm-g1-wave-fill" style="width:${pct.toFixed(1)}%"></div>
+        </div>`}
       </div>
     </section>`;
 }
@@ -602,7 +586,7 @@ export function renderCompactBeeCards({
     const variant = beeRoleVariant(b);
     const dotCol = modelDotColor(b.model, b.provider);
     const dur = b.status === 'working' ? fmtElapsed(b.elapsedSec) : fmtCompactDuration(b.elapsedSec);
-    const tries = `${b.solAttempts || 0}/${b.maxSolAttempts || wf.maxSelfLoopTries}`;
+    const tries = `${b.builderAttempts || 0}/${b.maxBuilderAttempts || wf.maxSelfLoopTries}`;
     return `
       <article tabindex="0" class="hm-g1-bee-card ${selectedBeeId === b.id ? 'selected' : ''} is-${stCls}"
               data-action="inspect-bee" data-bee-id="${esc(b.id)}"

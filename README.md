@@ -14,6 +14,18 @@
 
 ---
 
+## Workflow, dispatch and local state
+
+**Quick Dispatch** opens beside the Overview, Board, Members and Graph tabs. Use the button or `Ctrl/Cmd+Shift+K`. Escape collapses the composer and keeps the draft. `Ctrl/Cmd+K` still focuses worker search. Queue and Queue (Send) both save a task for the coordinator.
+
+**System Metrics** sits above Models & quota in the Gen 2 sidebar. The sidebar-free and narrow layouts use a compact strip. Status and snapshot requests share a 4.5-second cache. CPU uses the change in OS counters. RAM and VRAM show used and total memory. When available, `nvidia-smi` supplies GPU utilization and memory for each device, and the panel shows the device with the highest VRAM percentage. Amber starts at 78% and red at 90%. Missing samples show N/A. A quota reset inferred from the clock carries an estimate label.
+
+**Workflow settings** use provider IDs in `stages.builder`, `stages.escalator`, `stages.reviewCouncil` (a list) and `stages.approver`. Add a model in Models & quota or with `app_add_provider`, then pass its returned ID to `app_update_workflow_settings`. For a tracked CLI run, use `node run_bee.mjs --provider <id> --prompt "<task>"`. Codex and Claude are the supported execution adapters. Other protocols require coordinator dispatch. The original role settings, score fields, CLI aliases and `app_neon_review` remain available.
+
+**Local storage** uses Node's built-in SQLite driver when available. Each config directory has a `hivemind_state.sqlite` database in WAL mode. The seven stores cover usage, the worker board, protocol, roles, projects, dispatches and attempt trails. Each imports existing JSON on first use. Writes maintain atomic JSON mirrors for older clients. When editing a mirror, preserve its `_hiveRevision` and reload after saving. Older revisions cannot overwrite newer commits. Legacy fallback directories remain read-only.
+
+If the SQLite module is absent, or `HIVEMIND_STATE_BACKEND=json` is set, HiveMind uses the file-lock backend. Stop writers before switching backends or copying a config directory. Back up the database, any WAL sidecars and JSON files together. A damaged database or malformed primary JSON is quarantined with a `.corrupt.<timestamp>` suffix. Preserve these files when investigating a recovery.
+
 ## Highlights
 
 - **Two Workspace Profiles (`Gen 2` Default + `Gen 1` Classic) — Every Control Independently Customizable:**
@@ -24,7 +36,7 @@
   - `NORMAL` allows one non-Queen worker per project. For workers without a live PID, a heartbeat or log update renews the lease. The default lease is 120 seconds. Set `HIVEMIND_HEARTBEAT_TIMEOUT_MS` to change it. Workers become `stale` halfway through the lease and `lost` at expiry, freeing their slot.
   - `END NOW` publishes cancellation in `protocol.json` for the hooks and runners, then sweeps every project. A tracked process stays `cancelling` or `kill_failed` while its PID is live. Use Retry after resuming to requeue a stopped worker.
   - `--force-manual` only overrides SAVE for the requested task. `--read-only` selects the Codex read-only sandbox or Claude plan mode with read tools.
-  - Final approval uses the worker project's `targetQualityScore`. To explicitly accept a lower score, pass `--force-override` to `hive_cli.mjs attempt` or `neon-review`, or set `forceOverride: true` in `app_neon_review`. The decision retains the override.
+  - Final approval uses the worker project's `targetQualityScore`. To explicitly accept a lower score, pass `--force-override` to `hive_cli.mjs attempt` or `approval-review`, or set `forceOverride: true` in `app_record_approval`. The decision retains the override.
   - HiveMind preserves malformed JSON state beside the original path as `<file>.corrupt.<timestamp>` and reports the recovery path on stderr.
 - **Live Quota Tracking & Pace-Line Routing:**
   - Reads live weekly & 5-hour limits across Codex rollouts, Claude stream-json taps, and optional isolated headless Google sync (`Google Login`), with `BURN` / `NORMAL` / `SAVE` locks, configurable Claude 5h Queen Reserve (default `85%`), and hard auto-skip caps (default `98%`).

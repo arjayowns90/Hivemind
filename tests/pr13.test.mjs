@@ -322,6 +322,7 @@ test('run-pipeline preview creates no files and sanitizes output IDs', () => {
     const rolesFile = path.join(previewDir, 'roles_config.json');
     const usageBefore = fs.readFileSync(usageFile, 'utf8');
     const rolesBefore = fs.readFileSync(rolesFile, 'utf8');
+    const beforePreview = fs.readdirSync(previewDir).sort();
     const preview = pipe.runPipeline({ ...options, dryRun: true });
     assert.match(preview.id, /^project-[0-9a-f]{16}-evil$/);
     assert.ok(preview.scoutTokens > 0);
@@ -331,7 +332,7 @@ test('run-pipeline preview creates no files and sanitizes output IDs', () => {
       cwd: root, env: { ...env, HIVEMIND_CONFIG_DIR: previewDir }, encoding: 'utf8',
     }));
     assert.equal(cliPreview.id, preview.id);
-    assert.deepEqual(fs.readdirSync(previewDir).sort(), ['roles_config.json', 'usage_state.json']);
+    assert.deepEqual(fs.readdirSync(previewDir).sort(), beforePreview);
     assert.equal(fs.readFileSync(usageFile, 'utf8'), usageBefore);
     assert.equal(fs.readFileSync(rolesFile, 'utf8'), rolesBefore);
 
@@ -502,7 +503,7 @@ function renderInspector(bee) {
   const functions = [
     'fmtElapsed', 'fmtLocalTimestamp', 'buildWorkerTimeTooltip', 'fmtClock',
     'formatScoreNum', 'scoreLabel', 'scorePillClass', 'modelDotColor',
-    'cleanModelName', 'cleanSummaryText', 'neonGate', 'renderInspectorDrawer',
+    'cleanModelName', 'cleanSummaryText', 'approvalGate', 'renderInspectorDrawer',
   ].map((name) => {
     const match = source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'));
     assert.ok(match, `Expected panel function ${name}`);
@@ -637,8 +638,8 @@ test('mandatory Council stays uncleared when any high-scoring seat gives an expl
 
 test('archived failures render neutral unless explicitly approved', () => {
   const source = fs.readFileSync(path.join(root, 'app/src/panel.js'), 'utf8');
-  const functions = ['neonGate', 'statusDisplay'].map((name) => source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'))[0]);
+  const functions = ['approvalGate', 'statusDisplay'].map((name) => source.match(new RegExp(`^function ${name}\\([^]*?^}$`, 'm'))[0]);
   const display = vm.runInNewContext(`${functions.join('\n')}\nstatusDisplay`);
   assert.deepEqual(Array.from(display({ status: 'done', archivedFailure: true })), ['neutral', 'Archived']);
-  assert.deepEqual(Array.from(display({ status: 'done', archivedFailure: true, neonScore: 9.4 })), ['approved', 'Approved']);
+  assert.deepEqual(Array.from(display({ status: 'done', archivedFailure: true, approvalScore: 9.4 })), ['approved', 'Approved']);
 });
