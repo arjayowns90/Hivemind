@@ -27,9 +27,19 @@ import {
   providerQuotaBlock,
   readUsageState,
 } from './lib/usage_core.mjs';
-import { readSwarmState, registerWorkspaceProject, updateSolLoopState, upsertBee } from './lib/swarm_core.mjs';
+import {
+  assertExecutionAdapter, buildExecutionPolicy, isSaveLocked, modelSeat,
+  privateWorkerFile, readWorkerProtocol, watchEndNow, workerCancelled,
+} from './lib/execution_policy.mjs';
+import { getSwarmStateWritePath } from './lib/paths.mjs';
+import { terminateWorker } from './lib/process_control.mjs';
+import { withStateLock } from './lib/state_lock.mjs';
+import {
+  heartbeatTimeoutMs, isQueenBee, projectWorkerCount, readSwarmState,
+  registerWorkspaceProject, updateSolLoopState, upsertBee,
+} from './lib/swarm_core.mjs';
 import { spawnCli } from './lib/platform_probe.mjs';
-import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, codexServiceTierArgs, normalizeEffort } from './lib/swarm_role_prefs.mjs';
+import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, normalizeEffort } from './lib/swarm_role_prefs.mjs';
 
 function parseArgs(argv) {
   const out = {};
@@ -39,6 +49,7 @@ function parseArgs(argv) {
       out.effort = normalizeEffort(k);
       continue;
     }
+    if (k === '--read-only=true') { out['read-only'] = true; continue; }
     if (!k.startsWith('--')) continue;
     const key = k.slice(2);
     const next = argv[i + 1];
@@ -85,12 +96,13 @@ function parseSelfScore(text) {
 
 function checkGateAllowed(providerName) {
   const swarm = readSwarmState();
-  if (swarm.protocol === 'wind_down' || swarm.protocol === 'end_now') {
+  if (swarm.protocol === 'wind_down' || workerCancelled(initialProtocol, swarm)) {
     return { ok: false, code: 3, reason: `BLOCKED by HiveMind protocol=${swarm.protocol}` };
   }
   const { providers, rolesConfig, queen } = buildUsageSnapshot(Date.now(), { projectId });
   const selected = providers.find((p) => p.id === providerName);
-  if (selected?.priority === 'SAVE' || providers.find((p) => p.id === provider)?.priority === 'SAVE') {
+  const manual = args['force-manual'] === true && providerName === providerId;
+  if (isSaveLocked(providers, provider, providerName, manual)) {
     return { ok: false, code: 2, reason: `BLOCKED by HiveMind SAVE lock on provider=${providerName}` };
   }
   if (selected) {
@@ -124,7 +136,7 @@ async function waitForGate(seat = providerId) {
       if (!currentProviders[seat] || !loadActiveRolesConfig(projectId).swarmRoles.autoResetWakeup) {
         return { ok: false, code: 2, reason: 'Quota wakeup disabled' };
       }
-      if (currentProviders[seat].priority === 'SAVE' || currentProviders[provider]?.priority === 'SAVE') return checkGateAllowed(seat);
+      if (isSaveLocked(currentProviders, provider, seat, args['force-manual'] === true && seat === providerId)) return checkGateAllowed(seat);
     }
     gate = checkGateAllowed(seat);
   }
@@ -132,6 +144,11 @@ async function waitForGate(seat = providerId) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+const initialProtocol = readWorkerProtocol();
+if (initialProtocol.protocol === 'end_now' || initialProtocol.protocol === 'wind_down') {
+  console.error('BLOCKED by HiveMind protocol=' + initialProtocol.protocol);
+  process.exit(3);
+}
 const provider = String(args.provider || '').toLowerCase();
 const id = String(args.id || `bee-${Date.now()}`);
 const title = String(args.title || id);
@@ -164,21 +181,20 @@ const usageState = readUsageState(projectId);
 const model = provider === 'claude'
   ? String(args.model || 'opus')
   : String(args.model || 'gpt-6.2-sol');
-const seatForModel = (name) => provider === 'codex'
-  ? (/6\.2-sol/i.test(name) ? 'codex_sol' : 'codex')
-  : (/fable/i.test(name) ? 'fable' : 'claude');
+const seatForModel = (name) => modelSeat(provider, name);
 const providerId = seatForModel(model);
-const initialGate = checkGateAllowed(providerId);
-if (!initialGate.ok && !initialGate.wakeAt) {
-  console.error(initialGate.reason);
-  process.exit(initialGate.code);
-}
-
 const cli = detectCliBinaries();
 const binPath = provider === 'claude' ? cli.claude : cli.codex;
 if (!binPath || !fs.existsSync(binPath)) {
   console.error(`Error: ${provider} CLI binary not found`);
   process.exit(1);
+}
+
+assertExecutionAdapter({ provider, readOnly, binary: binPath });
+const initialGate = checkGateAllowed(providerId);
+if (!initialGate.ok && !initialGate.wakeAt) {
+  console.error(initialGate.reason);
+  process.exit(initialGate.code);
 }
 
 fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -264,85 +280,66 @@ function inspectClaudeLine(line) {
   } catch { /* ignore */ }
 }
 
-function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attemptNum, maxAttempts, escalated, escalationAttempt = 0, maxEscAttempts = maxEscalationTries, summaryText }) {
-  return new Promise((resolve) => {
-    const modelDisplay = formatModelDisplay(provider, runModel) + (escalated ? ' (Escalated)' : '');
-    const logStream = fs.createWriteStream(logPath, { flags: appendLog ? 'a' : 'w', encoding: 'utf8' });
-    if (appendLog) {
-      logStream.write(`\n{"type":"hivemind.pass","attempt":${attemptNum},"escalationAttempt":${escalationAttempt},"model":"${runModel}","escalated":${Boolean(escalated)}}\n`);
-    }
+async function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attemptNum, maxAttempts, escalated, escalationAttempt = 0, maxEscAttempts = maxEscalationTries, summaryText }) {
+  const modelDisplay = formatModelDisplay(provider, runModel) + (escalated ? ' (Escalated)' : '');
+  const usePromptFile = promptFile && passPromptText === promptText;
+  let tempFile, child, logStream, heartbeat, finishWatch;
+  try {
+    if (provider === 'claude') tempFile = privateWorkerFile('mcp', '{"mcpServers":{}}\n');
+    else if (!usePromptFile) tempFile = privateWorkerFile('prompt', passPromptText);
+    const policy = buildExecutionPolicy({
+      provider, binary: binPath, model: runModel, effort: runEffort, serviceTier, cwd,
+      readOnly, dangerouslyBypass: true, json: true,
+      promptFile: provider === 'codex' ? (tempFile || promptFile) : undefined,
+      mcpFile: provider === 'claude' ? tempFile : undefined,
+    });
 
-    let spawnArgs;
-    let tempPromptPath = null;
-    if (provider === 'claude') {
-      const emptyMcp = path.join(os.tmpdir(), 'hivemind_empty_mcp.json');
-      fs.writeFileSync(emptyMcp, '{"mcpServers":{}}\n', 'utf8');
-      const finalPrompt = (promptFile && passPromptText === promptText)
-        ? `Read the complete task specification at ${promptFile} using the Read tool and execute every requirement faithfully.`
-        : passPromptText;
-      spawnArgs = [
-        '-p', '--verbose', '--output-format', 'stream-json',
-        '--permission-mode', readOnly ? 'plan' : 'bypassPermissions',
-        '--model', runModel,
-        '--effort', runEffort,
-        '--strict-mcp-config', '--mcp-config', emptyMcp,
-        '--', finalPrompt,
-      ];
-    } else {
-      let effectivePromptFile = promptFile;
-      if (passPromptText !== promptText || !effectivePromptFile) {
-        tempPromptPath = path.join(os.tmpdir(), `hivemind_${id.replace(/[^a-zA-Z0-9_-]/g, '_')}_try${attemptNum}.txt`);
-        fs.writeFileSync(tempPromptPath, passPromptText, 'utf8');
-        effectivePromptFile = tempPromptPath;
+    // Serialize spawn and PID registration with the board sweep. The
+    // protocol file can change independently while this lock is held.
+    withStateLock(getSwarmStateWritePath(), () => {
+      const state = readSwarmState();
+      const current = state.projects[projectId]?.bees.find((b) => b.id === id);
+      if (workerCancelled(initialProtocol, state) || state.protocol === 'wind_down' ||
+          ['stopped', 'cancelling', 'kill_failed'].includes(current?.status)) {
+        throw Object.assign(new Error('Worker launch cancelled'), { exitCode: 130 });
       }
-      const finalPrompt = `Read the complete task specification file at "${effectivePromptFile}" first, then execute every requirement faithfully.`;
-      spawnArgs = [
-        'exec',
-        '-m', runModel,
-        '-c', `model_reasoning_effort="${runEffort}"`,
-        ...codexServiceTierArgs(serviceTier),
-        '-C', cwd,
-        '--skip-git-repo-check',
-        '--dangerously-bypass-approvals-and-sandbox',
-        '--color', 'never',
-        '--json',
-        finalPrompt,
-      ];
+      if (state.protocol === 'normal' && !isQueenBee({ id, role }) && projectWorkerCount(state, projectId, id)) {
+        throw Object.assign(new Error('NORMAL worker slot is occupied in this project'), { exitCode: 3 });
+      }
+      child = spawnCli(binPath, policy.args, {
+        cwd, stdio: [provider === 'claude' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        windowsHide: true, detached: process.platform !== 'win32',
+      });
+      child.on('error', (err) => console.error('[HiveMind] Worker spawn error:', err.message));
+      const published = saveBee({
+        id, title, model: modelDisplay, provider, role, effort: runEffort,
+        status: 'working', pid: child.pid ?? null, log: logPath,
+        solAttempts: attemptNum, maxSolAttempts: maxAttempts, escalationAttempts: escalationAttempt,
+        maxEscalationAttempts: maxEscAttempts, escalatedToAstra: Boolean(escalated),
+        needsNeonReview: false, round: attemptNum, maxRounds: maxAttempts,
+        summary: summaryText || `Running ${modelDisplay} (try ${attemptNum}/${maxAttempts})`,
+      });
+      if (workerCancelled(initialProtocol, published)) {
+        throw Object.assign(new Error('Worker launch cancelled'), { exitCode: 130 });
+      }
+    });
+    finishWatch = watchEndNow(child, initialProtocol);
+    heartbeat = setInterval(() => {
+      try { saveBee({ id, status: 'working' }); }
+      catch (err) { console.error('[HiveMind] Heartbeat failed:', err.message); }
+    }, Math.max(100, Math.min(10_000, heartbeatTimeoutMs() / 3)));
+    heartbeat.unref();
+    logStream = fs.createWriteStream(logPath, { flags: appendLog ? 'a' : 'w', encoding: 'utf8' });
+    if (appendLog) {
+      logStream.write('\n' + JSON.stringify({ type: 'hivemind.pass', attempt: attemptNum,
+        escalationAttempt, model: runModel, escalated: Boolean(escalated) }) + '\n');
     }
-
-    const child = spawnCli(binPath, spawnArgs, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-
-    saveBee({
-      id,
-      title,
-      model: modelDisplay,
-      provider,
-      role,
-      effort: runEffort,
-      status: 'working',
-      pid: child.pid,
-      log: logPath,
-      solAttempts: attemptNum,
-      maxSolAttempts: maxAttempts,
-      escalationAttempts: escalationAttempt,
-      maxEscalationAttempts: maxEscAttempts,
-      escalatedToAstra: Boolean(escalated),
-      needsNeonReview: false,
-      round: attemptNum,
-      maxRounds: maxAttempts,
-      summary: summaryText || `Running ${modelDisplay} (try ${attemptNum}/${maxAttempts})`,
-    });
-
     console.log(`[HiveMind] Spawned ${id} (${modelDisplay}, effort=${runEffort}, try ${attemptNum}/${maxAttempts}, PID ${child.pid}) -> ${logPath}`);
 
     let lastAgentText = '';
     const rlOut = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     rlOut.on('line', (line) => {
-      logStream.write(`${line}\n`);
+      logStream.write(line + '\n');
       if (provider === 'claude') inspectClaudeLine(line);
       try {
         const obj = JSON.parse(line);
@@ -351,22 +348,37 @@ function runSinglePass({ runModel, runEffort, passPromptText, appendLog, attempt
         } else if (provider === 'codex' && obj.type === 'item.completed' && obj.item?.type === 'agent_message' && typeof obj.item.text === 'string') {
           lastAgentText = obj.item.text;
         }
-      } catch { /* ignore */ }
+      } catch { /* ignore non-JSON progress */ }
     });
-
-    child.stderr.on('data', (chunk) => {
-      logStream.write(chunk);
+    child.stderr.on('data', (chunk) => logStream.write(chunk));
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(usePromptFile
+        ? `Read the complete task specification at ${promptFile} using the Read tool and execute every requirement faithfully.`
+        : passPromptText);
+    }
+    const code = await new Promise((resolve, reject) => {
+      logStream.on('error', reject);
+      child.once('close', resolve);
     });
-
-    child.on('close', (code) => {
-      logStream.end();
-      if (tempPromptPath) {
-        try { fs.unlinkSync(tempPromptPath); } catch { /* ignore */ }
-      }
-      const exitCode = typeof code === 'number' ? code : 1;
-      resolve({ exitCode, lastAgentText, modelDisplay });
-    });
-  });
+    clearInterval(heartbeat);
+    const cancelled = finishWatch();
+    finishWatch = null;
+    await new Promise((resolve) => logStream.end(resolve));
+    if (cancelled) {
+      saveBee({ id, status: 'stopped', summary: 'Stopped by END NOW' });
+      throw Object.assign(new Error('Stopped by END NOW'), { exitCode: 130 });
+    }
+    return { exitCode: typeof code === 'number' ? code : 1, lastAgentText, modelDisplay };
+  } catch (err) {
+    if (child?.pid && child.exitCode === null && !child.signalCode) terminateWorker(child.pid);
+    throw err;
+  } finally {
+    clearInterval(heartbeat);
+    finishWatch?.();
+    if (logStream && !logStream.writableEnded) logStream.end();
+    if (tempFile) fs.rmSync(tempFile, { force: true });
+  }
 }
 
 async function main() {
@@ -610,5 +622,5 @@ async function main() {
 
 main().catch((err) => {
   console.error(`[HiveMind] Fatal runner error: ${err.message}`);
-  process.exit(1);
+  process.exit(err.exitCode ?? 1);
 });
