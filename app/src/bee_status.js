@@ -23,7 +23,7 @@ export function getBeeScore(bee) {
     const attempt = attempts[i];
     attemptScores.push(attempt?.verdict?.score, attempt?.score, attempt?.selfScore);
   }
-  return recordedScore(bee.verdict?.score, bee.score, bee.councilAverage, bee.councilAvgScore, bee.neonScore, ...attemptScores, bee.solScore);
+  return recordedScore(bee.verdict?.score, bee.score, bee.councilAverage, bee.councilAvgScore, bee.approvalScore, bee.reviewScore, ...attemptScores, bee.escalatorScore, bee.builderScore);
 }
 
 const EFFORT_DISPLAY = {
@@ -39,19 +39,11 @@ const EFFORT_DISPLAY = {
 
 export function formatModelDisplayName(model, provider) {
   const raw = String(model || '').replace(/\s*\(Escalated\)\s*$/i, '').trim();
-  if (!raw) {
-    if (provider === 'codex') return 'GPT-6.2-Astra';
-    if (provider === 'codex_sol') return 'GPT-6.2-Sol';
-    if (provider === 'claude') return 'Claude Opus 5.5';
-    if (provider === 'gemini_carbon') return 'Gemini 4 Carbon';
-    if (provider === 'fable') return 'Claude Fable';
-    if (provider === 'gclaude') return 'Google Claude';
-    return 'Gemini 4 Neon';
-  }
+  if (!raw) return provider || 'Unassigned';
   const low = raw.toLowerCase();
   const isRawSlug = !/\s/.test(raw) && /^[a-z0-9._:-]+$/.test(raw);
 
-  // Extract optional trailing effort suffix from raw CLI slugs (e.g. gemini-4-neon-xhigh, gpt-6.2-sol-ultra).
+  // Extract optional trailing effort suffix from raw CLI slugs.
   let base = low;
   let effortSuffix = '';
   if (isRawSlug) {
@@ -68,16 +60,13 @@ export function formatModelDisplayName(model, provider) {
     const ver = m[1];
     const family = m[2] ? `-${m[2].charAt(0).toUpperCase()}${m[2].slice(1)}` : '';
     formatted = `GPT-${ver}${family}`;
-  } else if (/^claude[-_](opus|sonnet|haiku|fable)(?:[-_](\d+)[.-](\d+))?$/.test(base)) {
-    const m = base.match(/^claude[-_](opus|sonnet|haiku|fable)(?:[-_](\d+)[.-](\d+))?$/);
+  } else if (/^claude[-_]([a-z0-9]+)(?:[-_](\d+)[.-](\d+))?$/.test(base)) {
+    const m = base.match(/^claude[-_]([a-z0-9]+)(?:[-_](\d+)[.-](\d+))?$/);
     const fam = m[1].charAt(0).toUpperCase() + m[1].slice(1);
     const ver = m[2] && m[3] ? ` ${m[2]}.${m[3]}` : '';
     formatted = `Claude ${fam}${ver}`;
-  } else if (/^fable(?:[-_](\d+)[.-](\d+))?$/.test(base)) {
-    const m = base.match(/^fable(?:[-_](\d+)[.-](\d+))?$/);
-    formatted = m[1] && m[2] ? `Claude Fable ${m[1]}.${m[2]}` : 'Claude Fable';
-  } else if (/^gemini[-_](\d+(?:\.\d+)?)[-_](neon|carbon|hydrogen|pro|flash|ultra)$/.test(base)) {
-    const m = base.match(/^gemini[-_](\d+(?:\.\d+)?)[-_](neon|carbon|hydrogen|pro|flash|ultra)$/);
+  } else if (/^gemini[-_](\d+(?:\.\d+)?)[-_]([a-z0-9]+)$/.test(base)) {
+    const m = base.match(/^gemini[-_](\d+(?:\.\d+)?)[-_]([a-z0-9]+)$/);
     const tier = m[2].charAt(0).toUpperCase() + m[2].slice(1);
     formatted = `Gemini ${m[1]} ${tier}`;
   }

@@ -3,49 +3,16 @@
 // Mechanically enforces pause/stop controls at PreToolUse, PreInvocation, and PostInvocation
 // so no model, subagent, or Swarm worker can ignore WIND DOWN or END NOW.
 // Zero external dependencies. Cross-platform (Windows/macOS/Linux). Fast (<25ms). Never throws.
+import { legacyWorkerRequest } from "../lib/provider_catalog.mjs";
+import { detectEngineLaunch, requestedEngineLaunch } from "../lib/project_detectors.mjs";
 import fs from "node:fs";
-import os from "node:os";
+import { getConfigDir as resolveConfigDir, getSwarmStateReadPath as resolveSwarmStatePath,
+  getProtocolReadPath as resolveProtocolPath, getProtocolWritePath, getSwarmStateWritePath } from "../lib/paths.mjs";
+import { readStore, stateDbPath } from "../lib/state_db.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-function resolveConfigDir() {
-  if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {
-    return path.resolve(process.env.HIVEMIND_CONFIG_DIR.trim());
-  }
-  return path.join(os.homedir(), ".gemini", "config", "hivemind");
-}
-
-export function resolveSwarmStatePath() {
-  if (process.env.HIVEMIND_SWARM_STATE_PATH) return path.resolve(process.env.HIVEMIND_SWARM_STATE_PATH);
-  if (process.env.CLI_SWARM_STATE) return path.resolve(process.env.CLI_SWARM_STATE);
-  if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {
-    return path.join(path.resolve(process.env.HIVEMIND_CONFIG_DIR.trim()), "cli_swarm_state.json");
-  }
-  const base = path.join(os.homedir(), ".gemini", "config");
-  const primary = path.join(base, "hivemind", "cli_swarm_state.json");
-  if (fs.existsSync(primary)) return primary;
-  const legacyA = path.join(base, "ai-usage-budget", "cli_swarm_state.json");
-  if (fs.existsSync(legacyA)) return legacyA;
-  const legacyB = path.join(base, "cli_swarm_state.json");
-  if (fs.existsSync(legacyB)) return legacyB;
-  return primary;
-}
-
-export function resolveProtocolPath() {
-  const explicitSwarm = process.env.HIVEMIND_SWARM_STATE_PATH || process.env.CLI_SWARM_STATE;
-  if (explicitSwarm) {
-    return path.join(path.dirname(path.resolve(explicitSwarm)), "protocol.json");
-  }
-  if (process.env.HIVEMIND_CONFIG_DIR && process.env.HIVEMIND_CONFIG_DIR.trim()) {
-    return path.join(path.resolve(process.env.HIVEMIND_CONFIG_DIR.trim()), "protocol.json");
-  }
-  const base = path.join(os.homedir(), ".gemini", "config");
-  const primary = path.join(base, "hivemind", "protocol.json");
-  if (fs.existsSync(primary)) return primary;
-  const legacyA = path.join(base, "ai-usage-budget", "protocol.json");
-  if (fs.existsSync(legacyA)) return legacyA;
-  return primary;
-}
+export { resolveSwarmStatePath, resolveProtocolPath };
 
 function resolveAuditPath() {
   if (process.env.PROTOCOL_GATE_AUDIT_PATH) return path.resolve(process.env.PROTOCOL_GATE_AUDIT_PATH);
@@ -84,11 +51,14 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function readJsonProtocolFile(filePath) {
+function readProtocolFile(filePath, writePath = filePath) {
   for (let i = 0; i < 4; i++) {
     try {
-      const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
-      const j = JSON.parse(raw);
+      // Keep the JSON-only hook lightweight, including explicit legacy paths.
+      const j = fs.existsSync(stateDbPath(path.dirname(writePath)))
+        ? readStore(filePath, null, writePath)
+        : JSON.parse(fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""));
+      if (!j) return null;
       const protocol = typeof j.protocol === "string" ? j.protocol : "full_tilt";
       const updatedMs = j.protocolUpdatedAt ? Date.parse(j.protocolUpdatedAt) : NaN;
       return {
@@ -110,15 +80,15 @@ export function readProtocolState(statePath = null) {
   if (statePath) {
     const dirProto = path.join(path.dirname(statePath), "protocol.json");
     if (path.basename(statePath) !== "protocol.json") {
-      const p = readJsonProtocolFile(dirProto);
+      const p = readProtocolFile(dirProto);
       if (p) return p;
     }
-    const s = readJsonProtocolFile(statePath);
+    const s = readProtocolFile(statePath);
     return s || { ok: false, protocol: "full_tilt", protocolUpdatedAt: null, protocolUpdatedMs: null, protocolReason: "" };
   }
-  const proto = readJsonProtocolFile(resolveProtocolPath());
+  const proto = readProtocolFile(resolveProtocolPath(), getProtocolWritePath());
   if (proto) return proto;
-  const fallback = readJsonProtocolFile(resolveSwarmStatePath());
+  const fallback = readProtocolFile(resolveSwarmStatePath(), getSwarmStateWritePath());
   return fallback || { ok: false, protocol: "full_tilt", protocolUpdatedAt: null, protocolUpdatedMs: null, protocolReason: "" };
 }
 
@@ -232,12 +202,8 @@ function detectHeavyLaunch(cmd) {
   if (/\b(chrome(\.exe)?|chromium|msedge(\.exe)?|playwright|puppeteer|startChrome|headless_reader\.mjs)\b|--headless/i.test(s)) {
     return { kind: "browser", label: "headless browser run" };
   }
-  if (/\b(UnrealEditor(\.exe)?|Build\.bat|RunUAT(\.bat)?)\b/i.test(s)) {
-    return { kind: "engine_build", label: "heavy engine build or test run" };
-  }
-  if (/\bblender(\.exe)?\b/i.test(s)) {
-    return { kind: "blender", label: "Blender job" };
-  }
+  const launch = detectEngineLaunch(s);
+  if (launch) return launch;
   if (/\b(claude(\.exe)?|codex(\.exe)?|run_claude_worker\.mjs|run_codex_worker\.mjs|run_bee\.mjs)\b/i.test(s)) {
     return { kind: "cli_worker", label: "external AI CLI worker" };
   }
@@ -248,9 +214,8 @@ function userExplicitlyRequested(lastUserInput, kind) {
   const u = String(lastUserInput || "").toLowerCase();
   if (!u) return false;
   if (kind === "browser") return /\b(chrome|chromium|browser|playwright|screenshot|e2e|open .*page|visit|url)\b/i.test(u);
-  if (kind === "engine_build") return /\b(unreal|ue5|build|compile|cook|package|selftest)\b/i.test(u);
-  if (kind === "blender") return /\b(blender|render|mesh|fbx|glb)\b/i.test(u);
-  if (kind === "cli_worker") return /(^|\s)\/[oafq]\b|\b(claude|codex|queen|fable|opus|astra|council)\b/i.test(u);
+  if (requestedEngineLaunch(u, kind)) return true;
+  if (kind === "cli_worker") return /(^|\s)\/[oafq]\b|\b(claude|codex|queen|council)\b/i.test(u) || legacyWorkerRequest.test(u);
   if (kind === "subagent") return /(^|\s)\/[gn]\b|\b(subagent|swarm|council|browser|image|generate.*image)\b/i.test(u);
   return false;
 }

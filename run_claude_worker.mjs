@@ -3,26 +3,18 @@
 // Passes --strict-mcp-config --no-session-persistence, streams live 1-line progress to --log for HiveMind,
 // updates rate-limit files live via rl_store.mjs, enforces WIND DOWN / END NOW protocols,
 // and writes the final assistant text to --out.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFromUnifiedWindows, writeClaudeRateLimits } from "./hooks/rl_store.mjs";
-import { getProtocolReadPath, getSwarmStateReadPath, readJsonSafe } from "./lib/paths.mjs";
+import { assertExecutionAdapter, buildExecutionPolicy, isSaveLocked, modelSeat, readWorkerProtocol, watchEndNow, workerCancelled } from "./lib/execution_policy.mjs";
 import { findClaudeBinary, spawnCli } from "./lib/platform_probe.mjs";
 import { PROVIDER_EFFORTS, normalizeEffort } from "./lib/swarm_role_prefs.mjs";
-import { loadActiveRolesConfig } from "./lib/usage_core.mjs";
+import { loadActiveRolesConfig, readUsageState } from "./lib/usage_core.mjs";
 
 const VALID_EFFORTS = new Set(PROVIDER_EFFORTS.claude);
 
-function readHiveProtocol() {
-  const p = readJsonSafe(getProtocolReadPath(), null);
-  if (typeof p?.protocol === "string") return p.protocol;
-  const j = readJsonSafe(getSwarmStateReadPath(), null);
-  return typeof j?.protocol === "string" ? j.protocol : "full_send";
-}
-
 function requireVal(argv, i, flag) {
-  if (i + 1 >= argv.length || argv[i + 1] === undefined) {
+  if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) {
     throw new Error(`Missing value for ${flag}`);
   }
   return argv[i + 1];
@@ -30,7 +22,7 @@ function requireVal(argv, i, flag) {
 
 function parseArgs(argv) {
   const o = {
-    model: "claude-opus-5-5",
+    model: readUsageState().providers.claude.modelId,
     effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
@@ -69,8 +61,9 @@ try {
   console.error(`run_claude_worker: ${err.message}`);
   process.exit(1);
 }
-const initProto = readHiveProtocol();
-if (!opts.forceManual && (initProto === "wind_down" || initProto === "end_now")) {
+const initial = readWorkerProtocol();
+const initProto = initial.protocol;
+if (initProto === "wind_down" || initProto === "end_now") {
   const msg = `[blocked] HiveMind protocol is ${initProto} — refusing to launch Claude CLI worker.`;
   if (opts.log) {
     fs.mkdirSync(path.dirname(opts.log), { recursive: true });
@@ -90,33 +83,12 @@ if (!opts.promptFile || !fs.existsSync(opts.promptFile)) {
   process.exit(1);
 }
 
+assertExecutionAdapter({ ...opts, provider: "claude", binary: claudeExe });
 const promptText = fs.readFileSync(opts.promptFile, "utf8");
 opts.effort ??= loadActiveRolesConfig().swarmRoles.providerEfforts.claude;
 if (opts.log) {
   fs.mkdirSync(path.dirname(opts.log), { recursive: true });
   fs.writeFileSync(opts.log, `[start] model=${opts.model} effort=${opts.effort} readOnly=${opts.readOnly}\n`, "utf8");
-}
-
-const mcpFlags = opts.chrome
-  ? (opts.readOnly ? ["--chrome", "--strict-mcp-config"] : ["--chrome"])
-  : ["--strict-mcp-config"];
-
-const args = [
-  "-p",
-  "--no-session-persistence",
-  ...mcpFlags,
-  "--verbose",
-  "--output-format", "stream-json",
-  "--model", opts.model,
-  "--effort", opts.effort,
-];
-if (opts.readOnly) {
-  args.push("--tools", "Read,Grep,Glob");
-} else {
-  args.push("--dangerously-skip-permissions");
-}
-for (const d of opts.addDirs) {
-  if (fs.existsSync(d)) args.push("--add-dir", d);
 }
 
 const appendLog = (line) => {
@@ -189,24 +161,18 @@ function handleLine(line) {
   }
 }
 
-function killChildTree(childProc) {
-  if (!childProc?.pid) return;
-  try {
-    if (process.platform === "win32") {
-      execFileSync("taskkill", ["/PID", String(childProc.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
-    } else {
-      try { process.kill(-childProc.pid, "SIGTERM"); } catch { childProc.kill("SIGTERM"); }
-      const forceKill = setTimeout(() => {
-        try { process.kill(-childProc.pid, "SIGKILL"); } catch { /* already exited */ }
-        try { childProc.kill("SIGKILL"); } catch { /* already exited */ }
-      }, 1500);
-      forceKill.unref();
-    }
-  } catch { /* ignore */ }
-}
-
 let child;
 try {
+  const { args } = buildExecutionPolicy({
+    ...opts, provider: "claude", binary: claudeExe, promptFile: undefined, dangerouslyBypass: true,
+  });
+  const roster = readUsageState().providers;
+  if (isSaveLocked(roster, "claude", modelSeat("claude", opts.model, roster), opts.forceManual)) {
+    console.error("BLOCKED by HiveMind SAVE lock");
+    process.exit(2);
+  }
+  const current = readWorkerProtocol();
+  if (workerCancelled(initial, current) || current.protocol === "wind_down") process.exit(2);
   child = spawnCli(claudeExe, args, {
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
@@ -221,22 +187,15 @@ try {
   process.exit(1);
 }
 
-let killedByEndNow = false;
 let finished = false;
-
-const endNowWatch = setInterval(() => {
-  if (readHiveProtocol() === "end_now" && !opts.forceManual && !killedByEndNow) {
-    killedByEndNow = true;
-    appendLog("[stopped] HiveMind END NOW triggered — killing Claude CLI worker tree.");
-    killChildTree(child);
-  }
-}, 1500);
-endNowWatch.unref();
+const finishWatch = watchEndNow(child, initial, () => {
+  appendLog("[stopped] HiveMind END NOW triggered - stopping worker tree.");
+});
 
 child.on("error", (err) => {
   if (finished) return;
   finished = true;
-  clearInterval(endNowWatch);
+  finishWatch();
   const msg = `[err] Claude CLI spawn error: ${err?.message || err}`;
   appendLog(msg);
   console.error(msg);
@@ -259,14 +218,14 @@ child.stderr.on("data", (chunk) => {
 child.on("close", (code) => {
   if (finished) return;
   finished = true;
-  clearInterval(endNowWatch);
+  const killedByEndNow = finishWatch();
   if (buf.trim()) handleLine(buf);
   flushRl();
   if (!killedByEndNow && (code !== 0 || finalResult?.is_error === true)) {
     if (stderrBuf) detectCapText(stderrBuf);
     if (finalResult?.is_error === true && typeof finalResult.result === "string") detectCapText(finalResult.result);
   }
-  if (opts.out && finalResult && typeof finalResult.result === "string") {
+  if (!killedByEndNow && opts.out && finalResult && typeof finalResult.result === "string") {
     fs.mkdirSync(path.dirname(opts.out), { recursive: true });
     fs.writeFileSync(opts.out, finalResult.result + "\n", "utf8");
   }

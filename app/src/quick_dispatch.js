@@ -1,8 +1,8 @@
-// Quick Dispatch bar (shown under the header in Gen 2 Command Center and Gen 1 Classic).
+// On-demand composer shared by both layouts.
 export const DISPATCH_EFFORTS = [['low', 'Low'], ['med', 'Med'], ['high', 'High'], ['extra', 'Extra']];
 
 export function renderQuickDispatch({ providers, draft, status, queuedCount, busy, orchestrationMode, esc, renderCustomDropdown, modelDotColor }) {
-  const live = (providers || []).filter((p) => p.installed !== false);
+  const live = (providers || []).filter((p) => p.installed !== false && p.available !== false && p.ready !== false);
   const sel = live.find((p) => p.id === draft.model);
   const router = orchestrationMode === 'swarm' ? 'Coordinator' : 'Queen';
   const autoLabel = `Auto (${router} routes)`;
@@ -22,8 +22,8 @@ export function renderQuickDispatch({ providers, draft, status, queuedCount, bus
             aria-pressed="${draft.effort === v ? 'true' : 'false'}">${l}</button>`).join('');
   const empty = !String(draft.prompt || '').trim();
   return `
-        <section class="hm-quick-dispatch" aria-label="Quick Dispatch">
-          <span class="hm-qd-label">Quick Dispatch</span>
+        <section id="quick-dispatch" class="hm-quick-dispatch" aria-label="Quick Dispatch">
+          <label class="hm-qd-label" for="qd-prompt">Task</label>
           <input id="qd-prompt" class="hm-qd-input" type="text" maxlength="8000" autocomplete="off"
                  placeholder="Describe a task for a worker..." value="${esc(draft.prompt || '')}" aria-label="Task prompt">
           ${picker}
@@ -31,5 +31,6 @@ export function renderQuickDispatch({ providers, draft, status, queuedCount, bus
           <button type="button" class="hm-qd-btn" data-action="qd-queue" title="Queue for coordinator pickup" ${busy || empty ? 'disabled' : ''}>Queue</button>
           <button type="button" class="hm-qd-btn is-primary" data-action="qd-send" title="Queue in send mode for coordinator pickup" ${busy || empty ? 'disabled' : ''}>Queue (Send)</button>
           <span class="hm-qd-status" role="status">${esc(status || (queuedCount ? `${queuedCount} queued` : ''))}</span>
+          <button type="button" data-action="toggle-dispatch" class="hm-qd-dismiss" title="Close (Esc)" aria-label="Close Quick Dispatch">×</button>
         </section>`;
 }

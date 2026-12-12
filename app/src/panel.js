@@ -1,3 +1,5 @@
+import { MODEL_CATALOG } from '../../lib/provider_catalog.mjs';
+import { completionReading, renderSystemMetrics, quotaReading } from './telemetry.js';
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { createInspectorScrimDiorama } from './scrim_diorama.js';
 import { renderCodexSpeedTooltip } from './codex_speed_tooltip.js';
@@ -55,7 +57,7 @@ const VALID_SEASONS = new Set(['auto', 'winter', 'christmas', 'spring', 'summer'
 const PALETTE_META = {
   amber:     { label: 'Honey Amber',    dot: '#DDA236', sub: 'Classic HiveMind warm gold & obsidian/ivory' },
   cyan:      { label: 'Cyber Cyan',     dot: '#0EA5E9', sub: 'Electric arctic cyan & deep slate-blue' },
-  emerald:   { label: 'Emerald Matrix', dot: '#10B981', sub: 'Crisp neon mint-emerald & carbon' },
+  emerald:   { label: 'Emerald Matrix', dot: '#10B981', sub: 'Mint and charcoal' },
   amethyst:  { label: 'Royal Amethyst', dot: '#A855F7', sub: 'Luminous violet & warm orchid accents' },
   sakura:    { label: 'Sakura Rose',    dot: '#F43F5E', sub: 'Refined coral-rose & soft graphite' },
   sandstone: { label: 'Warm Sandstone', dot: '#D97706', sub: 'Editorial bronze-terracotta & cream/espresso' },
@@ -72,41 +74,9 @@ const PRIORITY_META = [
 const PIPELINE_STAGES = [
   ['build', 'Fast build & self-loop'],
   ['council', 'Review Council'],
-  ['sol_loop', 'Final sign-off review'],
+  ['builder_loop', 'Final sign-off review'],
   ['verify', 'Build & visual verification'],
   ['ship', 'Package & next wave'],
-];
-
-const MODEL_CATALOG = [
-  {
-    vendor: 'claude',
-    vendorTitle: 'Anthropic / Claude',
-    dot: 'var(--dot-claude)',
-    models: [
-      { builtinId: 'claude', name: 'Claude Opus 5.5', modelId: 'claude-opus-5-5', cliDriver: 'claude', quotaPool: 'claude', effort: 'xhigh' },
-      { name: 'Claude Sonnet 5.5', modelId: 'claude-sonnet-5-5', cliDriver: 'claude', quotaPool: 'claude', effort: 'high' },
-    ],
-  },
-  {
-    vendor: 'codex',
-    vendorTitle: 'OpenAI / Codex',
-    dot: 'var(--dot-codex)',
-    models: [
-      { builtinId: 'codex', name: 'GPT-6.2-Astra', modelId: 'gpt-6.2-astra', cliDriver: 'codex', quotaPool: 'codex', effort: 'high' },
-      { builtinId: 'codex_sol', name: 'GPT-6.2-Sol', modelId: 'gpt-6.2-sol', cliDriver: 'codex', quotaPool: 'codex', effort: 'medium' },
-      { name: 'GPT-6.1-Terra', modelId: 'gpt-6.1-terra', cliDriver: 'codex', quotaPool: 'codex', effort: 'high' },
-    ],
-  },
-  {
-    vendor: 'gemini',
-    vendorTitle: 'Google / Gemini',
-    dot: 'var(--dot-gemini)',
-    models: [
-      { builtinId: 'gemini', name: 'Gemini 4 Neon', modelId: 'gemini-4-neon', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'xhigh' },
-      { builtinId: 'gemini_carbon', name: 'Gemini 4 Carbon', modelId: 'gemini-4-carbon', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'high' },
-      { name: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen', cliDriver: 'gemini', quotaPool: 'switch-only', effort: 'medium' },
-    ],
-  },
 ];
 
 const LOCAL_CONNECT_PRESETS = [
@@ -510,6 +480,16 @@ let benchmarksDraft = '';
 let settingsStatus = '';
 let dispatchDraft = { prompt: '', model: 'auto', effort: 'med' };
 let dispatchStatus = '';
+let dispatchOpen = false;
+function toggleDispatch() {
+  if (activeNav !== 'project') { activeNav = 'project'; dispatchOpen = false; }
+  dispatchOpen = !dispatchOpen;
+  openDropdownId = null;
+  render();
+  const selector = dispatchOpen ? '#qd-prompt' : '.hm-qd-toggle';
+  document.querySelector(selector)?.focus({ preventScroll: true });
+  document.querySelector(selector)?.scrollIntoView({ block: 'nearest' });
+}
 let settingsOrderStatus = '';
 let settingsDrag = null;
 
@@ -602,7 +582,7 @@ const ICONS = {
 let beeSvgUid = 0;
 
 const BEE_PALETTES = {
-  // Brand & Builder/Iterator (Sol): warm honey-amber & pearl-aqua iridescent glass wings
+  // Brand & Builder/Iterator: warm honey-amber & pearl-aqua iridescent glass wings
   brand: {
     wingHi: '#FFFDF7',
     wingMid: '#FDE68A',
@@ -619,7 +599,7 @@ const BEE_PALETTES = {
     lowerWing: '#EAB308',
     crown: false,
   },
-  // Queen Bee (Neon): luminous golden-amber wings + royal crown glint
+  // Queen Bee: luminous golden-amber wings + royal crown glint
   queen: {
     wingHi: '#FFFDF2',
     wingMid: '#FCD34D',
@@ -628,7 +608,7 @@ const BEE_PALETTES = {
     lowerWing: '#DDA236',
     crown: true,
   },
-  // Auto-Escalator (Astra): electric violet-gold iridescent wings
+  // Auto-Escalator: electric violet-gold iridescent wings
   escalator: {
     wingHi: '#FAF5FF',
     wingMid: '#C084FC',
@@ -637,7 +617,7 @@ const BEE_PALETTES = {
     lowerWing: '#A855F7',
     crown: false,
   },
-  // Verifier / Reviewer (Carbon / Opus): crisp sapphire-cyan iridescent glass wings
+  // Verifier / Reviewer: crisp sapphire-cyan iridescent glass wings
   reviewer: {
     wingHi: '#ECFEFF',
     wingMid: '#67E8F9',
@@ -651,15 +631,8 @@ const BEE_PALETTES = {
 function beeRoleVariant(bee) {
   if (!bee) return 'builder';
   if (bee.isQueen) return 'queen';
-  const idLow = String(bee.id || '').toLowerCase();
-  const modelLow = String(bee.model || '').toLowerCase();
-  const provLow = String(bee.provider || '').toLowerCase();
-  if (bee.needsNeonReview || idLow.includes('verif') || idLow.includes('review') || provLow === 'gemini_carbon' || modelLow.includes('carbon') || modelLow.includes('opus')) {
-    return 'reviewer';
-  }
-  if (bee.escalatedToAstra || idLow.includes('astra') || modelLow.includes('astra') || provLow === 'codex') {
-    return 'escalator';
-  }
+  if (bee.awaitingApproval || /review|verif/i.test(bee.role || '')) return 'reviewer';
+  if (bee.escalated || bee.role === 'escalator') return 'escalator';
   return 'builder';
 }
 
@@ -892,15 +865,7 @@ function priorityDisplayLabel(mode) {
 }
 
 function shortCouncilModelName(prov, id = '') {
-  const key = String(prov?.id || id || '').toLowerCase();
-  if (key === 'gemini_carbon') return 'Carbon';
-  if (key === 'gemini') return 'Neon';
-  if (key === 'claude') return 'Opus';
-  if (key === 'codex') return 'Astra';
-  if (key === 'codex_sol') return 'Sol';
-  if (key === 'fable') return 'Fable';
-  if (key === 'gclaude') return 'G-Claude';
-  return String(prov?.name || id || 'Model').replace(/^Claude\s+/i, '').replace(/^Gemini\s+4\s+/i, '').trim();
+  return String(prov?.short || prov?.name || id || 'Model');
 }
 
 function formatCouncilSummary(councilIds, providers, maxNames = 3) {
@@ -1075,19 +1040,11 @@ if (typeof window !== 'undefined') {
 }
 
 function modelDotColor(model, provider) {
-  const p = String(provider || '').toLowerCase();
-  const m = String(model || '').toLowerCase();
-  if (p === 'codex' || p === 'codex_sol' || m.includes('gpt') || m.includes('astra') || m.includes('sol') || m.includes('codex') || /^o[134](?:-|\s|$)/.test(m)) {
-    return 'var(--dot-codex)';
-  }
-  if (p === 'claude' || p === 'fable' || m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable')) {
-    if (p === 'gclaude' || m.includes('google claude')) return 'var(--dot-gemini)';
-    return 'var(--dot-claude)';
-  }
-  if (p === 'gemini' || p === 'gemini_carbon' || m.includes('gemini') || m.includes('neon') || m.includes('carbon')) {
-    return 'var(--dot-gemini)';
-  }
-  return 'var(--purple-text)';
+  const list = payload?.usage?.providers || [];
+  const seat = list.find(p => p.name === model || p.modelId === model) || list.find(p => p.id === provider);
+  if (/^#[a-f0-9]{6}$/i.test(seat?.color)) return seat.color;
+  const driver = seat?.cliDriver || provider;
+  return ['codex', 'claude', 'gemini'].includes(driver) ? 'var(--dot-' + driver + ')' : 'var(--purple-text)';
 }
 
 function cleanModelName(model, provider) {
@@ -1105,19 +1062,11 @@ function providerDynamicEffort(p) {
   if (!p) return '';
   const sr = rolesConfig?.swarmRoles || {};
   const pe = sr.providerEfforts || {};
-  const drv = String(p.cliDriver || '').toLowerCase();
-  const id = String(p.id || '').toLowerCase();
-  if (drv === 'codex' || id === 'codex' || id === 'codex_sol') return pe.codex || sr.defaultWorkerEffort || p.effort || '';
-  if (drv === 'claude' || id === 'claude' || id === 'claude_sonnet_5_5' || id === 'fable') return pe.claude || sr.defaultWorkerEffort || p.effort || '';
-  if (drv === 'gemini' || id === 'gemini' || id === 'gemini_carbon' || id === 'gemini_hydrogen') return pe.gemini || sr.defaultWorkerEffort || p.effort || '';
-  return p.effort || '';
+  return pe[p.cliDriver] || p.effort || sr.defaultWorkerEffort || '';
 }
 
 function providerDynamicSpeed(p) {
-  if (!p) return '';
-  const drv = String(p.cliDriver || '').toLowerCase();
-  const id = String(p.id || '').toLowerCase();
-  if (drv !== 'codex' && id !== 'codex' && id !== 'codex_sol') return '';
+  if (p?.cliDriver !== 'codex') return '';
   const tier = String(rolesConfig?.swarmRoles?.codexSpeedTier || 'default').toLowerCase();
   if (tier === 'priority') return 'Fast';
   if (tier === 'ultrafast') return 'Ultrafast';
@@ -1136,7 +1085,7 @@ function dynamicModelLabel(p) {
 
 function providerEffortTag(p) {
   if (!p) return '';
-  if (p.installed === false) return 'Offline';
+  if (p.installed === false || p.available === false) return 'Offline';
   const eff = formatEffortLabel(providerDynamicEffort(p));
   const spd = providerDynamicSpeed(p);
   if (eff && spd) return `${eff} · ${spd}`;
@@ -1150,39 +1099,49 @@ function workerRound(bee) {
     Number(bee.title?.match(/^(?:round\s+|r)(\d+)\b/i)?.[1]) || null;
 }
 
-function neonGate(bee, targetScore = 9) {
+function approvalGate(bee, targetScore = 9) {
+  if (bee.status === 'stale') return ['waiting', 'Stale'];
+  if (bee.status === 'lost') return ['neutral', 'Lost'];
+  if (bee.status === 'cancelling') return ['waiting', 'Cancelling'];
+  if (bee.status === 'kill_failed') return ['neutral', 'Stop failed'];
+  if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   if (bee.queenStatus === 'approved') {
     return ['approved', 'Approved'];
   }
-  const vRaw = String(bee.neonVerdict || bee.verdict?.status || '').trim().toLowerCase();
-  const explicitlyApproved = vRaw === 'approve' || vRaw === 'approved';
+  const vRaw = String(bee.approvalVerdict || bee.verdict?.status || '').trim().toLowerCase();
+  const explicitlyApproved = (vRaw === 'approve' || vRaw === 'approved') &&
+    (bee.forceOverride === true || bee.verdict?.forceOverride === true || bee.approvalScore >= targetScore);
   const isDenied = bee.queenStatus === 'denied' ||
     ['bounce', 'reject', 'rejected', 'deny', 'denied', 'rework'].includes(vRaw) ||
-    /^NEON REJECTED\b/i.test(bee.summary || '') ||
-    (!explicitlyApproved && Number.isFinite(bee.neonScore) && bee.neonScore < targetScore) ||
+    /^FINAL REJECTED\b/i.test(bee.summary || '') ||
+    (!explicitlyApproved && Number.isFinite(bee.approvalScore) && bee.approvalScore < targetScore) ||
     bee.status === 'failed';
   if (isDenied) return ['rework', 'Denied'];
 
   const isApproved = explicitlyApproved ||
-    (Number.isFinite(bee.neonScore) && bee.neonScore >= targetScore);
+    (Number.isFinite(bee.approvalScore) && bee.approvalScore >= targetScore);
   if (isApproved) return ['approved', 'Approved'];
 
-  if (bee.queenStatus === 'reviewing' || (bee.needsNeonReview && !bee.historicalShipped)) {
+  if (bee.queenStatus === 'reviewing' || (bee.awaitingApproval && !bee.historicalShipped)) {
     return ['waiting', 'Reviewing'];
   }
   if (bee.queenStatus === 'unscored' || (bee.status === 'done' && !bee.archivedFailure)) {
     return ['neutral', 'Unscored'];
   }
-  if (bee.status === 'stopped') return ['neutral', 'Stopped'];
   return ['neutral', 'Pending'];
 }
 
 function statusDisplay(bee, targetScore = 9) {
+  if (bee.status === 'stale') return ['working', 'Stale'];
+  if (bee.status === 'lost') return ['failed', 'Lost'];
+  if (bee.status === 'cancelling') return ['queued', 'Cancelling'];
+  if (bee.status === 'kill_failed') return ['failed', 'Stop failed'];
+  if (bee.status === 'failed' && bee.archivedFailure) return ['neutral', 'Archived'];
   if (bee.status === 'working') return ['working', 'Working'];
   if (bee.status === 'failed') return ['failed', 'Failed'];
   if (bee.status === 'queued') return ['queued', 'Queued'];
   if (bee.status === 'stopped') return ['stopped', 'Stopped'];
-  const [gate, label] = neonGate(bee, targetScore);
+  const [gate, label] = approvalGate(bee, targetScore);
   if (gate === 'approved') return ['approved', 'Approved'];
   if (bee.archivedFailure) return ['neutral', 'Archived'];
   if (gate === 'waiting') return ['queued', 'Reviewing'];
@@ -1205,12 +1164,9 @@ function findBeeById(id) {
 
 function getWorkflow(usage) {
   const wf = usage?.workflow || {};
-  const fallbackPrimary = wf.roles?.secondReviewer || 'gemini_carbon';
-  const rawCouncil = Array.isArray(wf.roles?.councilReviewers) && wf.roles.councilReviewers.length > 0
-    ? wf.roles.councilReviewers
-    : [fallbackPrimary, 'claude', 'codex'];
-  const councilReviewers = [...new Set(rawCouncil.filter((id) => typeof id === 'string' && id.trim()))];
-  if (councilReviewers.length === 0) councilReviewers.push('gemini_carbon');
+  const assignments = wf.stages || {};
+  const rawCouncil = assignments.reviewCouncil || wf.roles?.councilReviewers || [wf.roles?.secondReviewer];
+  const councilReviewers = [...new Set(rawCouncil.filter(Boolean))];
   return {
     maxSelfLoopTries: wf.maxSelfLoopTries ?? 5,
     maxEscalationTries: wf.maxEscalationTries ?? 3,
@@ -1222,33 +1178,30 @@ function getWorkflow(usage) {
       verbatimCitations: wf.scout?.verbatimCitations !== false,
       summaryCache: wf.scout?.summaryCache !== false,
     },
-    secondReviewPolicy: 'mandatory',
+    secondReviewPolicy: wf.secondReviewPolicy ?? 'mandatory',
     stages: {
-      fastBuilder: true,
-      escalation: true,
-      secondReviewer: true,
-      finalReviewer: true,
-      queenSignoff: true,
+      fastBuilder: true, escalation: true, secondReviewer: true, finalReviewer: true, queenSignoff: true,
+      ...assignments, reviewCouncil: councilReviewers,
+      builder: assignments.builder ?? wf.roles?.worker,
+      escalator: assignments.escalator ?? wf.roles?.escalation,
+      approver: assignments.approver ?? wf.roles?.queen ?? usage?.queen?.providerId,
     },
     roles: {
-      worker: wf.roles?.worker || 'codex_sol',
-      escalation: wf.roles?.escalation || 'codex',
-      secondReviewer: councilReviewers[0] || 'gemini_carbon',
-      councilReviewers,
-      finalReviewer: wf.roles?.finalReviewer || 'claude',
-      queen: wf.roles?.queen || usage?.queen?.providerId || 'gemini',
+      ...wf.roles, worker: assignments.builder ?? wf.roles?.worker,
+      escalation: assignments.escalator ?? wf.roles?.escalation,
+      secondReviewer: councilReviewers[0], councilReviewers,
+      queen: assignments.approver ?? wf.roles?.queen ?? usage?.queen?.providerId,
     },
   };
 }
 
 function getModelRoleTags(usage, providerId) {
-  const roles = usage.workflow?.roles || {};
-  const council = Array.isArray(roles.councilReviewers) ? roles.councilReviewers : [roles.secondReviewer];
-  const councilIndex = council.indexOf(providerId);
+  const { stages } = getWorkflow(usage);
+  const councilIndex = stages.reviewCouncil.indexOf(providerId);
   return [
-    (roles.queen || usage.queen?.providerId) === providerId && { label: 'Queen Bee', tone: 'amber' },
-    roles.worker === providerId && { label: 'Iterator', tone: '' },
-    roles.escalation === providerId && { label: 'Auto-Escalator', tone: '' },
+    stages.approver === providerId && { label: 'Queen Bee', tone: 'amber' },
+    stages.builder === providerId && { label: 'Iterator', tone: '' },
+    stages.escalator === providerId && { label: 'Auto-Escalator', tone: '' },
     councilIndex >= 0 && { label: councilIndex === 0 ? 'Review Council Lead' : 'Review Council', tone: 'teal' },
   ].filter(Boolean);
 }
@@ -1283,8 +1236,8 @@ function deriveHeaderMeta(swarm, nonQueenWorkers, pipe, loop, wf) {
 
   let activeStep = PIPELINE_STAGES.find(([id]) => id === pipe.stage)?.[1] || pipe.stage || 'Fast build & self-loop';
   if (pipe.stage === 'build') {
-    if (loop.escalatedToAstra && ['running', 'escalated_astra'].includes(loop.status)) activeStep = 'Escalation pass';
-    if (['awaiting_neon', 'rework'].includes(loop.status)) activeStep = 'Final sign-off review';
+    if (loop.escalated && ['running', 'escalated'].includes(loop.status)) activeStep = 'Escalation pass';
+    if (['awaiting_approval', 'rework'].includes(loop.status)) activeStep = 'Final sign-off review';
   }
   const maxTries = wf.maxSelfLoopTries || loop.maxRounds || 5;
   const stageSub = hasRealRound
@@ -1300,23 +1253,22 @@ function cleanSummaryText(raw) {
   if (!raw) return '';
   return String(raw)
     .replace(/\*\*/g, '')
-    .replace(/^NEON APPROVED\s*\(([^)]+)\):\s*NEON XHIGH APPROVE\s*\([^)]+\):\s*/i, 'Approved ($1): ')
-    .replace(/^NEON APPROVED\s*\(([^)]+)\):\s*/i, 'Approved ($1): ')
-    .replace(/^NEON REJECTED\s*\(([^)]+)\):\s*/i, 'Rejected ($1): ');
+    .replace(/^FINAL APPROVED\s*\(([^)]+)\):\s*/i, 'Approved ($1): ')
+    .replace(/^FINAL REJECTED\s*\(([^)]+)\):\s*/i, 'Rejected ($1): ');
 }
 
 function isIssueWorker(bee) {
-  return bee.status === 'failed' || bee.status === 'stopped';
+  return !bee.archivedFailure && ['failed', 'stopped', 'lost', 'kill_failed', 'cancelling'].includes(bee.status);
 }
 
 function matchesWorker(bee, activeFilter, targetScore) {
   let filterOk = true;
   if (activeFilter === 'active') {
-    filterOk = bee.status === 'working' || bee.status === 'queued';
+    filterOk = ['working', 'queued', 'stale', 'cancelling'].includes(bee.status);
   } else if (activeFilter === 'escalated') {
-    filterOk = Boolean(bee.escalatedToAstra);
+    filterOk = Boolean(bee.escalated);
   } else if (activeFilter === 'verified') {
-    filterOk = neonGate(bee, targetScore)[0] === 'approved';
+    filterOk = approvalGate(bee, targetScore)[0] === 'approved';
   } else if (activeFilter === 'issues') {
     filterOk = isIssueWorker(bee, targetScore);
   }
@@ -1447,6 +1399,7 @@ function renderSidebar(swarm) {
           </div>
         </section>
 
+        ${renderSystemMetrics(payload?.systemMetrics, esc, true)}
         <!-- Compact narrow-pane utility strip (visible only below 860px) -->
         <nav class="hm-nav hm-nav-narrow-bar" aria-label="Utility views">
           <button class="hm-nav-item ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models" aria-current="${activeNav === 'models' ? 'page' : 'false'}">
@@ -1462,6 +1415,7 @@ function renderSidebar(swarm) {
 
       <!-- Pinned Bottom-Left Utility Stack: Models & quota directly above Settings -->
       <div class="hm-sidebar-foot">
+        ${renderSystemMetrics(payload?.systemMetrics, esc)}
         <button class="hm-nav-item ${activeNav === 'models' ? 'active' : ''}" data-action="nav" data-nav="models" aria-current="${activeNav === 'models' ? 'page' : 'false'}">
           ${ICONS.models}
           <span class="hm-nav-label">Models &amp; quota</span>
@@ -1687,7 +1641,7 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
         isQueen,
         status: isQueen && queen?.active ? 'working' : m.status || m.tagCls,
       },
-      category: /queen|neon|coordinator/i.test(m.agent || '') ? 'queen' : 'workers',
+      category: /queen|coordinator/i.test(m.agent || '') ? 'queen' : 'workers',
       tag: m.tag || 'Post',
       tagCls: m.tagCls || 'neutral',
       text: cleanSummaryText(m.text),
@@ -1711,8 +1665,8 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
       seq: seqCursor + 1,
       agent: 'queen-bee',
       title: queen.bee?.title,
-      model: queen.bee?.model || 'Gemini 4 Neon',
-      provider: queen.bee?.provider || 'gemini',
+      model: queen.bee?.model || 'Approver',
+      provider: queen.bee?.provider || null,
       category: 'queen',
       avatar: { isQueen: true, status: queen.active ? 'working' : 'done' },
       tag: queen.active ? 'Active Review' : 'Queen Verdict',
@@ -1725,7 +1679,7 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
   }
 
   for (const b of ordered.slice(0, 120)) {
-    const [gate, verdict] = neonGate(b, wf.targetQualityScore);
+    const [gate, verdict] = approvalGate(b, wf.targetQualityScore);
     const summaryTxt = cleanSummaryText(b.summary || b.latestActivity || '');
     const text = summaryTxt || `${b.title || b.id} (${b.status})`;
     let category = 'workers';
@@ -1740,14 +1694,14 @@ function buildSwarmBoardEntries(swarm, nonQueenWorkers, wf) {
     } else if (b.status === 'stopped') {
       tag = 'Stopped';
       tagCls = 'neutral';
-    } else if (/^NEON\s+(APPROVED|REJECTED)/i.test(b.summary || '')) {
+    } else if (/^FINAL\s+(APPROVED|REJECTED)/i.test(b.summary || '')) {
       category = 'queen';
-      tag = gate === 'approved' ? `Approved${Number.isFinite(b.neonScore) ? ` ${b.neonScore}/10` : ''}` : 'Rework';
-    } else if (/^CARBON/i.test(b.summary || '') || Number.isFinite(b.carbonScore)) {
+      tag = gate === 'approved' ? `Approved${Number.isFinite(b.approvalScore) ? ` ${b.approvalScore}/10` : ''}` : 'Rework';
+    } else if (/^COUNCIL REVIEW/i.test(b.summary || '') || Number.isFinite(b.reviewScore)) {
       category = 'reviews';
-      tag = Number.isFinite(b.carbonScore) ? `2nd Review ${b.carbonScore}/10` : '2nd Review';
+      tag = Number.isFinite(b.reviewScore) ? `2nd Review ${b.reviewScore}/10` : '2nd Review';
       tagCls = 'waiting';
-    } else if (b.escalatedToAstra) {
+    } else if (b.escalated) {
       category = 'escalations';
       tag = 'Escalated';
       tagCls = 'escalated';
@@ -1786,6 +1740,7 @@ function renderProjectSubTabs(boardCount, membersCount) {
     ['graph', 'Graph', null],
   ];
   return `
+    <div class="hm-view-controls">
     <nav class="hm-subtab-bar" role="tablist" aria-label="Workspace views">
       ${tabs.map(([id, label, count]) => `
         <button class="hm-subtab ${projectSubTab === id ? 'active' : ''}" role="tab" aria-selected="${projectSubTab === id}"
@@ -1794,7 +1749,15 @@ function renderProjectSubTabs(boardCount, membersCount) {
           ${count !== null ? `<span class="hm-subtab-num">${count}</span>` : ''}
         </button>
       `).join('')}
-    </nav>`;
+    </nav>
+    <button type="button" class="hm-qd-toggle" data-action="toggle-dispatch" aria-expanded="${dispatchOpen}"
+            aria-controls="quick-dispatch" aria-label="Quick Dispatch" aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
+            title="Quick Dispatch (Ctrl/⌘ + Shift + K)">
+      <span>${dispatchOpen ? '−' : '+'} <span class="hm-qd-optional">Quick </span>Dispatch</span>
+      ${payload?.dispatchQueue?.queuedCount ? `<b>${payload.dispatchQueue.queuedCount}</b>` : ''}
+      <kbd>${/Mac/.test(navigator.platform) ? '⇧⌘K' : 'Ctrl ⇧ K'}</kbd>
+    </button>
+    </div>`;
 }
 
 // --- Overview Main Stage ---
@@ -1970,13 +1933,13 @@ function renderRunningStrip(runningWorkers, indexMap, wf) {
         ${runningWorkers.map((b) => {
           const rowNum = indexMap.get(b.id) ?? '—';
           const dotColor = modelDotColor(b.model, b.provider);
-          const isReview = b.needsNeonReview;
-          const isEsc = Boolean(b.escalatedToAstra);
+          const isReview = b.awaitingApproval;
+          const isEsc = Boolean(b.escalated);
           const pillCls = isReview ? 'is-review' : (isEsc ? 'is-escalated' : 'is-working');
           const pillLabel = isReview ? 'In review' : (isEsc ? 'Escalating' : 'Working');
           const phaseTxt = cleanSummaryText(b.latestActivity || b.summary || '') || (isReview ? 'Awaiting sign-off' : 'Running…');
-          const maxTries = b.maxSolAttempts || wf.maxSelfLoopTries || 5;
-          const pct = isReview ? 92 : Math.min(88, Math.max(18, Math.round(((b.solAttempts || 1) / maxTries) * 85)));
+          const tries = isEsc ? b.escalationAttempts : b.builderAttempts;
+          const maxTries = isEsc ? b.maxEscalationAttempts : b.maxBuilderAttempts;
           return `
             <button class="hm-running-card ${selectedBeeId === b.id ? 'selected' : ''} ${shimmerRowId === b.id ? 'is-shimmer-row' : ''}"
                     data-action="inspect-bee" data-bee-id="${esc(b.id)}" title="Inspect ${esc(b.id)}">
@@ -1993,7 +1956,7 @@ function renderRunningStrip(runningWorkers, indexMap, wf) {
                 </span>
                 <span class="hm-run-prog">
                   <span class="hm-run-phase">${esc(phaseTxt)}</span>
-                  <span class="hm-run-track"><span class="hm-run-fill ${pillCls}" style="width:${pct}%"></span></span>
+                  <span class="hm-qd-attempt">${isReview ? 'Awaiting sign-off' : (tries ? 'Attempt ' + tries + (maxTries ? ' of ' + maxTries : '') : 'Progress unknown')}</span>
                 </span>
                 <span class="hm-chevron" aria-hidden="true">›</span>
               </span>
@@ -2009,12 +1972,12 @@ function renderQueenStrip(usage, swarm, wf) {
   const queenInspectId = activeQueen?.id || swarm.queen?.bee?.id || null;
   const isSwarm = rolesConfig.orchestrationMode === 'swarm';
   const signoffEnabled = isSwarm || wf.stages.queenSignoff;
-  const selectedProvId = (isSwarm && rolesConfig.swarmConfig.queen) || wf.roles.queen || usage.queen?.providerId || 'gemini';
+  const selectedProvId = (isSwarm && rolesConfig.swarmConfig.queen) || wf.stages.approver || usage.queen?.providerId;
   const selectedProv = providers.find((p) => p.id === selectedProvId) || providers[0];
   const effortTag = providerEffortTag(selectedProv);
   const queenBadgeLabel = activeQueen
     ? `${cleanModelName(activeQueen.model, activeQueen.provider)}`
-    : `${selectedProv?.name || 'Gemini 4 Neon'}${effortTag ? ` (${effortTag})` : ''}`;
+    : `${selectedProv?.name || 'Approver'}${effortTag ? ` (${effortTag})` : ''}`;
 
   const queenTitle = !signoffEnabled
     ? 'Queen Bee · Paused'
@@ -2060,7 +2023,7 @@ function renderQueenStrip(usage, swarm, wf) {
             ${providers.map((p) => {
               const isSelected = p.id === selectedProvId;
               const isSaveLocked = p.priority === 'SAVE';
-              const isUnavailable = p.installed === false;
+              const isUnavailable = p.installed === false || p.available === false;
               const disabled = isSaveLocked || isUnavailable || busy;
               const dotColor = modelDotColor(p.name, p.vendor || p.id);
               const quotaTxt = !p.switchOnly && typeof p.weeklyPct === 'number'
@@ -2170,16 +2133,16 @@ function renderBoardSubView(boardEntries, providers) {
 }
 
 function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
-  const queenProv = (usage.providers || []).find((p) => p.id === (wf.roles.queen || usage.queen?.providerId)) || usage.providers?.[0];
+  const queenProv = (usage.providers || []).find((p) => p.id === (wf.stages.approver || usage.queen?.providerId)) || usage.providers?.[0];
   const queenBee = swarm.queen?.bee || null;
   const activeCount = nonQueenWorkers.filter((b) => b.status === 'working').length + (swarm.queen?.active ? 1 : 0);
-  const escCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
-  const approvedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const escCount = nonQueenWorkers.filter((b) => b.escalated).length;
+  const approvedCount = nonQueenWorkers.filter((b) => approvalGate(b, wf.targetQualityScore)[0] === 'approved').length;
 
   const q = membersSearch.trim().toLowerCase();
   const filteredWorkers = nonQueenWorkers.filter((b) => {
     if (membersFilter === 'working' && b.status !== 'working') return false;
-    if (membersFilter === 'escalated' && !b.escalatedToAstra) return false;
+    if (membersFilter === 'escalated' && !b.escalated) return false;
     if (membersFilter === 'issues' && !isIssueWorker(b)) return false;
     if (!q) return true;
     return [b.id, b.title, b.runner, b.model, b.provider, b.summary].join(' ').toLowerCase().includes(q);
@@ -2231,7 +2194,7 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
           <span><span class="hm-mini-chip amber">Orchestrator</span></span>
           <span class="hm-row-model">
             <span class="hm-dot" style="background:${modelDotColor(queenProv?.name, queenProv?.vendor || queenProv?.id)}"></span>
-            <span style="overflow:hidden;text-overflow:ellipsis">${esc(queenProv?.name || 'Gemini 4 Neon')}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis">${esc(queenProv?.name || 'Approver')}</span>
           </span>
           <span class="mono" style="font-size:11px;color:var(--muted)">≥${wf.targetQualityScore}/10 gate · ${approvedCount} ok</span>
           <span class="hm-row-status ${swarm.queen?.active ? 'working' : 'approved'}">${swarm.queen?.active ? 'Working' : 'Standby'}</span>
@@ -2240,10 +2203,10 @@ function renderMembersSubView(usage, swarm, nonQueenWorkers, wf) {
 
         ${filteredWorkers.slice(0, 60).map((b) => {
           const [stCls, stText] = statusDisplay(b, wf.targetQualityScore);
-          const roleChip = b.escalatedToAstra
+          const roleChip = b.escalated
             ? '<span class="hm-mini-chip" style="background:var(--purple-bg);color:var(--purple-text);border-color:var(--purple-border)">Escalator</span>'
             : '<span class="hm-mini-chip">Iterator</span>';
-          const triesStr = `${b.solAttempts || 0}/${b.maxSolAttempts || wf.maxSelfLoopTries}${b.escalatedToAstra ? ` · Esc ${b.escalationAttempts || 1}/${b.maxEscalationAttempts || wf.maxEscalationTries}` : ''}`;
+          const triesStr = `${b.builderAttempts || 0}/${b.maxBuilderAttempts || wf.maxSelfLoopTries}${b.escalated ? ` · Esc ${b.escalationAttempts || 1}/${b.maxEscalationAttempts || wf.maxEscalationTries}` : ''}`;
           const duration = b.status === 'working' ? fmtElapsed(b.elapsedSec) : fmtCompactDuration(b.elapsedSec);
           return `
             <div class="hm-members-row ${selectedBeeId === b.id ? 'selected' : ''}" tabindex="0" data-action="inspect-bee" data-bee-id="${esc(b.id)}">
@@ -2291,10 +2254,10 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
 
   const providers = usage.providers || [];
   const findP = (id, fb) => providers.find((p) => p.id === id)?.name || fb;
-  const pQueen = findP(wf.roles.queen, 'Gemini 4 Neon');
-  const pIter = findP(wf.roles.worker, 'GPT-6.2-Sol');
-  const pEsc = findP(wf.roles.escalation, 'GPT-6.2-Astra');
-  const councilIds = wf.roles.councilReviewers || [wf.roles.secondReviewer || 'gemini_carbon'];
+  const pQueen = findP(wf.stages.approver, 'Approver');
+  const pIter = findP(wf.stages.builder, 'Builder');
+  const pEsc = findP(wf.stages.escalator, 'Escalator');
+  const councilIds = wf.stages?.reviewCouncil || [];
   const councilDots = councilIds.slice(0, 6).map((id) => {
     const p = providers.find((x) => x.id === id);
     return modelDotColor(p?.name || id, p?.vendor || id);
@@ -2303,10 +2266,10 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
   const councilRosterFull = councilIds.map((id) => shortCouncilModelName(providers.find((x) => x.id === id), id)).join(' · ');
 
   const workingCount = nonQueenWorkers.filter((b) => b.status === 'working').length;
-  const escCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
-  const secondReviewedCount = nonQueenWorkers.filter((b) => Number.isFinite(b.carbonScore) || neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
-  const approvedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
-  const awaitingCount = nonQueenWorkers.filter((b) => b.needsNeonReview).length;
+  const escCount = nonQueenWorkers.filter((b) => b.escalated).length;
+  const secondReviewedCount = nonQueenWorkers.filter((b) => Number.isFinite(b.reviewScore) || approvalGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const approvedCount = nonQueenWorkers.filter((b) => approvalGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const awaitingCount = nonQueenWorkers.filter((b) => b.awaitingApproval).length;
 
   // Group workers by round/wave (top 4 most recent rounds)
   const byRound = new Map();
@@ -2424,7 +2387,7 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
                   const dotCol = stCls === 'working' ? 'var(--green)'
                     : (stCls === 'rework' ? 'var(--red)'
                       : (stCls === 'waiting' ? 'var(--accent)'
-                        : (b.escalatedToAstra ? 'var(--purple-text)' : 'var(--teal)')));
+                        : (b.escalated ? 'var(--purple-text)' : 'var(--teal)')));
                   return `
                     <button class="hm-wave-node ${selectedBeeId === b.id ? 'selected' : ''}" data-action="inspect-bee" data-bee-id="${esc(b.id)}" title="${esc(b.title || b.id)}">
                       <span class="hm-dot" style="background:${dotCol}"></span>
@@ -2443,7 +2406,7 @@ function renderGraphSubView(usage, swarm, nonQueenWorkers, wf) {
     </div>`;
 }
 
-function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries) {
+function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, builderLoop, wf, issueItems, boardEntries) {
   if (projectSubTab === 'board') {
     return renderBoardSubView(boardEntries, usage.providers);
   }
@@ -2454,37 +2417,37 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
     return renderGraphSubView(usage, swarm, nonQueenWorkers, wf);
   }
 
-  const pctExact = scopeCounts.total > 0 ? (scopeCounts.finished / scopeCounts.total) * 100 : 0;
-  const pctStr = pctExact === 0 ? '0%' : (pctExact >= 99.95 ? '100%' : `${pctExact.toFixed(1)}%`);
+  const pctExact = completionReading(scopeCounts.finished, scopeCounts.total);
+  const pctStr = pctExact === null ? 'N/A' : pctExact === 0 ? '0%' : (pctExact >= 99.95 ? '100%' : `${pctExact.toFixed(1)}%`);
 
-  const carbonVal = Number.isFinite(solLoop.carbonScore)
-    ? solLoop.carbonScore
-    : nonQueenWorkers.find((b) => Number.isFinite(b.carbonScore))?.carbonScore;
-  const neonVal = Number.isFinite(solLoop.neonScore)
-    ? solLoop.neonScore
-    : nonQueenWorkers.find((b) => Number.isFinite(b.neonScore))?.neonScore;
-  const solPassedCount = nonQueenWorkers.filter((b) => !b.escalatedToAstra && b.solScore >= wf.targetQualityScore).length;
-  const astraEscalatedCount = nonQueenWorkers.filter((b) => b.escalatedToAstra).length;
-  const neonApprovedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const reviewVal = Number.isFinite(builderLoop.reviewScore)
+    ? builderLoop.reviewScore
+    : nonQueenWorkers.find((b) => Number.isFinite(b.reviewScore))?.reviewScore;
+  const approvalVal = Number.isFinite(builderLoop.approvalScore)
+    ? builderLoop.approvalScore
+    : nonQueenWorkers.find((b) => Number.isFinite(b.approvalScore))?.approvalScore;
+  const builderPassedCount = nonQueenWorkers.filter((b) => !b.escalated && b.builderScore >= wf.targetQualityScore).length;
+  const escalatedCount = nonQueenWorkers.filter((b) => b.escalated).length;
+  const approvedWorkerCount = nonQueenWorkers.filter((b) => approvalGate(b, wf.targetQualityScore)[0] === 'approved').length;
 
   // LIVE SYNC with Settings: render ONLY enabled pipeline KPI columns!
   const kpiCells = [];
   const isSwarm = rolesConfig.orchestrationMode === 'swarm';
   if (!isSwarm && wf.stages.secondReviewer) {
-    const councilCount = (wf.roles.councilReviewers || []).length;
-    kpiCells.push([councilCount > 1 ? `Council (${councilCount})` : 'Review Council', Number.isFinite(carbonVal) ? `${carbonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
+    const councilCount = (wf.stages.reviewCouncil || []).length;
+    kpiCells.push([councilCount > 1 ? `Council (${councilCount})` : 'Review Council', Number.isFinite(reviewVal) ? `${reviewVal}<span class="hm-kpi-denom">/10</span>` : '—']);
   }
   if (!isSwarm && wf.stages.queenSignoff) {
-    kpiCells.push(['Queen Sign-Off', Number.isFinite(neonVal) ? `${neonVal}<span class="hm-kpi-denom">/10</span>` : '—']);
+    kpiCells.push(['Queen Sign-Off', Number.isFinite(approvalVal) ? `${approvalVal}<span class="hm-kpi-denom">/10</span>` : '—']);
   }
   if (!isSwarm && wf.stages.fastBuilder) {
-    kpiCells.push(['Fast passed', String(solPassedCount)]);
+    kpiCells.push(['Fast passed', String(builderPassedCount)]);
   }
   if (!isSwarm && wf.stages.escalation) {
-    kpiCells.push(['Escalated', String(astraEscalatedCount)]);
+    kpiCells.push(['Escalated', String(escalatedCount)]);
   }
   if (!isSwarm && wf.stages.queenSignoff) {
-    kpiCells.push(['Approved', String(neonApprovedCount)]);
+    kpiCells.push(['Approved', String(approvedWorkerCount)]);
   }
   if (kpiCells.length === 0) {
     kpiCells.push(['Completed', String(scopeCounts.finished)], ['Total', String(scopeCounts.total)]);
@@ -2492,7 +2455,7 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
 
   const issueCount = issueItems.length;
   const activeWorkersCount = nonQueenWorkers.filter((b) => b.status === 'working' || b.status === 'queued').length;
-  const verifiedCount = nonQueenWorkers.filter((b) => neonGate(b, wf.targetQualityScore)[0] === 'approved').length;
+  const verifiedCount = nonQueenWorkers.filter((b) => approvalGate(b, wf.targetQualityScore)[0] === 'approved').length;
   const resolvedFilter = workerFilter || 'all';
   const filtered = resolvedFilter !== 'all' || runFilter !== 'all' || Boolean(workerSearch.trim());
   const visibleWorkers = nonQueenWorkers.filter((b) => matchesWorker(b, resolvedFilter, wf.targetQualityScore));
@@ -2512,7 +2475,7 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
         </div>
         <div class="hm-goal-metrics">
           <div class="hm-goal-prog-col">
-            <div class="hm-goal-prog-head">${scopeCounts.finished} of ${scopeCounts.total} tasks done (${pctStr})</div>
+            <div class="hm-goal-prog-head">${scopeCounts.total === 0 ? 'No tasks yet' : `${scopeCounts.finished} of ${scopeCounts.total} tasks done (${pctStr})`}</div>
             <div class="hm-goal-prog-meta">
               <span>${scopeCounts.working} running</span>
               <span>·</span>
@@ -2520,11 +2483,11 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
                       title="${issueCount > 0 ? `Inspect ${issueCount} failed or stopped workers` : 'Zero failed/stopped workers — click to inspect review queue'}">
                 ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}
               </button>
-              ${scopeCounts.awaitingNeonReview > 0 ? `<span>·</span><span style="color:var(--accent-text)">${scopeCounts.awaitingNeonReview} in review</span>` : ''}
+              ${scopeCounts.awaitingApproval > 0 ? `<span>·</span><span style="color:var(--accent-text)">${scopeCounts.awaitingApproval} in review</span>` : ''}
             </div>
-            <div class="hm-progress-track" role="progressbar" aria-valuenow="${Math.round(pctExact)}" aria-valuemin="0" aria-valuemax="100">
-              <div class="hm-progress-fill" style="width:${Math.min(100, Math.max(0, pctExact)).toFixed(1)}%"></div>
-            </div>
+            ${pctExact === null ? '' : `<div class="hm-progress-track" role="progressbar" data-source="measured" aria-label="Tasks complete" aria-valuenow="${Math.round(pctExact)}" aria-valuemin="0" aria-valuemax="100">
+              <div class="hm-progress-fill" style="width:${pctExact.toFixed(1)}%"></div>
+            </div>`}
           </div>
 
           <div class="hm-goal-kpis" style="--kpi-cols:${kpiCells.length}" aria-label="Quality gate summary">
@@ -2547,7 +2510,7 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
       <!-- Task Stream Table (Header + Inline Filter Tabs + Run Popover + Search + Structured Rows or Compact Bee Cards) -->
       <section class="hm-stream-section" aria-label="Task Stream Table">
         <div class="hm-section-heading">Task Stream Table</div>
-        ${renderFilterBar(meta, resolvedFilter, { total: nonQueenWorkers.length, active: activeWorkersCount, escalated: astraEscalatedCount, verified: verifiedCount, issues: issueCount })}
+        ${renderFilterBar(meta, resolvedFilter, { total: nonQueenWorkers.length, active: activeWorkersCount, escalated: escalatedCount, verified: verifiedCount, issues: issueCount })}
         ${uiPrefs.workerBoardStyle === 'cards'
           ? renderCompactBeeCards({
               workers: visibleWorkers,
@@ -2568,20 +2531,26 @@ function renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMa
     </div>`;
 }
 
-// --- Overview Right Rail (Clean 3-Provider Summary Chips + Lean Active Roster + Review Queue — ZERO Week Pace Clutter!) ---
+// --- Overview Right Rail (Quota Pools + Lean Active Roster + Review Queue — ZERO Week Pace Clutter!) ---
+function quotaPools(providers) {
+  const pools = new Map();
+  for (const p of providers) {
+    const group = p.telemetryBucket || p.quotaPool;
+    if (!group || group === 'switch-only') continue;
+    if (!pools.has(group)) pools.set(group, {
+      label: p.poolLabel || group[0].toUpperCase() + group.slice(1), color: modelDotColor(p.name, p.id),
+      week: quotaReading(p), short: quotaReading(p, 'fiveHour'), names: [],
+    });
+    pools.get(group).names.push(p.name);
+  }
+  return [...pools.values()];
+}
+
 function renderRightRail(usage, reviewQueue) {
   const allProviders = usage.providers || [];
   // Keep right rail clean: hide hidden or uninstalled providers while leaving all SAVE locks untouched & editable in Models & quota!
-  const providers = allProviders.filter((p) =>
-    !p.hidden &&
-    p.installed !== false &&
-    !/(?:^|[-_.\s])mythos(?:[-_.\s\d]|$)/i.test(String(p.modelId || p.name || '')));
-  const codex = allProviders.find((p) => p.id === 'codex');
-  const claude = allProviders.find((p) => p.id === 'claude');
-  const codexWk = typeof codex?.weeklyPct === 'number' ? codex.weeklyPct : null;
-  const codex5h = typeof codex?.fiveHourPct === 'number' ? codex.fiveHourPct : null;
-  const claudeWk = typeof claude?.weeklyPct === 'number' ? claude.weeklyPct : null;
-  const claude5h = typeof claude?.fiveHourPct === 'number' ? claude.fiveHourPct : null;
+  const providers = allProviders.filter(p => !p.hidden && p.installed !== false && p.available !== false);
+  const pools = quotaPools(providers);
 
   return `
     <aside class="hm-rail" aria-label="Model routing and review queue">
@@ -2591,18 +2560,10 @@ function renderRightRail(usage, reviewQueue) {
         </div>
 
         <div class="hm-prov-summary">
-          <div class="hm-prov-stat">
-            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-codex)"></span>Codex</span>
-            <span class="hm-prov-stat-sub">${codexWk !== null ? `${Math.round(codexWk)}%` : 'n/a'} · 5h ${codex5h !== null ? `${Math.round(codex5h)}%` : '--'}</span>
-          </div>
-          <div class="hm-prov-stat">
-            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-claude)"></span>Claude</span>
-            <span class="hm-prov-stat-sub">${claudeWk !== null ? `${Math.round(claudeWk)}%` : 'n/a'} · 5h ${claude5h !== null ? `${Math.round(claude5h)}%` : '--'}</span>
-          </div>
-          <div class="hm-prov-stat">
-            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:var(--dot-gemini)"></span>Gemini</span>
-            <span class="hm-prov-stat-sub">Built-in</span>
-          </div>
+          ${pools.map(p => `<div class="hm-prov-stat">
+            <span class="hm-prov-stat-top"><span class="hm-dot" style="background:${p.color}"></span>${esc(p.label)}</span>
+            <span class="hm-prov-stat-sub">${p.week.text} · 5h ${p.short.text}</span>
+          </div>`).join('')}
         </div>
 
         <div class="hm-model-list">
@@ -2610,11 +2571,10 @@ function renderRightRail(usage, reviewQueue) {
             const dotColor = modelDotColor(p.name, p.vendor || p.id);
             const isPriority = p.priority === 'BURN';
             const isSave = p.priority === 'SAVE';
-            const isUnavailable = p.installed === false;
-            const hasLivePct = !p.switchOnly && typeof p.weeklyPct === 'number';
-            const barWidth = hasLivePct
-              ? Math.min(100, Math.max(0, p.weeklyPct))
-              : (isUnavailable ? 0 : (isSave ? 24 : 70));
+            const isUnavailable = p.installed === false || p.available === false;
+            const weekly = quotaReading(p);
+            const barWidth = weekly.width;
+            const hasLivePct = barWidth !== null;
             const fillClass = p.quotaCapped
               ? 'capped'
               : (hasLivePct && p.weeklyPct >= 80 ? 'warn' : (p.switchOnly ? (isSave ? 'locked' : 'builtin') : ''));
@@ -2623,14 +2583,12 @@ function renderRightRail(usage, reviewQueue) {
               : (isSave
                 ? `<span class="hm-rail-prio-badge is-save">${p.switchOnly ? 'Locked' : 'Save'}</span>`
                 : '');
-            const quotaText = hasLivePct
-              ? `${Math.round(p.weeklyPct)}%`
-              : (isUnavailable ? 'Offline' : 'Built-in');
+            const quotaText = isUnavailable ? 'Offline' : weekly.text;
             const roleHints = getModelRoleTags(usage, p.id).map(({ label }) => label);
             const tooltip = [
               p.modelLabel,
               roleHints.length ? `Roles: ${roleHints.join(', ')}` : '',
-              !p.switchOnly ? `Weekly ${typeof p.weeklyPct === 'number' ? `${p.weeklyPct.toFixed(1)}%` : 'n/a'} · 5h ${typeof p.fiveHourPct === 'number' ? `${p.fiveHourPct.toFixed(0)}%` : '--'}` : p.cliLabel,
+              !p.switchOnly ? `Weekly ${weekly.text} · 5h ${quotaReading(p, 'fiveHour').text}` : p.cliLabel,
               'Manage priorities in Models & quota',
             ].filter(Boolean).join(' · ');
 
@@ -2646,11 +2604,11 @@ function renderRightRail(usage, reviewQueue) {
                     <span class="hm-model-quota ${p.quotaCapped ? 'capped' : ''}">${esc(quotaText)}</span>
                   </span>
                 </div>
-                <div class="hm-model-bar-row">
+                ${hasLivePct ? `<div class="hm-model-bar-row" data-source="${weekly.source}">
                   <div class="hm-model-track">
                     <div class="hm-model-fill ${fillClass}" style="width:${barWidth}%"></div>
                   </div>
-                </div>
+                </div>` : ''}
               </div>`;
           }).join('')}
         </div>
@@ -2684,42 +2642,25 @@ function renderModelsView(usage, wf) {
   const pace = usage.pace;
   const allProviders = usage.providers || [];
   const providers = allProviders.filter((p) => !p.hidden);
-  const councilIds = wf?.roles?.councilReviewers || [wf?.roles?.secondReviewer || 'gemini_carbon'];
+  const councilIds = wf.stages?.reviewCouncil || [];
   const councilSummary = formatCouncilSummary(councilIds, allProviders, 3);
   const councilDotsHtml = councilIds.slice(0, 5).map((id) => {
     const cp = allProviders.find((x) => x.id === id);
     return `<span class="hm-dot" style="background:${modelDotColor(cp?.name || id, cp?.vendor || id)}"></span>`;
   }).join('');
-  const codex = allProviders.find((p) => p.id === 'codex');
-  const claude = allProviders.find((p) => p.id === 'claude');
-  const gemini = allProviders.find((p) => p.id === 'gemini');
-  const geminiCarbon = allProviders.find((p) => p.id === 'gemini_carbon');
-
-  const codexWk = typeof codex?.weeklyPct === 'number' ? codex.weeklyPct : null;
-  const claudeWk = typeof claude?.weeklyPct === 'number' ? claude.weeklyPct : null;
-  const codex5h = typeof codex?.fiveHourPct === 'number' ? codex.fiveHourPct : null;
-  const claude5h = typeof claude?.fiveHourPct === 'number' ? claude.fiveHourPct : null;
-  const geminiReady = gemini?.priority !== 'SAVE' || geminiCarbon?.priority !== 'SAVE';
-  const paceLeftPct = Math.min(99, Math.max(1, pace.pacePct));
+  const pools = quotaPools(providers);
+  const paceLeftPct = Math.min(100, Math.max(0, pace.pacePct));
 
   const routeChip = (roleLabel, route) => {
     if (!route?.ok) {
       return `<span class="hm-route-chip red"><span class="hm-dot" style="background:var(--red)"></span>${roleLabel} → Blocked</span>`;
     }
     const dotColor = modelDotColor(route.name, route.provider);
-    const cls = (route.provider === 'codex' || route.provider === 'codex_sol') ? 'teal' : '';
+    const cls = (route.cliDriver === 'codex') ? 'teal' : '';
     return `<span class="hm-route-chip ${cls}"><span class="hm-dot" style="background:${dotColor}"></span>${roleLabel} → ${esc(route.name)}</span>`;
   };
 
-  const providerSubtitle = (p) => {
-    if (p.id === 'gemini') return 'Built-in · Reasoning';
-    if (p.id === 'gemini_carbon') return 'Built-in';
-    if (p.id === 'codex' || p.id === 'codex_sol') return 'Codex / GPT Pro';
-    if (p.id === 'claude') return 'Claude Code';
-    if (p.id === 'gclaude') return p.priority === 'SAVE' ? 'Restricted' : 'Built-in · Switch only';
-    if (p.id === 'fable') return p.installed === false ? 'CLI not detected' : 'Claude Code';
-    return p.modelLabel || p.cliLabel || '';
-  };
+  const providerSubtitle = p => p.modelLabel || p.cliLabel || '';
 
   const findExistingForCatalog = (m) => allProviders.find((p) => p.id === m.builtinId) || allProviders.find((p) =>
     p.name.toLowerCase() === m.name.toLowerCase() ||
@@ -2732,57 +2673,21 @@ function renderModelsView(usage, wf) {
     models: otherBuiltIns.map((p) => ({ ...p, builtinId: p.id, modelId: p.modelId || p.modelLabel || p.id })),
   }] : MODEL_CATALOG;
 
-  const codexPoolNames = providers
-    .filter((p) => p.id === 'codex' || p.id === 'codex_sol' || p.quotaPool === 'codex')
-    .map((p) => p.name);
-  const claudePoolNames = providers
-    .filter((p) => p.id === 'claude' || p.quotaPool === 'claude')
-    .map((p) => p.name);
-  const geminiPoolNames = providers
-    .filter((p) => p.id === 'gemini' || p.id === 'gemini_carbon' || p.vendor === 'gemini')
-    .map((p) => p.name);
-  const resetSchedule = pace.weekLabel || 'Mon 10:00';
-  const geminiRoles = [...new Set([gemini, geminiCarbon].filter(Boolean)
-    .flatMap((provider) => getModelRoleTags(usage, provider.id).map(({ label }) => label)))];
-
   return `
     <div class="hm-stage">
-      <!-- 3 Provider Quota Pool Cards ONLY (rich bottom details + embedded vertical pace marker) -->
       <section class="hm-mq-top4" aria-label="Provider quota pools">
-        <div class="hm-mq-card" title="Weekly pace target: ${pace.pacePct.toFixed(1)}% (${pace.elapsedDays}d / 7d)">
+        ${pools.map(p => `<div class="hm-mq-card">
           <div class="hm-mq-card-head">
-            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-codex)"></span>Codex / GPT Pro</span>
-            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Pace ${pace.pacePct.toFixed(0)}%</span>
+            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:${p.color}"></span>${esc(p.label)}</span>
+            <span class="mono">Pace ${pace.pacePct.toFixed(0)}%</span>
           </div>
-          <div class="hm-mq-track">
-            <div class="hm-mq-track-fill" style="width:${codexWk !== null ? Math.min(100, codexWk) : 0}%;background:var(--dot-codex)"></div>
+          ${p.week.width !== null ? `<div class="hm-mq-track" data-source="${p.week.source}">
+            <div class="hm-mq-track-fill" style="width:${p.week.width}%;background:${p.color}"></div>
             <div class="hm-mq-track-pace" style="left:${paceLeftPct}%"></div>
-          </div>
-          <div class="hm-mq-sub">Weekly ${codexWk !== null ? `${Math.round(codexWk)}%` : 'n/a'} · 5h window ${codex5h !== null ? `${Math.round(codex5h)}%` : '--'} · Resets ${esc(resetSchedule)}</div>
-          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(codexPoolNames.join(', '))}">Active: ${esc(codexPoolNames.join(', ') || 'None enabled')}</div>
-        </div>
-
-        <div class="hm-mq-card" title="Weekly pace target: ${pace.pacePct.toFixed(1)}% (${pace.elapsedDays}d / 7d)">
-          <div class="hm-mq-card-head">
-            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-claude)"></span>Claude Code</span>
-            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Pace ${pace.pacePct.toFixed(0)}%</span>
-          </div>
-          <div class="hm-mq-track">
-            <div class="hm-mq-track-fill" style="width:${claudeWk !== null ? Math.min(100, claudeWk) : 0}%;background:var(--dot-claude)"></div>
-            <div class="hm-mq-track-pace" style="left:${paceLeftPct}%"></div>
-          </div>
-          <div class="hm-mq-sub">Weekly ${claudeWk !== null ? `${Math.round(claudeWk)}%` : 'n/a'} · 5h window ${claude5h !== null ? `${Math.round(claude5h)}%` : '--'} · Resets ${esc(resetSchedule)}</div>
-          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(claudePoolNames.join(', '))}">Active: ${esc(claudePoolNames.join(', ') || 'None enabled')}</div>
-        </div>
-
-        <div class="hm-mq-card">
-          <div class="hm-mq-card-head">
-            <span style="display:inline-flex;align-items:center;gap:7px"><span class="hm-dot" style="background:var(--dot-gemini)"></span>Gemini</span>
-            <span class="mono" style="font-size:10.5px;color:var(--muted);font-weight:500">Built-in</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px"><span class="hm-dot" style="background:${geminiReady ? 'var(--dot-gemini)' : 'var(--muted-2)'}"></span><span class="hm-mq-sub">${geminiReady ? `Built-in · Ready${geminiRoles.length ? ` · Roles: ${geminiRoles.join(', ')}` : ''}` : 'Locked (Save)'}</span></div>
-          <div class="hm-mq-sub" style="opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(geminiPoolNames.join(', '))}">Active: ${esc(geminiPoolNames.join(', ') || 'None enabled')}</div>
-        </div>
+          </div>` : ''}
+          <div class="hm-mq-sub">Weekly ${p.week.text} · 5h window ${p.short.text}</div>
+          <div class="hm-mq-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.names.join(', '))}">${esc(p.names.join(', '))}</div>
+        </div>`).join('')}
       </section>
 
       <section class="hm-routing-bar" aria-label="Live active routing">
@@ -3046,27 +2951,15 @@ function renderModelsView(usage, wf) {
             ${providers.map((p) => {
               const dotColor = modelDotColor(p.name, p.vendor || p.id);
               const isSave = p.priority === 'SAVE';
-              const isUnavailable = p.installed === false;
+              const isUnavailable = p.installed === false || p.available === false;
               const isLockedRow = isUnavailable || (p.switchOnly && isSave);
-              const hasLive = !p.switchOnly && typeof p.weeklyPct === 'number';
-
-              const displayName = isUnavailable
-                ? `${p.name} [UNAVAILABLE]`
-                : (p.id === 'gclaude' && isSave ? `${p.name} [LOCKED]` : p.name);
-
-              const barWidth = hasLive
-                ? Math.min(100, Math.max(0, p.weeklyPct))
-                : (isLockedRow ? 0 : 100);
-              const barCls = p.quotaCapped
-                ? 'capped'
-                : (hasLive && p.weeklyPct >= 80 ? 'warn' : (p.switchOnly && !isLockedRow ? 'builtin-grad' : ''));
-              const quotaLabel = hasLive
-                ? `${Math.round(p.weeklyPct)}% quota`
-                : (isUnavailable ? 'Unavailable' : (isSave ? 'Locked' : (p.isCustom ? 'Switch-only' : 'Built-in')));
-
-              const fiveHourLabel = !p.switchOnly
-                ? (typeof p.fiveHourPct === 'number' ? `${Math.round(p.fiveHourPct)}% 5h` : '-- 5h')
-                : (isUnavailable ? 'Unavailable' : (isSave ? 'Locked' : '0% 5h'));
+              const weekly = quotaReading(p);
+              const barWidth = weekly.width;
+              const hasLive = barWidth !== null;
+              const displayName = isUnavailable ? p.name + ' [UNAVAILABLE]' : p.name;
+              const barCls = p.quotaCapped ? 'capped' : (hasLive && p.weeklyPct >= 80 ? 'warn' : '');
+              const quotaLabel = hasLive ? weekly.text + ' quota' : (isUnavailable ? 'Unavailable' : 'Quota unknown');
+              const fiveHourLabel = quotaReading(p, 'fiveHour').text + ' 5h';
 
               const resetUsed = Boolean(p.resetUsed);
               const resetTip = resetUsed
@@ -3092,7 +2985,7 @@ function renderModelsView(usage, wf) {
                   </td>
                   <td>
                     <div class="hm-pt-quota" title="${!p.switchOnly && p.weeklyResetIn ? `Resets in ${p.weeklyResetIn}` : esc(p.modelLabel)}">
-                      <div class="hm-pt-bar"><div class="hm-pt-bar-fill ${barCls}" style="width:${barWidth}%"></div></div>
+                      ${hasLive ? `<div class="hm-pt-bar" data-source="${weekly.source}"><div class="hm-pt-bar-fill ${barCls}" style="width:${barWidth}%"></div></div>` : ''}
                       <span class="hm-pt-qtxt" style="${p.quotaCapped ? 'color:var(--red-text);font-weight:650' : ''}">${esc(quotaLabel)}</span>
                     </div>
                   </td>
@@ -3199,7 +3092,7 @@ function renderProjectSettings(usage, swarm, wf) {
 
   const buildModelOptions = (selectedId, blockSave) => providers.map((p) => {
     const isSave = p.priority === 'SAVE';
-    const isUnavail = p.installed === false;
+    const isUnavail = p.installed === false || p.available === false;
     const locked = blockSave && isSave;
     const dynLabel = dynamicModelLabel(p);
     const quotaSub = !p.switchOnly && typeof p.weeklyPct === 'number'
@@ -3246,15 +3139,15 @@ function renderProjectSettings(usage, swarm, wf) {
   const concurrencyNote = protocol === 'normal' ? 'NORMAL allows 1 worker at a time.'
     : ['wind_down', 'end_now'].includes(protocol) ? 'The current protocol blocks new workers.'
       : `FULL TILT allows up to ${config.maxParallelWorkers} workers.`;
-  const pWorker = findProv(wf.roles.worker);
-  const pEsc = findProv(wf.roles.escalation);
-  const pQueen = findProv(wf.roles.queen);
+  const pWorker = findProv(wf.stages.builder);
+  const pEsc = findProv(wf.stages.escalator);
+  const pQueen = findProv(wf.stages.approver);
 
-  const councilIds = wf.roles.councilReviewers || [wf.roles.secondReviewer || 'gemini_carbon'];
+  const councilIds = wf.stages?.reviewCouncil || [];
   const councilSet = new Set(councilIds);
   const councilOptions = providers.map((p) => {
     const isSave = p.priority === 'SAVE';
-    const isUnavail = p.installed === false;
+    const isUnavail = p.installed === false || p.available === false;
     const isSelected = councilSet.has(p.id);
     const seatIndex = councilIds.indexOf(p.id);
     const lockedOut = isSave && !isSelected;
@@ -3338,14 +3231,14 @@ function renderProjectSettings(usage, swarm, wf) {
               ${renderCustomDropdown({
                 id: 'role-worker',
                 className: 'is-stage-model',
-                label: pWorker?.name || 'GPT-6.2-Sol',
+                label: pWorker?.name || 'Builder',
                 dotColor: modelDotColor(pWorker?.name, pWorker?.vendor || pWorker?.id),
                 subTag: priorityDisplayLabel(pWorker?.priority),
                 disabled: busy,
                 ariaLabel: 'Model for Iterator',
                 onSelectAction: 'change-role',
                 extraData: { roleKey: 'worker' },
-                options: buildModelOptions(wf.roles.worker, false),
+                options: buildModelOptions(wf.stages.builder, false),
               })}
               <div class="hm-wf-policy-slot">
                 <span class="hm-req-pill">Required</span>
@@ -3371,14 +3264,14 @@ function renderProjectSettings(usage, swarm, wf) {
               ${renderCustomDropdown({
                 id: 'role-escalation',
                 className: 'is-stage-model',
-                label: pEsc?.name || 'GPT-6.2-Astra',
+                label: pEsc?.name || 'Escalator',
                 dotColor: modelDotColor(pEsc?.name, pEsc?.vendor || pEsc?.id),
                 subTag: priorityDisplayLabel(pEsc?.priority),
                 disabled: busy,
                 ariaLabel: 'Model for Auto-Escalator',
                 onSelectAction: 'change-role',
                 extraData: { roleKey: 'escalation' },
-                options: buildModelOptions(wf.roles.escalation, false),
+                options: buildModelOptions(wf.stages.escalator, false),
               })}
               <div class="hm-wf-policy-slot">
                 <span class="hm-req-pill">Required</span>
@@ -3472,14 +3365,14 @@ function renderProjectSettings(usage, swarm, wf) {
               ${renderCustomDropdown({
                 id: 'role-queen',
                 className: 'is-stage-model',
-                label: pQueen?.name || 'Gemini 4 Neon',
+                label: pQueen?.name || 'Approver',
                 dotColor: modelDotColor(pQueen?.name, pQueen?.vendor || pQueen?.id),
                 subTag: priorityDisplayLabel(pQueen?.priority),
                 disabled: busy,
                 ariaLabel: 'Model for Queen Bee Sign-Off',
                 onSelectAction: 'change-role',
                 extraData: { roleKey: 'queen' },
-                options: buildModelOptions(wf.roles.queen, true),
+                options: buildModelOptions(wf.stages.approver, true),
               })}
               <div class="hm-wf-policy-slot">
                 <span class="hm-req-pill">Required</span>
@@ -3497,7 +3390,7 @@ function renderProjectSettings(usage, swarm, wf) {
                   <h4 class="hm-wf-title">Swarm Coordinator / Lead</h4>
                   <div class="hm-wf-desc">Assigns specialist tasks and coordinates handoffs.</div>
                 </div>
-                ${modelPicker('coordinator', 'Swarm Coordinator / Lead', config.queen || wf.roles.queen)}
+                ${modelPicker('coordinator', 'Swarm Coordinator / Lead', config.queen || wf.stages.approver)}
               </div>
               <div class="hm-wf-row">
                 <div class="hm-wf-copy">
@@ -3505,7 +3398,7 @@ function renderProjectSettings(usage, swarm, wf) {
                   <div class="hm-wf-desc">Default worker model and FULL TILT worker limit</div>
                 </div>
                 <div class="hm-swarm-worker-controls">
-                  ${modelPicker('worker', 'Default Worker', wf.roles.worker)}
+                  ${modelPicker('worker', 'Default Worker', wf.stages.builder)}
                   <div class="hm-swarm-stepper" role="group" aria-label="Max parallel workers">
                     <button type="button" class="hm-step-circle" data-action="step-swarm-workers" data-delta="-1"
                       aria-label="Decrease max parallel workers" ${busy || config.maxParallelWorkers <= 1 ? 'disabled' : ''}>−</button>
@@ -3530,7 +3423,7 @@ function renderProjectSettings(usage, swarm, wf) {
                   <h4 class="hm-wf-title">Queen Bee Final Sign-Off</h4>
                   <div class="hm-wf-desc">Reviews the final deliverables and signs off.</div>
                 </div>
-                ${modelPicker('queen', 'Queen Bee Final Sign-Off', wf.roles.queen)}
+                ${modelPicker('queen', 'Queen Bee Final Sign-Off', wf.stages.approver)}
               </div>
             </div>
             <p class="hm-swarm-note">${concurrencyNote} BURN / NORMAL / SAVE priorities, quota caps, Queen reserve, effort overrides, and Protocol Switches apply in both modes.</p>
@@ -3781,16 +3674,16 @@ function renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf) 
         <div class="hm-drawer-body" data-scroll="issues-drawer">
           ${list.length ? list.map((bee) => {
             const rowNum = indexMap.get(bee.id) ?? '—';
-            const [gate, autoLabel] = neonGate(bee, wf.targetQualityScore);
+            const [gate, autoLabel] = approvalGate(bee, wf.targetQualityScore);
             const cardCls = bee.status === 'failed' ? 'is-failed' : (gate === 'rework' ? 'is-rework' : (bee.status === 'queued' ? 'is-queued' : 'is-stopped'));
             const badgeCls = bee.status === 'failed' || gate === 'rework' ? 'rework' : 'waiting';
             const badgeText = bee.status === 'failed'
               ? 'Failed'
               : (gate === 'rework' ? 'Auto-Reworking' : (bee.status === 'stopped' ? 'Stopped' : (bee.status === 'queued' ? 'Queued' : autoLabel)));
             const scoreParts = [];
-            if (Number.isFinite(bee.solScore)) scoreParts.push(`Sol ${bee.solScore}/10`);
-            if (Number.isFinite(bee.carbonScore)) scoreParts.push(`2nd ${bee.carbonScore}/10`);
-            if (Number.isFinite(bee.neonScore)) scoreParts.push(`Verified ${bee.neonScore}/10`);
+            if (Number.isFinite(bee.builderScore)) scoreParts.push(`Builder ${bee.builderScore}/10`);
+            if (Number.isFinite(bee.reviewScore)) scoreParts.push(`2nd ${bee.reviewScore}/10`);
+            if (Number.isFinite(bee.approvalScore)) scoreParts.push(`Verified ${bee.approvalScore}/10`);
             const reason = cleanSummaryText(bee.summary || bee.latestActivity) || 'Stopped before completion.';
 
             return `
@@ -3835,14 +3728,14 @@ function renderIterationTrigger(bee, wf, fromIssues = false) {
   const open = openDropdownId === id;
   if (open) {
     const providers = (payload?.usage?.providers || []).filter((p) => !p.hidden);
-    const eligible = providers.filter((p) => p.installed !== false && p.priority !== 'SAVE');
+    const eligible = providers.filter((p) => p.installed !== false && p.available !== false && p.priority !== 'SAVE');
     const workerModel = bee.model && cleanModelName(bee.model, bee.provider).toLowerCase();
     const matchesWorkerModel = (p) => workerModel && [p.name, p.modelId, p.modelLabel]
       .some((name) => name?.toLowerCase() === workerModel);
     const selected = eligible.find((p) => p.id === iterationDraft.provider)
       || eligible.find((p) => p.id === bee.provider && (!workerModel || matchesWorkerModel(p)))
       || eligible.find(matchesWorkerModel)
-      || eligible.find((p) => p.id === wf.roles.worker)
+      || eligible.find((p) => p.id === wf.stages.builder)
       || eligible[0];
     dropdownRegistry.set(id, { iteration: { beeId: bee.id, providers, selected, fromIssues } });
   }
@@ -3864,7 +3757,7 @@ function renderIterationPicker({ beeId, providers, selected }) {
       <div class="hm-dd-multi-list" data-scroll="iteration-models" role="radiogroup" aria-label="Iteration model">
         ${providers.map((p, index) => {
           const locked = p.priority === 'SAVE';
-          const unavailable = p.installed === false;
+          const unavailable = p.installed === false || p.available === false;
           const checked = p.id === selected?.id;
           return `
             <label class="hm-dd-option is-multi hm-iteration-option ${checked ? 'selected' : ''} ${locked ? 'is-save-locked' : ''}">
@@ -3899,12 +3792,15 @@ function renderIterationPicker({ beeId, providers, selected }) {
 
 // --- Slide-Over Worker & Review Inspector Drawer ---
 function renderInspectorDrawer(bee, wf) {
+  const assignments = wf.stages || {
+    reviewCouncil: wf.roles?.councilReviewers, approver: wf.roles?.queen, escalator: wf.roles?.escalation,
+  };
   const providers = payload?.usage?.providers || [];
-  const [gate, verdict] = neonGate(bee, wf.targetQualityScore);
+  const [gate, verdict] = approvalGate(bee, wf.targetQualityScore);
   const reports = selectedBeeLog?.reports || [];
   const lastReport = reports.filter((r) => r.text).at(-1);
-  const solReport = reports.filter((r) => !r.escalated && r.text).at(-1);
-  const astraReport = reports.filter((r) => r.escalated && r.text).at(-1);
+  const builderReport = reports.filter((r) => !r.escalated && r.text).at(-1);
+  const escalatorReport = reports.filter((r) => r.escalated && r.text).at(-1);
   const parseSelfScore = (text) => {
     if (!text || typeof text !== 'string') return null;
     const m = text.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/i);
@@ -3913,13 +3809,13 @@ function renderInspectorDrawer(bee, wf) {
     return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n * 10) / 10 : null;
   };
   const reportScore = (r) => r?.text?.match(/\bSELF_SCORE\s*[:=]\s*(\d+(?:\.\d+)?)\s*(?:\/\s*10)?\b/im)?.[1];
-  const solScore = Number.isFinite(bee.solScore) ? bee.solScore : null;
-  const astraScore = parseSelfScore(astraReport?.text);
-  const queenScore = Number.isFinite(bee.neonScore) ? bee.neonScore : null;
+  const builderScore = Number.isFinite(bee.builderScore) ? bee.builderScore : null;
+  const escalatorScore = bee.escalatorScore ?? parseSelfScore(escalatorReport?.text);
+  const queenScore = Number.isFinite(bee.approvalScore) ? bee.approvalScore : null;
 
   const summary = bee.summary || '';
-  const carbonNote = /^CARBON 2ND-OPINION\b/i.test(summary) ? summary : '';
-  const neonNote = /^NEON (APPROVED|REJECTED)\b/i.test(summary) ? summary : (bee.verdict?.summary || '');
+  const reviewNote = /^COUNCIL REVIEW\b/i.test(summary) ? summary : '';
+  const approvalNote = /^FINAL (APPROVED|REJECTED)\b/i.test(summary) ? summary : (bee.verdict?.summary || '');
   const isTerminal = ['done', 'stopped', 'failed'].includes(bee.status);
   const completion = isTerminal || ['waiting', 'rework'].includes(gate) ? lastReport?.text : '';
 
@@ -3932,11 +3828,11 @@ function renderInspectorDrawer(bee, wf) {
   const escReports = reports.filter((r) => r.escalated);
   const escCount = bee.escalationAttempts > 0
     ? bee.escalationAttempts
-    : (escReports.length > 0 ? escReports.length : (bee.escalatedToAstra ? 1 : 0));
+    : (escReports.length > 0 ? escReports.length : (bee.escalated ? 1 : 0));
   const escMax = bee.maxEscalationAttempts || wf.maxEscalationTries || 3;
-  const builderMax = bee.maxSolAttempts ?? wf.maxSelfLoopTries;
-  const solPassedTarget = Number.isFinite(solScore) && solScore >= wf.targetQualityScore;
-  const firstTry = bee.status === 'done' && bee.solAttempts === 1 && solPassedTarget;
+  const builderMax = bee.maxBuilderAttempts ?? wf.maxSelfLoopTries;
+  const builderPassedTarget = Number.isFinite(builderScore) && builderScore >= wf.targetQualityScore;
+  const firstTry = bee.status === 'done' && bee.builderAttempts === 1 && builderPassedTarget;
   const initialIteratorStates = {
     done: 'Completed · Unscored',
     working: `Try 1/${builderMax} · Running`,
@@ -3944,18 +3840,18 @@ function renderInspectorDrawer(bee, wf) {
     stopped: `1/${builderMax} · Stopped`,
     queued: `Queued · 0/${builderMax}`,
   };
-  const iteratorState = bee.solAttempts > 0
-    ? `${bee.solAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.solAttempts === 1 ? ' try' : ' tries')}${bee.status === 'done' && solScore === null ? ' · Unscored' : ''}`
+  const iteratorState = bee.builderAttempts > 0
+    ? `${bee.builderAttempts}/${builderMax}${firstTry ? ' · First try' : (bee.builderAttempts === 1 ? ' try' : ' tries')}${bee.status === 'done' && builderScore === null ? ' · Unscored' : ''}`
     : initialIteratorStates[bee.status];
-  const escalatorState = bee.escalatedToAstra
+  const escalatorState = bee.escalated
     ? `Auto-Escalator tries ${escCount}/${escMax}`
-    : (solPassedTarget
+    : (builderPassedTarget
       ? 'Skipped · Passed'
       : (bee.status === 'done' ? 'Not triggered' : 'Standby'));
 
   // Normalize per-seat Review Council reviews + composite average
   const recordedCouncil = Array.isArray(bee.councilReviews) ? bee.councilReviews.filter((r) => r && typeof r === 'object') : [];
-  const councilIds = wf.roles?.councilReviewers || [wf.roles?.secondReviewer || 'gemini_carbon'];
+  const councilIds = assignments.reviewCouncil || [];
   const matchedRecorded = new Set();
   const findRecordedForSeat = (provId, prov) => {
     const pLow = String(provId || '').toLowerCase();
@@ -4024,7 +3920,7 @@ function renderInspectorDrawer(bee, wf) {
     : null;
   const councilAvgScore = Number.isFinite(bee.councilAvgScore)
     ? bee.councilAvgScore
-    : (computedAvg ?? (Number.isFinite(bee.carbonScore) ? bee.carbonScore : null));
+    : (computedAvg ?? (Number.isFinite(bee.reviewScore) ? bee.reviewScore : null));
 
   // Stage 03 status follows the Review Council policy & live per-seat scores.
   const secondPolicy = wf.secondReviewPolicy || 'mandatory';
@@ -4055,7 +3951,7 @@ function renderInspectorDrawer(bee, wf) {
     secondStageCls = 'neutral';
   } else if (bee.status === 'done' && recordedCouncil.length === 0) {
     secondStageState = 'Unscored';
-    secondStageCls = bee.needsNeonReview ? 'waiting' : 'neutral';
+    secondStageCls = bee.awaitingApproval ? 'waiting' : 'neutral';
   }
 
   const councilSeatCount = Math.max(councilIds.length, councilSeatRows.length);
@@ -4068,8 +3964,8 @@ function renderInspectorDrawer(bee, wf) {
     if (low === 'unscored' || low === 'not_reviewed') return ['neutral', 'Unscored'];
     return ['neutral', 'Pending'];
   };
-  const seatReviewPending = bee.needsNeonReview || ['working', 'queued', 'reviewing'].includes(bee.status);
-  const queenSummary = cleanSummaryText(neonNote) || {
+  const seatReviewPending = bee.awaitingApproval || ['working', 'queued', 'reviewing'].includes(bee.status);
+  const queenSummary = cleanSummaryText(approvalNote) || {
     Unscored: 'No Queen Bee review recorded.',
     Reviewing: 'Queued for autonomous Queen Bee verification — no manual approval required.',
     Approved: bee.historicalShipped
@@ -4081,7 +3977,7 @@ function renderInspectorDrawer(bee, wf) {
   const renderStageDetail = (idx) => {
     if (idx === '01') {
       const iterModel = cleanModelName(bee.model, bee.provider);
-      const iterNote = cleanSummaryText(solReport?.text || (!bee.escalatedToAstra ? (completion || (!carbonNote && !neonNote ? summary : '')) : ''))
+      const iterNote = cleanSummaryText(builderReport?.text || (!bee.escalated ? (completion || (!reviewNote && !approvalNote ? summary : '')) : ''))
         || (bee.historicalShipped ? 'Shipped in earlier round.' : 'Completed fast implementation pass.');
       return `
         <div class="hm-stage-detail-panel">
@@ -4096,15 +3992,15 @@ function renderInspectorDrawer(bee, wf) {
         </div>`;
     }
     if (idx === '02') {
-      const escModel = providers.find((p) => p.id === wf.roles.escalation)?.name || 'Auto-Escalator';
-      const escNote = bee.escalatedToAstra
-        ? (cleanSummaryText(astraReport?.text || summary) || `Escalated for ${escCount}/${escMax} specialist pass${escCount === 1 ? '' : 'es'}.`)
-        : (solPassedTarget ? 'Iterator met the quality target.' : 'No escalation was recorded.');
+      const escModel = providers.find((p) => p.id === assignments.escalator)?.name || 'Auto-Escalator';
+      const escNote = bee.escalated
+        ? (cleanSummaryText(escalatorReport?.text || summary) || `Escalated for ${escCount}/${escMax} specialist pass${escCount === 1 ? '' : 'es'}.`)
+        : (builderPassedTarget ? 'Iterator met the quality target.' : 'No escalation was recorded.');
       return `
         <div class="hm-stage-detail-panel">
           <div class="hm-stage-detail-meta">
             <span class="hm-stage-detail-model">
-              <span class="hm-dot" style="background:${modelDotColor(escModel, wf.roles.escalation)}"></span>
+              <span class="hm-dot" style="background:${modelDotColor(escModel, assignments.escalator)}"></span>
               <span>${esc(escModel)}</span>
             </span>
             <span class="mono" style="font-size:10.5px;color:var(--muted)">${esc(escalatorState)}</span>
@@ -4151,13 +4047,13 @@ function renderInspectorDrawer(bee, wf) {
           </div>
         </div>`;
     }
-    const qProv = providers.find((p) => p.id === (wf.roles.queen || payload?.usage?.queen?.providerId));
+    const qProv = providers.find((p) => p.id === (assignments.approver || payload?.usage?.queen?.providerId));
     const qName = qProv?.name || 'Queen Bee';
     return `
       <div class="hm-stage-detail-panel">
         <div class="hm-stage-detail-meta">
           <span class="hm-stage-detail-model">
-            <span class="hm-dot" style="background:${modelDotColor(qName, qProv?.vendor || wf.roles.queen)}"></span>
+            <span class="hm-dot" style="background:${modelDotColor(qName, qProv?.vendor || assignments.approver)}"></span>
             <span>${esc(qName)}</span>
           </span>
           <span class="hm-gate ${gate}">${esc(verdict)}</span>
@@ -4167,8 +4063,8 @@ function renderInspectorDrawer(bee, wf) {
   };
 
   const stages = [
-    ['01', 'Iterator', iteratorState, solScore, solPassedTarget ? 'approved' : 'neutral'],
-    ['02', 'Auto-Escalator', escalatorState, astraScore, bee.escalatedToAstra ? 'escalated' : (solPassedTarget ? 'approved' : 'neutral')],
+    ['01', 'Iterator', iteratorState, builderScore, builderPassedTarget ? 'approved' : 'neutral'],
+    ['02', 'Auto-Escalator', escalatorState, escalatorScore, bee.escalated ? 'escalated' : (builderPassedTarget ? 'approved' : 'neutral')],
     ['03', councilStageLabel, secondStageState, councilAvgScore, secondStageCls],
     ['04', 'Queen Bee Sign-Off', verdict, queenScore, gate],
   ];
@@ -4191,7 +4087,7 @@ function renderInspectorDrawer(bee, wf) {
       return lines.join(' · ');
     }
     if (Number.isFinite(councilAvgScore)) {
-      return cleanSummaryText(carbonNote) || `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
+      return cleanSummaryText(reviewNote) || `Composite score recorded (${scoreLabel(councilAvgScore)}). Click Stage 03 above to inspect per-seat scores.`;
     }
     return 'No individual council review logged.';
   })();
@@ -4290,7 +4186,7 @@ function renderInspectorDrawer(bee, wf) {
             </article>
           ` : ''}
 
-          <article class="hm-note-card neon">
+          <article class="hm-note-card approval">
             <div class="hm-note-head">
               <h4>Queen Bee Autonomous Verdict</h4>
               <span class="hm-gate ${gate}">${esc(verdict)}</span>
@@ -4298,7 +4194,7 @@ function renderInspectorDrawer(bee, wf) {
             <p class="hm-note-text">${esc(queenSummary)}</p>
           </article>
 
-          <article class="hm-note-card carbon">
+          <article class="hm-note-card review">
             <div class="hm-note-head">
               <h4>${esc(councilStageLabel)}</h4>
               <span class="hm-gate ${secondStageCls}">${esc(secondStageState)}</span>
@@ -4309,10 +4205,10 @@ function renderInspectorDrawer(bee, wf) {
           <article class="hm-note-card">
             <div class="hm-note-head">
               <h4>Attempt trail</h4>
-              ${bee.solAttempts > 0 || bee.escalatedToAstra ? `
+              ${bee.builderAttempts > 0 || bee.escalated ? `
                 <span class="mono" style="font-size:11px;color:var(--muted)">${[
-                  bee.solAttempts > 0 ? `Iterator tries ${bee.solAttempts}/${builderMax}` : '',
-                  bee.escalatedToAstra ? `Auto-Escalator tries ${escCount}/${escMax}` : '',
+                  bee.builderAttempts > 0 ? `Iterator tries ${bee.builderAttempts}/${builderMax}` : '',
+                  bee.escalated ? `Auto-Escalator tries ${escCount}/${escMax}` : '',
                 ].filter(Boolean).join(' · ')}</span>` : ''}
             </div>
             ${reports.filter((r) => r.attempt !== null).map((r, i) => {
@@ -4328,9 +4224,9 @@ function renderInspectorDrawer(bee, wf) {
           </article>
 
           <article class="hm-note-card">
-            <div class="hm-note-head"><h4>${isTerminal || bee.needsNeonReview ? 'Worker completion' : 'Worker update'}</h4></div>
-            <p class="hm-note-text">${esc(cleanSummaryText(completion || (!carbonNote && !neonNote && summary)) || (logStatus === 'Loading log…' ? logStatus : 'No worker report recorded.'))}</p>
-            ${completion && summary && !carbonNote && !neonNote && summary !== completion ? `<p class="hm-note-text" style="color:var(--muted);border-top:1px solid var(--border-subtle);padding-top:6px">${esc(cleanSummaryText(summary))}</p>` : ''}
+            <div class="hm-note-head"><h4>${isTerminal || bee.awaitingApproval ? 'Worker completion' : 'Worker update'}</h4></div>
+            <p class="hm-note-text">${esc(cleanSummaryText(completion || (!reviewNote && !approvalNote && summary)) || (logStatus === 'Loading log…' ? logStatus : 'No worker report recorded.'))}</p>
+            ${completion && summary && !reviewNote && !approvalNote && summary !== completion ? `<p class="hm-note-text" style="color:var(--muted);border-top:1px solid var(--border-subtle);padding-top:6px">${esc(cleanSummaryText(summary))}</p>` : ''}
           </article>
 
           <article class="hm-note-card">
@@ -4369,16 +4265,16 @@ function render() {
   if (projectSettingsId && projectSettingsId !== swarm.activeProjectId) projectSettingsId = null;
   const wf = getWorkflow(usage);
   const pipe = swarm.pipeline || { stage: 'build', activeSkill: 'full-send', round: 1 };
-  const solLoop = swarm.solLoop || { round: 0, maxRounds: wf.maxSelfLoopTries, status: 'standby', openFindings: 0, summary: '' };
+  const builderLoop = swarm.builderLoop || { round: 0, maxRounds: wf.maxSelfLoopTries, status: 'standby', openFindings: 0, summary: '' };
 
   const scope = swarm;
   const scopeCounts = scope.counts || swarm.counts;
 
   const allWorkers = [...(scope.working || []), ...(scope.failedQueued || []), ...(scope.finished || [])];
   const nonQueenWorkers = allWorkers.filter((b) => !b.isQueen);
-  const reviewQueue = nonQueenWorkers.filter((b) => b.needsNeonReview);
+  const reviewQueue = nonQueenWorkers.filter((b) => b.awaitingApproval);
   const issueItems = collectIssueWorkers(nonQueenWorkers, wf.targetQualityScore);
-  const meta = deriveHeaderMeta(swarm, nonQueenWorkers, pipe, solLoop, wf);
+  const meta = deriveHeaderMeta(swarm, nonQueenWorkers, pipe, builderLoop, wf);
 
   const indexMap = new Map();
   nonQueenWorkers.forEach((b, i) => {
@@ -4404,7 +4300,7 @@ function render() {
   } else {
     const boardEntries = buildSwarmBoardEntries(swarm, nonQueenWorkers, wf);
     subTabsHtml = renderProjectSubTabs(boardEntries.length, nonQueenWorkers.length + 1);
-    mainStageBodyHtml = renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, solLoop, wf, issueItems, boardEntries);
+    mainStageBodyHtml = renderOverviewStage(usage, swarm, scopeCounts, nonQueenWorkers, indexMap, meta, builderLoop, wf, issueItems, boardEntries);
   }
   let drawerHtml = '';
   if (selectedBee) {
@@ -4413,6 +4309,12 @@ function render() {
     drawerHtml = renderIssuesDrawer(swarm, issueItems, reviewQueue, indexMap, meta, wf);
   }
   const projectSettingsHtml = renderProjectSettings(usage, swarm, wf);
+  const quickDispatchHtml = dispatchOpen && activeNav === 'project' ? renderQuickDispatch({
+    providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus,
+    queuedCount: payload?.dispatchQueue?.queuedCount ?? 0, busy, orchestrationMode: rolesConfig.orchestrationMode,
+    esc, renderCustomDropdown, modelDotColor,
+  }) : '<div id="quick-dispatch" hidden></div>';
+
   if (openDropdownId && !dropdownRegistry.has(openDropdownId)) {
     openDropdownId = null;
     openDropdownAnchorKey = '';
@@ -4466,15 +4368,9 @@ function render() {
       })
     : renderTopBar(swarm, meta);
 
-  const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip() : '';
+  const shortcutHtml = uiPrefs.showShortcutBar ? renderShortcutStrip(usage.providers, esc) : '';
   const stackedUsageHtml = showStackedUsage ? renderGen1StackedUsage({ usage, rolesConfig, uiPrefs, busy, esc }) : '';
   const classicProtoHtml = showClassicProto ? renderClassicProtocolBar({ swarm, meta, busy, endNowArmed, esc }) : '';
-  const quickDispatchHtml = renderQuickDispatch({
-    providers: usage?.providers || [], draft: dispatchDraft, status: dispatchStatus,
-    queuedCount: payload?.dispatchQueue?.queuedCount ?? 0, busy, orchestrationMode: rolesConfig.orchestrationMode,
-    esc, renderCustomDropdown, modelDotColor,
-  });
-
   domRenderCount += 1;
   const runnerTooltip = activeTipTrigger?.matches('[data-runner-tip]') ? {
     key: activeTipTrigger.dataset.runnerTip,
@@ -4486,11 +4382,12 @@ function render() {
       ${showSidebar ? renderSidebar(swarm) : ''}
       <main class="hm-main">
         ${headerHtml}
+        ${!showSidebar ? renderSystemMetrics(payload?.systemMetrics, esc, true) : ''}
         ${shortcutHtml}
         ${stackedUsageHtml}
         ${classicProtoHtml}
-        ${quickDispatchHtml}
         ${subTabsHtml}
+        ${quickDispatchHtml}
         <div class="hm-stage-wrap" id="hm-stage-wrap">
           <div class="hm-stage-viewport" id="hm-stage-viewport">
             ${mainStageBodyHtml}
@@ -4543,10 +4440,10 @@ function render() {
   if (floatingQueen) {
     const brandSt = getBrandStatus(swarm);
     const queenBee = swarm.queen;
-    const queenProv = (usage.providers || []).find((p) => p.id === (usage.routes?.head?.provider || wf.roles?.queen));
-    const qModelName = cleanModelName(queenBee?.model || queenProv?.name || 'Gemini 4 Neon', queenBee?.provider || queenProv?.id);
+    const queenProv = (usage.providers || []).find((p) => p.id === (usage.routes?.head?.provider || wf.stages?.approver));
+    const qModelName = cleanModelName(queenBee?.model || queenProv?.name || 'Approver', queenBee?.provider || queenProv?.id);
     const qDot = modelDotColor(qModelName, queenBee?.provider || queenProv?.id);
-    const qSummary = cleanSummaryText(queenBee?.summary || swarm.solLoop?.summary || swarm.header?.subtitle) || brandSt.tipBody;
+    const qSummary = cleanSummaryText(queenBee?.summary || swarm.builderLoop?.summary || swarm.header?.subtitle) || brandSt.tipBody;
     floatingQueen.updateData({
       modelName: qModelName,
       dotColor: qDot,
@@ -4729,7 +4626,7 @@ async function pollSnapshot() {
       lastPollContentSig = nextSig;
       syncFromPayload(nextPayload);
       const current = findBeeById(selectedBeeId);
-      if (previous && current && ['status', 'solAttempts', 'escalatedToAstra', 'log'].some((f) => previous[f] !== current[f])) {
+      if (previous && current && ['status', 'builderAttempts', 'escalated', 'log'].some((f) => previous[f] !== current[f])) {
         if (previous.log !== current.log) selectedBeeLog = null;
         void loadBeeLog(current.id);
       } else {
@@ -5897,7 +5794,7 @@ floatingQueen = createFloatingQueenBee({
 pixiHiveGraph = createPixiHiveGraph({
   isReducedMotion: () => Boolean(reducedMotionQuery?.matches),
   cleanModelName,
-  neonGate,
+  approvalGate,
   fmtCompactDuration,
   onInspectBee: (beeId) => inspectBeeById(beeId, false),
   onShowTooltip: (x, y, title, body) => showFloatingTooltipAt(x, y, title, body),
@@ -6415,6 +6312,7 @@ function saveCouncilReviewers(nextIds) {
   // Optimistic update so multi-select toggles respond in 0ms
   if (payload?.usage) {
     payload.usage.workflow = payload.usage.workflow || {};
+    payload.usage.workflow.stages = { ...payload.usage.workflow.stages, reviewCouncil: clean };
     payload.usage.workflow.roles = {
       ...(payload.usage.workflow.roles || {}),
       councilReviewers: clean,
@@ -6428,7 +6326,7 @@ function saveCouncilReviewers(nextIds) {
     return;
   }
   const flushSave = (idsToSave) => {
-    void runTool('app_update_workflow_settings', { roles: { councilReviewers: idsToSave } }).then((res) => {
+    void runTool('app_update_workflow_settings', { stages: { reviewCouncil: idsToSave } }).then((res) => {
       if (queuedCouncilIds) {
         const pending = queuedCouncilIds;
         queuedCouncilIds = null;
@@ -6516,7 +6414,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if (projectSettingsId || selectedBeeId || lightboxProof || issuesDrawerOpen) return;
     e.preventDefault();
+    if (e.shiftKey) {
+      if (!e.repeat) toggleDispatch();
+      return;
+    }
     focusWorkerSearch();
     return;
   }
@@ -6558,6 +6461,7 @@ document.addEventListener('keydown', (e) => {
     if (selectedBeeId) { closeInspector(); return; }
     if (issuesDrawerOpen) { issuesDrawerOpen = false; render(); return; }
     if (queenMenuOpen) { queenMenuOpen = false; render(); return; }
+    if (dispatchOpen && activeNav === 'project') { toggleDispatch(); return; }
     if (activeNav === 'project' && projectSubTab === 'graph' && graphMode !== 'pipeline' && pixiHiveGraph?.isZoomedIn?.()) {
       pixiHiveGraph.zoomOutToAllGoals();
       return;
@@ -6618,6 +6522,7 @@ document.addEventListener('click', (e) => {
     openDropdownId = null;
     openDropdownAnchorKey = '';
   }
+  if (action === 'toggle-dispatch') { toggleDispatch(); return; }
   if (action === 'qd-effort') {
     dispatchDraft.effort = el.dataset.effort || 'med';
     render();
@@ -6626,6 +6531,12 @@ document.addEventListener('click', (e) => {
   if (action === 'qd-queue' || action === 'qd-send') {
     const prompt = String(dispatchDraft.prompt || '').trim();
     if (!prompt) return;
+    if (dispatchDraft.model !== 'auto' && !payload?.usage?.providers?.some(p =>
+      p.id === dispatchDraft.model && p.installed !== false && p.available !== false && p.priority !== 'SAVE')) {
+      dispatchStatus = 'Model unavailable. Choose another model or Auto.';
+      render();
+      return;
+    }
     dispatchStatus = 'Dispatching…';
     void runTool('app_quick_dispatch', { prompt, model: dispatchDraft.model, effort: dispatchDraft.effort, mode: action === 'qd-send' ? 'send' : 'queue' }).then((res) => {
       if (res.ok) {
@@ -6720,7 +6631,7 @@ document.addEventListener('click', (e) => {
     if (!cfg || !val) { render(); return; }
     if (cfg.onSelectAction === 'toggle-council-reviewer') {
       const wf = getWorkflow(payload?.usage);
-      const cur = [...(wf.roles.councilReviewers || [])];
+      const cur = [...(wf.stages.reviewCouncil || [])];
       const idx = cur.indexOf(val);
       let next;
       if (idx >= 0) {
@@ -6741,7 +6652,7 @@ document.addEventListener('click', (e) => {
     const pid = el.dataset.provider;
     if (!pid) return;
     const wf = getWorkflow(payload?.usage);
-    const cur = [...(wf.roles.councilReviewers || [])];
+    const cur = [...(wf.stages.reviewCouncil || [])];
     if (cur.length <= 1) {
       settingsStatus = 'Review Council requires at least 1 model.';
       render();
@@ -6789,7 +6700,9 @@ document.addEventListener('click', (e) => {
       }
       settingsStatus = 'Saving role…';
       render();
-      const rolePatch = roleKey === 'scout' ? { scout: { model: val } } : { roles: { [roleKey]: val } };
+      const stage = { worker: 'builder', escalation: 'escalator', queen: 'approver' }[roleKey];
+      const rolePatch = roleKey === 'scout' ? { scout: { model: val } }
+        : stage ? { stages: { [stage]: val } } : { roles: { [roleKey]: val } };
       void runTool('app_update_workflow_settings', rolePatch).then((res) => {
         settingsStatus = res.ok ? 'Saved · synced to Overview' : (res.error || 'Could not update role.');
         render();

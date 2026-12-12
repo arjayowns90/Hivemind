@@ -2,11 +2,7 @@ export const ARCADE_BEE_HUES = [
   '#39c6f5', '#699fff', '#5ce2a5', '#ffc45b', '#ff806f', '#ef79bd', '#b695fc', '#a7da65',
 ];
 
-const VENDOR_BEE_HUES = {
-  codex: '#5ce2a5', codex_sol: '#5ce2a5',
-  claude: '#ff806f', fable: '#ffc45b', gclaude: '#ef79bd',
-  gemini: '#699fff', gemini_carbon: '#39c6f5',
-};
+import { VENDOR_BEE_HUES } from '../../lib/provider_catalog.mjs';
 
 export function arcadeBeeHue(id, provider) {
   const vendor = String(provider ?? '').toLowerCase();

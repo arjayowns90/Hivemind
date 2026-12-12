@@ -6351,11 +6351,11 @@ code {
   gap: 6px;
 }
 
-.hm-note-card.neon {
+.hm-note-card.approval {
   border-left: 2.5px solid var(--dot-gemini);
 }
 
-.hm-note-card.carbon {
+.hm-note-card.review {
   border-left: 2.5px solid var(--teal);
 }
 
@@ -10399,3 +10399,67 @@ code {
 .hm-qd-btn.is-primary { background: var(--accent); border-color: var(--accent-strong); color: var(--accent-ink); font-weight: 700; }
 .hm-qd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .hm-qd-status { font-size: 11px; color: var(--muted); min-width: 60px; }
+
+/* Live machine readings share the utility area in both layout profiles. */
+.hm-system-metrics {
+  margin: 2px 0 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.hm-system-metrics h3 { font-size: 12px; font-weight: 650; margin: 0; }
+.hm-metric { --meter: var(--teal); min-width: 0; }
+.hm-metric[data-level="warning"] { --meter: #dc961b; }
+.hm-metric[data-level="critical"] { --meter: var(--red); }
+.hm-metric-label, .hm-metric-device {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 4px; font-size: 11px; line-height: 1.35; white-space: nowrap;
+}
+.hm-metric-label small { font-size: 10px; color: var(--muted); margin-left: auto; }
+.hm-metric-label b { text-align: right; min-width: 3ch; font-weight: 600; }
+.hm-metric:not([data-level="normal"]) b { color: color-mix(in srgb, var(--meter) 82%, var(--text)); }
+.hm-metric[data-source="unknown"] b { color: var(--muted); font-weight: 400; }
+.hm-metric-track { height: 3px; margin-top: 4px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.hm-metric-track span { display: block; height: 100%; border-radius: inherit; background: var(--meter); }
+.hm-metric-device { min-width: 0; color: var(--muted); font-size: 10px; }
+.hm-metric-device span { overflow: hidden; text-overflow: ellipsis; }
+.hm-system-metrics.is-compact {
+  margin: 0; padding: 7px var(--hm-content-inset); border: 0; border-radius: 0;
+  border-bottom: 1px solid var(--border); background: var(--sidebar-bg);
+  grid-template-columns: max-content minmax(58px, 0.55fr) repeat(2, minmax(135px, 1fr)) minmax(0, 1.2fr);
+  align-items: center; gap: 16px;
+}
+.hm-sidebar-top > .hm-system-metrics { display: none; }
+.hm-view-controls { display: flex; align-items: center; border-bottom: 1px solid var(--border); gap: 8px; padding-right: var(--hm-content-inset); }
+.hm-view-controls .hm-subtab-bar { flex: 1; border-bottom: 0; min-width: 0; }
+.hm-qd-toggle, .hm-qd-dismiss {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  font: inherit; font-size: 12px; font-weight: 550; padding: 4px 8px;
+  color: var(--text); background: transparent; border-radius: 6px; border: 1px solid var(--border);
+  cursor: pointer;
+}
+.hm-qd-toggle kbd { color: var(--muted); font: 10px var(--font-mono); }
+.hm-qd-toggle:hover, .hm-qd-toggle[aria-expanded="true"], .hm-qd-dismiss:hover { background: var(--surface-2); }
+.hm-qd-toggle:focus-visible, .hm-qd-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hm-qd-dismiss { font-size: 18px; line-height: 1; margin-left: auto; border-color: transparent; }
+.hm-qd-attempt { font-size: 10.5px; color: var(--muted); }
+@media (max-width: 860px) {
+  .hm-sidebar-top > .hm-system-metrics { display: grid; }
+  .hm-system-metrics.is-compact { grid-template-columns: minmax(54px, .6fr) repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .hm-system-metrics.is-compact h3, .hm-system-metrics.is-compact .hm-metric-device { display: none; }
+  .hm-qd-toggle kbd { display: none; }
+}
+@media (max-width: 540px) {
+  .hm-system-metrics.is-compact { padding-inline: 10px; }
+  .hm-system-metrics.is-compact small { display: none; }
+  .hm-view-controls .hm-subtab-bar { padding-inline: 10px; gap: 10px; }
+  .hm-view-controls { flex-wrap: wrap; padding-right: 8px; }
+  .hm-qd-toggle { font-size: 11px; padding-inline: 6px; }
+  .hm-qd-optional { display: none; }
+  .hm-quick-dispatch .hm-qd-input { flex-basis: 75%; min-width: 0; }
+}

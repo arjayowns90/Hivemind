@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node app/build.mjs",
-    "test": "node smoke_test.mjs && node --test tests/pr13.test.mjs tests/pr15.test.mjs",
+    "test": "node smoke_test.mjs && node --test tests/pr13.test.mjs tests/pr15.test.mjs tests/pr16_p0_hardening.test.mjs tests/pr17_p1_architecture.test.mjs",
     "bench:scout": "node benchmarks/scout_benchmark.mjs"
   },
   "dependencies": {

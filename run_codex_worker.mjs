@@ -2,24 +2,16 @@
 // Clean cross-platform Node runner for headless Codex CLI workers (GPT-6.2 Astra / Sol).
 // Streams live stdout/stderr progress into --log for HiveMind, enforces WIND DOWN / END NOW protocols,
 // records live usage limits via rl_store.mjs, and writes the final message to --out.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { writeCodexRateLimits } from "./hooks/rl_store.mjs";
-import { getProtocolReadPath, getSwarmStateReadPath, readJsonSafe } from "./lib/paths.mjs";
+import { assertExecutionAdapter, buildExecutionPolicy, isSaveLocked, modelSeat, readWorkerProtocol, watchEndNow, workerCancelled } from "./lib/execution_policy.mjs";
 import { findCodexBinary, spawnCli } from "./lib/platform_probe.mjs";
-import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, codexServiceTierArgs, normalizeEffort } from "./lib/swarm_role_prefs.mjs";
-import { loadActiveRolesConfig } from "./lib/usage_core.mjs";
+import { CODEX_SPEED_TIERS, PROVIDER_EFFORTS, normalizeEffort } from "./lib/swarm_role_prefs.mjs";
+import { loadActiveRolesConfig, readUsageState } from "./lib/usage_core.mjs";
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const VALID_EFFORTS = new Set(PROVIDER_EFFORTS.codex);
-
-function readHiveProtocol() {
-  const p = readJsonSafe(getProtocolReadPath(), null);
-  if (typeof p?.protocol === "string") return p.protocol;
-  const j = readJsonSafe(getSwarmStateReadPath(), null);
-  return typeof j?.protocol === "string" ? j.protocol : "full_send";
-}
 
 export function parseCodexLimitResetSec(text, nowMs = Date.now()) {
   const s = String(text || "");
@@ -62,7 +54,7 @@ function detectCodexLimitText(text) {
 }
 
 function requireVal(argv, i, flag) {
-  if (i + 1 >= argv.length || argv[i + 1] === undefined) {
+  if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) {
     throw new Error(`Missing value for ${flag}`);
   }
   return argv[i + 1];
@@ -70,7 +62,7 @@ function requireVal(argv, i, flag) {
 
 function parseArgs(argv) {
   const o = {
-    model: "gpt-6.2-astra",
+    model: readUsageState().providers.codex.modelId,
     effort: undefined,
     promptFile: "",
     cwd: process.cwd(),
@@ -114,8 +106,9 @@ try {
   console.error(`run_codex_worker: ${err.message}`);
   process.exit(1);
 }
-const initProto = readHiveProtocol();
-if (!opts.forceManual && (initProto === "wind_down" || initProto === "end_now")) {
+const initial = readWorkerProtocol();
+const initProto = initial.protocol;
+if (initProto === "wind_down" || initProto === "end_now") {
   const msg = `[blocked] HiveMind protocol is ${initProto} — refusing to launch Codex CLI worker.`;
   if (opts.log) {
     fs.mkdirSync(path.dirname(opts.log), { recursive: true });
@@ -135,6 +128,7 @@ if (!opts.promptFile || !fs.existsSync(opts.promptFile)) {
   process.exit(1);
 }
 
+assertExecutionAdapter({ ...opts, provider: "codex", binary: codexExe });
 const promptText = fs.readFileSync(opts.promptFile, "utf8");
 if (opts.effort === undefined || opts.serviceTier === undefined) {
   const { swarmRoles } = loadActiveRolesConfig();
@@ -146,26 +140,7 @@ if (opts.log) {
   fs.writeFileSync(opts.log, `[start] model=${opts.model} effort=${opts.effort} serviceTier=${opts.serviceTier} readOnly=${opts.readOnly}\n`, "utf8");
 }
 
-const args = [
-  "exec",
-  "--skip-git-repo-check",
-  "-m", opts.model,
-  "-c", `model_reasoning_effort="${opts.effort}"`,
-  "-C", opts.cwd,
-];
-args.push(...codexServiceTierArgs(opts.serviceTier));
-if (opts.readOnly) {
-  args.push("-s", "read-only", "--ephemeral");
-} else if (opts.dangerouslyBypass) {
-  args.push("--dangerously-bypass-approvals-and-sandbox");
-} else {
-  args.push("--sandbox", "workspace-write");
-}
-if (opts.out) {
-  fs.mkdirSync(path.dirname(opts.out), { recursive: true });
-  args.push("-o", opts.out);
-}
-args.push("-");
+if (opts.out) fs.mkdirSync(path.dirname(opts.out), { recursive: true });
 
 let stderrBuf = "";
 let stdoutTail = "";
@@ -179,24 +154,18 @@ const writeLogLines = (txt) => {
   }
 };
 
-function killChildTree(childProc) {
-  if (!childProc?.pid) return;
-  try {
-    if (process.platform === "win32") {
-      execFileSync("taskkill", ["/PID", String(childProc.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
-    } else {
-      try { process.kill(-childProc.pid, "SIGTERM"); } catch { childProc.kill("SIGTERM"); }
-      const forceKill = setTimeout(() => {
-        try { process.kill(-childProc.pid, "SIGKILL"); } catch { /* already exited */ }
-        try { childProc.kill("SIGKILL"); } catch { /* already exited */ }
-      }, 1500);
-      forceKill.unref();
-    }
-  } catch { /* ignore */ }
-}
-
 let child;
 try {
+  const { args } = buildExecutionPolicy({
+    ...opts, provider: "codex", binary: codexExe, promptFile: undefined,
+  });
+  const roster = readUsageState().providers;
+  if (isSaveLocked(roster, "codex", modelSeat("codex", opts.model, roster), opts.forceManual)) {
+    console.error("BLOCKED by HiveMind SAVE lock");
+    process.exit(2);
+  }
+  const current = readWorkerProtocol();
+  if (workerCancelled(initial, current) || current.protocol === "wind_down") process.exit(2);
   child = spawnCli(codexExe, args, {
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
@@ -211,22 +180,15 @@ try {
   process.exit(1);
 }
 
-let killedByEndNow = false;
 let finished = false;
-
-const endNowWatch = setInterval(() => {
-  if (readHiveProtocol() === "end_now" && !opts.forceManual && !killedByEndNow) {
-    killedByEndNow = true;
-    writeLogLines("[stopped] HiveMind END NOW triggered — killing Codex CLI worker tree.");
-    killChildTree(child);
-  }
-}, 1500);
-endNowWatch.unref();
+const finishWatch = watchEndNow(child, initial, () => {
+  writeLogLines("[stopped] HiveMind END NOW triggered - stopping worker tree.");
+});
 
 child.on("error", (err) => {
   if (finished) return;
   finished = true;
-  clearInterval(endNowWatch);
+  finishWatch();
   const msg = `[err] Codex CLI spawn error: ${err?.message || err}`;
   writeLogLines(msg);
   console.error(msg);
@@ -250,7 +212,7 @@ child.stderr.on("data", (chunk) => {
 child.on("close", (code) => {
   if (finished) return;
   finished = true;
-  clearInterval(endNowWatch);
+  const killedByEndNow = finishWatch();
   if (!killedByEndNow && code !== 0) {
     detectCodexLimitText(stderrBuf || stdoutTail);
   }

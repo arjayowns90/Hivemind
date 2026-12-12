@@ -6,3 +6,6 @@ _tmp*
 *.log
 .DS_Store
 Thumbs.db
+hivemind_state.sqlite
+hivemind_state.sqlite-*
+hivemind_state.sqlite.corrupt.*
